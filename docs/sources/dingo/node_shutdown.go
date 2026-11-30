@@ -148,12 +148,16 @@ var closeOuroborosForShutdown = func(ouro *ouroborosPkg.Ouroboros) error {
 // n.cancel() could wedge Node.Stop past shutdownTimeout with no error for the
 // caller to act on.
 //
-// The two context-owned waits run first and unconditionally -- both no-op
-// when their worker was never started. The selected-to-none worker must
+// The context-owned waits run first and unconditionally -- each no-ops
+// when its worker was never started. The selected-to-none worker must
 // finish before n.chainSelector is stopped below, since it reads the
-// selector's state. Both workers touch node components only while holding
-// liveLifecycleMu (via TryLock), which shutdown already holds by phase 1, so
-// bounding their wait cannot let teardown race a component they are using.
+// selector's state. The recycler and that worker touch node components only
+// while holding liveLifecycleMu (via TryLock), which shutdown already holds by
+// phase 1, so bounding their wait cannot let teardown race a component they
+// are using. The peer disconnect worker uses n.peerGov and n.connManager under
+// networkingCoreMu, which only a Restore or Truncate holds for long, and
+// shutdown's liveLifecycleMu excludes those; it finishes before the
+// connection manager below is stopped.
 //
 // The rest is quiesceComponentStops (node_lifecycle.go), reused rather than
 // copied: every component live restore/truncate must stop before closing
@@ -172,6 +176,10 @@ func (n *Node) shutdownPhase1ComponentStops() []namedStop {
 		{
 			name: "chain-selected-to-none worker",
 			stop: func() error { n.waitChainSelectedNoneWorker(); return nil },
+		},
+		{
+			name: "peer disconnect worker",
+			stop: func() error { n.waitPeerDisconnectWorker(); return nil },
 		},
 	}, n.quiesceComponentStops()...)
 }
@@ -285,6 +293,15 @@ func (n *Node) shutdown() error {
 		}
 	}
 
+	if n.remoteEvents != nil {
+		if stopErr := n.remoteEvents.Stop(ctx); stopErr != nil {
+			err = errors.Join(
+				err,
+				fmt.Errorf("remote event subscriber shutdown: %w", stopErr),
+			)
+		}
+	}
+
 	if n.bark != nil {
 		if stopErr := n.bark.Stop(ctx); stopErr != nil {
 			err = errors.Join(err, fmt.Errorf("bark shutdown: %w", stopErr))
@@ -316,6 +333,15 @@ func (n *Node) shutdown() error {
 		}
 	}
 
+	if n.blockPromoter != nil {
+		if stopErr := n.blockPromoter.Stop(ctx); stopErr != nil {
+			// Stop fails only while a ceiling lookup is still running, and
+			// that lookup reads the blob store when it returns.
+			storageDrainConfirmed = false
+			err = errors.Join(err, errStorageDrainUnconfirmed,
+				fmt.Errorf("block promotion shutdown: %w", stopErr))
+		}
+	}
 	if n.historyExpiry != nil {
 		if stopErr := n.historyExpiry.Stop(ctx); stopErr != nil {
 			err = errors.Join(
@@ -375,6 +401,19 @@ func (n *Node) shutdown() error {
 				fmt.Errorf("koios parity observer shutdown: %w", stopErr),
 			)
 		}
+	}
+
+	// The IndexerDB writer reads the ledger database and writes the
+	// IndexerDB, so it stops here and the IndexerDB closes in phase 3 before
+	// the ledger database does.
+	if stopErr := stopWithDeadline(
+		max(time.Until(deadline), 0), "indexer writer",
+		func() error { return n.stopIndexerWriter(ctx) },
+	); stopErr != nil {
+		if errors.Is(stopErr, errStorageDrainUnconfirmed) {
+			storageDrainConfirmed = false
+		}
+		err = errors.Join(err, stopErr)
 	}
 
 	n.config.logger.Info(
@@ -444,9 +483,9 @@ func (n *Node) shutdown() error {
 	// This is the only shutdown close of Ouroboros. Acquired LocalStateQuery
 	// snapshots are read transactions on the database phase 3 closes, and an
 	// NtC client can acquire one until its connection drains, so the close
-	// runs after phase 2 rather than in phase 1. It also drains the Leios
-	// persistence writer and retention GC, which write to the database. Close
-	// waits on Leios validation and EventBus handlers with no deadline of its
+	// runs after phase 2 rather than in phase 1. It also waits for in-flight
+	// Leios endorser-block writes and stops the retention GC, which write to
+	// the database. Close waits on Leios validation and EventBus handlers with no deadline of its
 	// own, so it is bounded like a phase-1 stop, and skipped when phase 2
 	// already abandoned a handler: phase 3 then leaves the database open and
 	// the snapshots with it. An unconfirmed persistence drain likewise leaves
@@ -500,29 +539,39 @@ func (n *Node) shutdown() error {
 		}
 	}
 
-	if n.deferredIndexMaintenanceDone != nil {
-		n.config.logger.Info("waiting for deferred-index maintenance")
-		select {
-		case <-n.deferredIndexMaintenanceDone:
-			n.config.logger.Info("deferred-index maintenance stopped")
-		case <-ctx.Done():
-			n.config.logger.Warn(
-				"timed out waiting for deferred-index maintenance; continuing shutdown",
-				"timeout",
-				shutdownTimeout,
-				"error",
-				ctx.Err(),
+	if n.utxoSet != nil {
+		if !storageDrainConfirmed {
+			n.config.logger.Error(
+				"leaving the live UTxO set open because shutdown drain was not confirmed",
 			)
-			err = errors.Join(
-				err,
-				fmt.Errorf(
-					"deferred-index maintenance shutdown: %w",
-					ctx.Err(),
-				),
-			)
+		} else {
+			// Not bounded by the shutdown deadline: abandoning a Badger
+			// close mid-sync leaves the set needing recovery.
+			if closeErr := n.closeUtxoSet(); closeErr != nil {
+				err = errors.Join(
+					err,
+					fmt.Errorf("live UTxO set close: %w", closeErr),
+				)
+			}
+			if ctx.Err() != nil {
+				n.config.logger.Warn(
+					"live UTxO set close finished after the shutdown deadline",
+					"timeout", shutdownTimeout,
+					"total_elapsed", time.Since(shutdownStart).Round(time.Millisecond),
+				)
+			}
 		}
 	}
 
+	if n.indexerDB != nil {
+		if !storageDrainConfirmed {
+			n.config.logger.Error(
+				"skipping indexer database close because a storage user drain was not confirmed",
+			)
+		} else if closeErr := n.closeIndexerDatabase(); closeErr != nil {
+			err = errors.Join(err, closeErr)
+		}
+	}
 	if n.db != nil {
 		if !storageDrainConfirmed {
 			n.config.logger.Error(
@@ -536,10 +585,11 @@ func (n *Node) shutdown() error {
 			)
 		} else {
 			n.config.logger.Info("closing database")
-			if closeErr := n.closeWithShutdownTimeout(
-				ctx,
+			// Not bounded by the shutdown deadline: the close takes the
+			// ImmutableDB lock a promotion batch holds, and the stores the
+			// plugin host closes next must not see that batch still running.
+			if closeErr := n.closeDurable(
 				"database",
-				shutdownTimeout,
 				n.db.Close,
 			); closeErr != nil {
 				err = errors.Join(

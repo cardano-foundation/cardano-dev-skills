@@ -29,6 +29,10 @@ Before you begin, make sure you have:
 - **[Business Text
   plugin](https://grafana.com/grafana/plugins/marcusolsson-dynamictext-panel/)**
   — required by every dashboard except Traces and Logs for the header panel
+- **Grafana HTML sanitization enabled** — keep the default `[panels]`
+  `disable_sanitize_html = false`. Business Text runs the dashboards' **After
+  content ready** JavaScript independently of this setting, and the header HTML
+  does not require the sanitizer bypass.
 - **[prometheus-node-exporter](https://github.com/prometheus/node_exporter)** —
   required only by the Resource Usage dashboard for host-level CPU, memory, and
   disk metrics
@@ -105,8 +109,8 @@ make permanent edits, modify the JSON files directly.
 2. Go to **Dashboards → New → Import**
 3. Upload each JSON file
 
-Dashboards other than Traces and Logs use your default Prometheus datasource
-automatically — see [Datasource](#datasource) below.
+Dashboards other than Traces and Logs open on your default Prometheus
+datasource — see [Datasource](#datasource) below.
 
 ### 4. Alert rules (optional)
 
@@ -146,19 +150,19 @@ sudo systemctl reload prometheus
 
 ## Datasource
 
-All dashboards except Traces and Logs reference their Prometheus datasource with
-UID `default`, Grafana's built-in alias for whichever datasource is currently
-marked as default. As long as you have a Prometheus datasource configured (and
-it's your only one, or you've marked it default under **Connections → Data
-sources**), the dashboards resolve it automatically — no UID renaming needed.
+All dashboards except Traces and Logs select their Prometheus datasource through
+the `$datasource` variable. It starts on whichever Prometheus datasource is
+marked default under **Connections → Data sources**; with more than one, pick
+another from the **Prometheus** dropdown. Links between the dashboards keep the
+selection.
 
 ## Template variables
 
-All dashboards include two template variables that auto-discover dingo
-instances:
+All dashboards except Traces and Logs include these template variables:
 
 | Variable | Query | Purpose |
 |----------|-------|---------|
+| `$datasource` | Prometheus datasources | Selects the Prometheus datasource every panel and variable queries. |
 | `$network` | `label_values(dingo_build_info, network)` | Selects the Cardano network (`preview`, `preprod`, `mainnet`). |
 | `$instance` | `label_values(dingo_build_info{network="$network"}, instance)` | Selects specific dingo instance(s). Multi-select with "All" default. |
 
@@ -180,8 +184,14 @@ target (typically `localhost:9100` or the host IP).
 
 ## Navigation
 
-Dashboard-level links at the top of each dashboard connect all 6 dashboards.
-Links preserve the selected time range and template variables.
+Each dashboard except Traces and Logs has a **Dingo** menu in the top bar. It
+lists every loaded dashboard tagged `dingo`, including Traces and Logs and,
+when they are installed, the dingo-operator and Bursa KES agent dashboards.
+The menu keeps the selected time range and template variables; a variable
+carries over only to a dashboard that defines one with the same name, such as
+`$datasource`. Grafana lists the menu by title, so each title starts with a
+number that orders the suite: the Dingo node dashboards 01 to 07, the
+dingo-operator dashboards 08 to 10 and the Bursa KES agent dashboard 11.
 
 ## Dormant metrics
 
@@ -201,6 +211,11 @@ until activated:
 | `dingo_forge_slots_per_kes_period` | Block producer credentials are loaded |
 | `dingo_forge_credentials_valid` | Block producer credentials are loaded; 0 when they could not sign at the current slot |
 | `dingo_forge_missed_leader_slots_total` | Forging is enabled; increments for each slot confirmed by leader selection without an adopted block of the node's own; excludes KES and tip safety refusals before leader selection |
+| `dingo_leader_scheduled_slots_elapsed_total` | Forging is enabled; increments for each scheduled leader slot the slot clock reaches, whether or not a block was forged (including slots skipped while syncing or at a stale tip). Slots before startup are not counted |
+| `dingo_leader_schedule_epoch`, `dingo_leader_schedule_leader_slots` | Forging is enabled; the current epoch and its scheduled leader slots, set when a schedule is computed or loaded from the store. 0 until the first schedule is known; they hold the previous epoch's values until the current epoch's schedule is cached |
+| `dingo_leader_next_slot` | Forging is enabled; absolute slot of the next scheduled leader slot, 0 when the cached schedules hold none |
+| `dingo_forge_slot_battle_outcomes_total` | Forging is enabled; `result="won"` or `"lost"` when a slot battle settles, a security parameter of blocks after it was detected, for the pool that forged the block |
+| `dingo_forge_remote_kes_signer_not_ready_total` | Forging is enabled; increments when the remote KES signer cannot be prepared ahead of a scheduled leader slot |
 | `dingo_database_size_bytes` | Database stores are initialized |
 | `database_blob_*` | Badger blob store is active |
 | `dingo_metrics_leios_*` other than `dingo_metrics_leios_eb_wait_*` | Leios is active: the network is Musashi, `runMode` is `leios`, or the node starts in the Dijkstra era. The `eb_wait` series exist on every node and stay at zero without Leios |
@@ -237,18 +252,24 @@ marcusolsson-dynamictext-panel"** Install the plugin (step 1 above) and restart
 Grafana. If running in a managed environment, add
 `marcusolsson-dynamictext-panel` to your `GF_INSTALL_PLUGINS` list.
 
+**Business Text header is visible but does not update** Re-import the dashboard
+JSON so the panel includes its **After content ready** JavaScript. If the
+dashboard is provisioned from files, replace the JSON in the provisioning
+directory instead: a UI re-import does not change the provisioned source, and
+the next provisioning update restores the old header. Do not set
+`disable_sanitize_html = true` to troubleshoot this: the setting does not
+enable that JavaScript. It disables HTML sanitization for the entire Grafana
+instance, allowing dashboard content to inject scripts into viewers' browsers.
+
 **Panels show "No data"** Check that Prometheus is scraping your Dingo node:
 open Prometheus in the browser, go to **Status → Targets**, and confirm the
 `dingo` job is up. Also verify the `$network` and `$instance` template variables
 at the top of the dashboard are set to the correct values.
 
-**Datasource UID mismatch ("datasource not found")** All JSON files except
-`traces-and-logs.json` (which selects Tempo and Loki through its own datasource
-variables) reference the datasource UID `default`, which Grafana resolves to
-whichever datasource is marked default. If you have multiple Prometheus
-datasources and the wrong one is default, mark the correct one as default in
-**Connections → Data sources**, or do a find-and-replace of `"default"` with
-your actual datasource UID in the JSON files before importing.
+**Panels query the wrong Prometheus** With more than one Prometheus
+datasource, the dashboards start on the one marked default. Pick the right one
+from the **Prometheus** dropdown at the top of the dashboard, or mark it default
+under **Connections → Data sources**.
 
 **Dashboards not appearing after provisioning** Confirm
 `/etc/grafana/provisioning/dashboards/dingo.yaml` references the correct path.

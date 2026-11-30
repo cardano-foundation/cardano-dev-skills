@@ -22,16 +22,36 @@ import (
 	"github.com/blinklabs-io/dingo/internal/koiosparity"
 )
 
-// defaultKoiosParityCacheSubdir mirrors cmd/koios-parity's own
-// defaultCacheSubdir default so the in-process observer and the standalone
-// CLI agree on where an unconfigured cache.db lives under a data directory.
+// defaultKoiosParityCacheSubdir is where an unconfigured cache.db lives under
+// the data directory.
 const defaultKoiosParityCacheSubdir = ".koios/cache.db"
 
+// koiosParitySource builds the observer's source over the node's own stores
+// (no export, no second Dingo sync, no new permanent table — see
+// koiosparity.DatabaseSource's doc comment). Current ledger state is read
+// through the ledger's LedgerDB. On an API node the reward state and the
+// transaction history are read from the IndexerDB, which holds them for every
+// epoch; the LedgerDB keeps the reward state only for its own window. A node
+// without an IndexerDB checks the epochs that window still holds.
+func (n *Node) koiosParitySource() (*koiosparity.DatabaseSource, error) {
+	var source *koiosparity.DatabaseSource
+	var err error
+	if n.ledgerState != nil {
+		source, err = koiosparity.NewDatabaseSourceWithLedgerDB(
+			n.db, n.ledgerState.LedgerDB(),
+		)
+	} else {
+		source, err = koiosparity.NewDatabaseSource(n.db)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return source.WithIndexerDB(n.indexerDB), nil
+}
+
 // startKoiosParityObserver wires the optional in-process Koios reward-parity
-// observer into the running node: it builds the narrow
-// reward-parity source adapter directly from n.db (no export, no second
-// Dingo sync, no new permanent table — see koiosparity.DatabaseSource's doc
-// comment), constructs the observer, subscribes it to
+// observer into the running node: it builds the narrow reward-parity source
+// adapter (koiosParitySource), constructs the observer, subscribes it to
 // event.EpochTransitionEventType on n.eventBus, and starts its background
 // processing loop.
 //
@@ -82,7 +102,7 @@ func (n *Node) startKoiosParityObserver() error {
 		)
 	}
 
-	source, err := koiosparity.NewDatabaseSource(n.db)
+	source, err := n.koiosParitySource()
 	if err != nil {
 		return fmt.Errorf("create koios parity reward source: %w", err)
 	}
@@ -96,6 +116,7 @@ func (n *Node) startKoiosParityObserver() error {
 		AllowPrivateAddresses: cfg.AllowPrivateAddresses,
 		Source:                source,
 		Strict:                cfg.Strict,
+		UnavailableRetryLimit: cfg.UnavailableRetryLimit,
 		AccountsEnabled:       accountsEnabled,
 		GraceHours:            cfg.GraceHours,
 		AccountChunkSize:      cfg.AccountChunkSize,

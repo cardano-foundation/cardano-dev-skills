@@ -316,7 +316,7 @@ provider.onTxConfirmed(txHash, () => {
 ## Complete Example
 
 ```ts
-import { MeshTxBuilder } from "@meshsdk/core";
+import { output, TxBuilder } from "@meshsdk/core";
 import { NexusProvider } from "@meshsdk/provider";
 import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
 
@@ -330,17 +330,16 @@ const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
   mnemonic: ["your", "mnemonic", "phrase", "..."],
 });
 
-const utxos = await wallet.getUtxosMesh();
-const changeAddress = await wallet.getChangeAddressBech32();
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const unsignedTx = await new MeshTxBuilder({ fetcher: provider })
-  .txOut("addr_test1qz...", [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  output({ address: "addr_test1qz...", value: { lovelace: 5_000_000n } }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await provider.submitTx(signedTx);
+await built.sign();
+await built.submit();
+const { txHash } = built;
 
 provider.onTxConfirmed(txHash, () => {
   console.log(`Transaction ${txHash} confirmed`);
@@ -356,5 +355,5 @@ provider.onTxConfirmed(txHash, () => {
 
 - <Link href="/providers/blockfrost">Blockfrost Provider</Link> - Another hosted Cardano REST provider
 - <Link href="/providers/koios">Koios Provider</Link> - Community Cardano query layer
-- <Link href="/apis/txbuilder/basics">Transaction Builder</Link> - Build transactions with this provider as the fetcher
+- <Link href="/apis/txbuilder/basics">Transaction Builder</Link> - Build transactions with this provider as the `provider` option
 - <Link href="/providers">All Providers</Link>

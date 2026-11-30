@@ -17,19 +17,30 @@ The OfflineEvaluator calculates execution costs (memory and CPU steps) for Plutu
 
 The evaluator is also compatible with online fetchers, enabling hybrid workflows where data comes from the network but evaluation happens locally.
 
+`OfflineEvaluator` comes from `@meshsdk/core`. It is the same class as `OfflineEvaluatorScalus` of `@meshsdk/core-cst`, the evaluator `TxBuilder` uses by default.
+
+### Moving from `@meshsdk/core-csl`
+
+`OfflineEvaluator` used to come from `@meshsdk/core-csl`. It takes the same arguments. What differs:
+
+- A failing script rejects with a `ScriptEvaluationError`, not an `Error` whose message is JSON. See [Invalid Script](#invalid-script).
+- Units are costed at protocol version 11 by default. The old evaluator's units match version 10, so they can differ: pass `10` as the fifth argument to cost as version 10.
+- On `"testnet"`, a transaction with a validity interval needs a `slotConfig`, the third argument.
+- Given to a builder, the evaluator takes the builder's network, slot times and cost models. A `slotConfig` given to its constructor stays.
+- Under Jest, start Node with `--experimental-vm-modules`.
+
 ## Quick Start
 
-Install the required packages:
+Install the package:
 
 ```bash
-npm install @meshsdk/core @meshsdk/core-csl
+npm install @meshsdk/core
 ```
 
 Create and use the evaluator:
 
 ```tsx
-import { OfflineEvaluator } from "@meshsdk/core-csl";
-import { OfflineFetcher } from "@meshsdk/core";
+import { OfflineEvaluator, OfflineFetcher } from "@meshsdk/core";
 
 // Create fetcher and add required UTxOs
 const fetcher = new OfflineFetcher();
@@ -60,13 +71,15 @@ console.log(costs);
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
 | `fetcher` | `IFetcher` | Yes | Data fetcher for resolving UTxOs |
-| `network` | `string` | Yes | Network identifier ("mainnet", "preprod", "preview") |
+| `network` | `string` | No | Network identifier ("mainnet", "preprod", "preview"): scripts see its slot times. A builder given the evaluator sets it |
+| `slotConfig` | `{ zeroTime, zeroSlot, slotLength }` | No | Slot times to use instead of the network's |
+| `customCostModels` | `number[][]` | No | Cost models of Plutus V1, V2 and V3. Defaults to `DEFAULT_V1_COST_MODEL_LIST`, `DEFAULT_V2_COST_MODEL_LIST` and `DEFAULT_V3_COST_MODEL_LIST` |
+| `protocolMajorVersion` | `number` | No | Protocol version the units are costed at. Defaults to 11 |
 
 **Example:**
 
 ```tsx
-import { OfflineEvaluator } from "@meshsdk/core-csl";
-import { OfflineFetcher, BlockfrostProvider } from "@meshsdk/core";
+import { BlockfrostProvider, OfflineEvaluator, OfflineFetcher } from "@meshsdk/core";
 
 // With OfflineFetcher (fully offline)
 const offlineFetcher = new OfflineFetcher();
@@ -96,8 +109,17 @@ await evaluator.evaluateTx(tx: string): Promise<Omit<Action, "data">[]>
 **Example:**
 
 ```tsx
-import { OfflineEvaluator } from "@meshsdk/core-csl";
-import { OfflineFetcher, MeshTxBuilder } from "@meshsdk/core";
+import {
+  castProtocol,
+  DEFAULT_V1_COST_MODEL_LIST,
+  DEFAULT_V2_COST_MODEL_LIST,
+  DEFAULT_V3_COST_MODEL_LIST,
+  OfflineEvaluator,
+  OfflineFetcher,
+  output,
+  spend,
+  TxBuilder,
+} from "@meshsdk/core";
 
 // Set up fetcher with required data
 const fetcher = new OfflineFetcher();
@@ -110,33 +132,42 @@ fetcher.addUTxOs([
     output: {
       address: "addr_test1...",
       amount: [{ unit: "lovelace", quantity: "10000000" }],
-      scriptHash: "32b7e3d...",
       plutusData: "d8799f...",
     },
   },
 ]);
 
-fetcher.addProtocolParameters({
-  // ... protocol parameters
-});
+// The builder takes the parameters whole: castProtocol fills the fields left out
+fetcher.addProtocolParameters(
+  castProtocol({
+    // ... protocol parameters
+  }),
+);
 
 // Create evaluator
 const evaluator = new OfflineEvaluator(fetcher, "preprod");
 
-// Build a transaction
-const txBuilder = new MeshTxBuilder({ fetcher: fetcher });
-const unsignedTx = await txBuilder
-  .spendingPlutusScript("V3")
-  .txIn("5de23a2...", 0)
-  .txInInlineDatumPresent()
-  .txInRedeemerValue({ alternative: 0, fields: [] })
-  .txInScript(scriptCbor)
-  .txOut("addr_test1...", [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress("addr_test1...")
-  .complete();
+// Build a transaction: the builder works out execution units with the evaluator
+const builder = new TxBuilder({
+  network: "preprod",
+  provider: fetcher,
+  costModels: [DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST, DEFAULT_V3_COST_MODEL_LIST], // OfflineFetcher holds none
+  evaluator,
+});
+const built = await builder.build(
+  [
+    spend.plutus({
+      utxo: { txHash: "5de23a2...", outputIndex: 0 },
+      script: { code: scriptCbor, version: "V3" },
+      redeemer: { data: { alternative: 0, fields: [] } },
+    }),
+    output({ address: "addr_test1...", value: { lovelace: 5_000_000n } }),
+  ],
+  { payer: "addr_test1..." },
+);
 
 // Evaluate
-const costs = await evaluator.evaluateTx(unsignedTx);
+const costs = await evaluator.evaluateTx(built.tx);
 
 console.log(costs);
 // [
@@ -156,74 +187,100 @@ console.log(costs);
 | Field | Type | Description |
 |-------|------|-------------|
 | `index` | `number` | The redeemer index in the transaction |
-| `tag` | `"SPEND" \| "MINT" \| "CERT" \| "REWARD"` | The type of script action |
+| `tag` | `"SPEND" \| "MINT" \| "CERT" \| "REWARD" \| "VOTE" \| "PROPOSE"` | The type of script action |
 | `budget.mem` | `number` | Memory units required |
 | `budget.steps` | `number` | CPU steps required |
 
 ## Using Evaluation Results
 
-After evaluating a transaction, use the results to set precise redeemer budgets:
+After evaluating a transaction, use the results to set precise redeemer budgets, as the redeemer's `exUnits`:
 
 ```tsx
-import { OfflineEvaluator } from "@meshsdk/core-csl";
-import { OfflineFetcher, MeshTxBuilder } from "@meshsdk/core";
+import {
+  DEFAULT_V1_COST_MODEL_LIST,
+  DEFAULT_V2_COST_MODEL_LIST,
+  DEFAULT_V3_COST_MODEL_LIST,
+  OfflineEvaluator,
+  OfflineFetcher,
+  output,
+  spend,
+  TxBuilder,
+} from "@meshsdk/core";
 
 const fetcher = new OfflineFetcher();
 // ... add UTxOs and protocol parameters
 
 const evaluator = new OfflineEvaluator(fetcher, "preprod");
 
+// evaluator: null: the builder evaluates nothing and takes the units each redeemer states
+const builder = new TxBuilder({
+  network: "preprod",
+  provider: fetcher,
+  costModels: [DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST, DEFAULT_V3_COST_MODEL_LIST], // OfflineFetcher holds none
+  evaluator: null,
+});
+const unlock = (exUnits: { mem: number; steps: number }) => [
+  spend.plutus({
+    utxo: scriptUtxo,
+    script: { code: scriptCbor, version: "V3" },
+    redeemer: { data: { alternative: 0, fields: [] }, exUnits },
+  }),
+  output({ address: recipient, value: { lovelace: 5_000_000n } }),
+];
+
 // First pass: build with placeholder budget
-const txBuilder = new MeshTxBuilder({ fetcher: fetcher });
-const unsignedTx = await txBuilder
-  .spendingPlutusScript("V3")
-  .txIn(scriptUtxo.input.txHash, scriptUtxo.input.outputIndex)
-  .txInInlineDatumPresent()
-  .txInRedeemerValue({ alternative: 0, fields: [] })
-  .txInScript(scriptCbor)
-  .txOut(recipient, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(changeAddress)
-  .complete();
+const draft = await builder.build(
+  unlock({ mem: 7_000_000, steps: 3_000_000_000 }),
+  { payer: changeAddress },
+);
 
 // Evaluate to get actual costs
-const evaluation = await evaluator.evaluateTx(unsignedTx);
+const evaluation = await evaluator.evaluateTx(draft.tx);
 
 // Second pass: build with precise budget
-const preciseTxBuilder = new MeshTxBuilder({ fetcher: fetcher });
-const preciseTx = await preciseTxBuilder
-  .spendingPlutusScript("V3")
-  .txIn(scriptUtxo.input.txHash, scriptUtxo.input.outputIndex)
-  .txInInlineDatumPresent()
-  .txInRedeemerValue(
-    { alternative: 0, fields: [] },
-    undefined,
-    {
-      mem: evaluation[0].budget.mem,
-      steps: evaluation[0].budget.steps,
-    }
-  )
-  .txInScript(scriptCbor)
-  .txOut(recipient, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(changeAddress)
-  .complete();
+const precise = await builder.build(
+  unlock({
+    mem: evaluation[0].budget.mem,
+    steps: evaluation[0].budget.steps,
+  }),
+  { payer: changeAddress },
+);
 ```
+
+To skip both passes, give the evaluator to the builder as `evaluator` and leave `exUnits` out: the builder evaluates each redeemer, balances the transaction again with the units, and `built.redeemers` holds them. Without an `evaluator` option, the builder evaluates locally.
 
 ## Testing with OfflineEvaluator
 
-The evaluator is particularly useful for testing Plutus scripts:
+The evaluator is particularly useful for testing Plutus scripts. It runs Scalus, an ES module: under Jest, start Node with `--experimental-vm-modules`.
 
 ```tsx
-import { OfflineEvaluator } from "@meshsdk/core-csl";
-import { OfflineFetcher, MeshTxBuilder } from "@meshsdk/core";
+import {
+  castProtocol,
+  DEFAULT_V1_COST_MODEL_LIST,
+  DEFAULT_V2_COST_MODEL_LIST,
+  DEFAULT_V3_COST_MODEL_LIST,
+  OfflineEvaluator,
+  OfflineFetcher,
+  spend,
+  TxBuilder,
+} from "@meshsdk/core";
 import { describe, it, expect, beforeEach } from "vitest";
 
 describe("MyPlutusScript", () => {
   let evaluator: OfflineEvaluator;
   let fetcher: OfflineFetcher;
+  let builder: TxBuilder;
 
   beforeEach(() => {
     fetcher = new OfflineFetcher();
     evaluator = new OfflineEvaluator(fetcher, "preprod");
+    // The builder works out execution units with the evaluator
+    builder = new TxBuilder({
+      network: "preprod",
+      provider: fetcher,
+      costModels: [DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST, DEFAULT_V3_COST_MODEL_LIST], // OfflineFetcher holds none
+      evaluator,
+    });
 
     // Set up test UTxOs
     fetcher.addUTxOs([
@@ -232,25 +289,28 @@ describe("MyPlutusScript", () => {
         output: {
           address: "addr_test1...",
           amount: [{ unit: "lovelace", quantity: "10000000" }],
-          scriptHash: "script123...",
           plutusData: "d8799f...",
         },
       },
     ]);
 
-    fetcher.addProtocolParameters({
-      // ... protocol parameters
-    });
+    // The builder takes the parameters whole: castProtocol fills the fields left out
+    fetcher.addProtocolParameters(
+      castProtocol({
+        // ... protocol parameters
+      }),
+    );
   });
 
   it("should evaluate minting policy", async () => {
-    const txBuilder = new MeshTxBuilder({ fetcher: fetcher });
-    const unsignedTx = await txBuilder
-      .mintPlutusScript("V3")
-      // ... build minting transaction
-      .complete();
+    const built = await builder.build(
+      [
+        // ... build minting transaction: mint.plutus(...) and the rest
+      ],
+      { payer: changeAddress },
+    );
 
-    const result = await evaluator.evaluateTx(unsignedTx);
+    const result = await evaluator.evaluateTx(built.tx);
 
     expect(result[0].tag).toBe("MINT");
     expect(result[0].budget.mem).toBeLessThan(600000);
@@ -258,13 +318,14 @@ describe("MyPlutusScript", () => {
   });
 
   it("should evaluate spending validator", async () => {
-    const txBuilder = new MeshTxBuilder({ fetcher: fetcher });
-    const unsignedTx = await txBuilder
-      .spendingPlutusScript("V3")
-      // ... build spending transaction
-      .complete();
+    const built = await builder.build(
+      [
+        // ... build spending transaction: spend.plutus(...) and the rest
+      ],
+      { payer: changeAddress },
+    );
 
-    const result = await evaluator.evaluateTx(unsignedTx);
+    const result = await evaluator.evaluateTx(built.tx);
 
     expect(result[0].tag).toBe("SPEND");
     expect(result[0].budget.mem).toBeDefined();
@@ -272,14 +333,20 @@ describe("MyPlutusScript", () => {
   });
 
   it("should fail for invalid redeemer", async () => {
-    const txBuilder = new MeshTxBuilder({ fetcher: fetcher });
-    const unsignedTx = await txBuilder
-      .spendingPlutusScript("V3")
-      .txInRedeemerValue({ alternative: 99, fields: [] }) // Invalid redeemer
-      // ... rest of transaction
-      .complete();
+    // The builder evaluates the redeemer while it builds, so the build itself fails
+    const build = builder.build(
+      [
+        spend.plutus({
+          utxo: scriptUtxo,
+          script: { code: scriptCbor, version: "V3" },
+          redeemer: { data: { alternative: 99, fields: [] } }, // Invalid redeemer
+        }),
+        // ... rest of transaction
+      ],
+      { payer: changeAddress },
+    );
 
-    await expect(evaluator.evaluateTx(unsignedTx)).rejects.toThrow();
+    await expect(build).rejects.toMatchObject({ code: "EVALUATION_FAILED" });
   });
 });
 ```
@@ -287,31 +354,43 @@ describe("MyPlutusScript", () => {
 ## Complete Example
 
 ```tsx
-import { OfflineEvaluator } from "@meshsdk/core-csl";
-import { OfflineFetcher, MeshTxBuilder } from "@meshsdk/core";
+import {
+  castProtocol,
+  DEFAULT_V1_COST_MODEL_LIST,
+  DEFAULT_V2_COST_MODEL_LIST,
+  DEFAULT_V3_COST_MODEL_LIST,
+  OfflineEvaluator,
+  OfflineFetcher,
+  output,
+  spend,
+  TxBuilder,
+} from "@meshsdk/core";
 
 async function evaluateSmartContract() {
   // Create fetcher with test data
   const fetcher = new OfflineFetcher("preprod");
 
-  // Add protocol parameters
-  fetcher.addProtocolParameters({
-    epoch: 290,
-    minFeeA: 44,
-    minFeeB: 155381,
-    maxBlockSize: 73728,
-    maxTxSize: 16384,
-    maxBlockHeaderSize: 1100,
-    keyDeposit: 2000000,
-    poolDeposit: 500000000,
-    minPoolCost: "340000000",
-    priceMem: 0.0577,
-    priceStep: 0.0000721,
-    maxValSize: 5000,
-    collateralPercent: 150,
-    maxCollateralInputs: 3,
-    coinsPerUtxoSize: "4310",
-  });
+  // Add protocol parameters: the builder takes them whole, and castProtocol
+  // fills the fields left out with Mesh's default values
+  fetcher.addProtocolParameters(
+    castProtocol({
+      epoch: 290,
+      minFeeA: 44,
+      minFeeB: 155381,
+      maxBlockSize: 73728,
+      maxTxSize: 16384,
+      maxBlockHeaderSize: 1100,
+      keyDeposit: 2000000,
+      poolDeposit: 500000000,
+      minPoolCost: "340000000",
+      priceMem: 0.0577,
+      priceStep: 0.0000721,
+      maxValSize: 5000,
+      collateralPercent: 150,
+      maxCollateralInputs: 3,
+      coinsPerUtxoSize: "4310",
+    }),
+  );
 
   // Add script UTxO
   fetcher.addUTxOs([
@@ -323,7 +402,6 @@ async function evaluateSmartContract() {
       output: {
         address: "addr_test1wz5qc7fk2pat0058w4zwvkw35ythyrfx4pd3z6h6z3jhdtqhmd6rh",
         amount: [{ unit: "lovelace", quantity: "10000000" }],
-        scriptHash: "32b7e3d9b8c5f4a1e2d3c4b5a6f7e8d9c0b1a2f3e4d5c6b7a8f9e0d1c2b3a4f5",
         plutusData: "d8799f00ff",
       },
     },
@@ -343,36 +421,41 @@ async function evaluateSmartContract() {
   // Create evaluator
   const evaluator = new OfflineEvaluator(fetcher, "preprod");
 
-  // Build transaction
-  const txBuilder = new MeshTxBuilder({ fetcher: fetcher });
+  // Build transaction: the builder evaluates with the evaluator (a script that
+  // fails stops the build as EVALUATION_FAILED) and picks the collateral from
+  // the payer's UTxO above
+  const builder = new TxBuilder({
+    network: "preprod",
+    provider: fetcher,
+    costModels: [DEFAULT_V1_COST_MODEL_LIST, DEFAULT_V2_COST_MODEL_LIST, DEFAULT_V3_COST_MODEL_LIST], // OfflineFetcher holds none
+    evaluator,
+  });
 
   const scriptCbor = "82015820..."; // Your script CBOR
 
-  const unsignedTx = await txBuilder
-    .spendingPlutusScript("V3")
-    .txIn(
-      "5de23a2f1c5e8b9d0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f",
-      0
-    )
-    .txInInlineDatumPresent()
-    .txInRedeemerValue({ alternative: 0, fields: [] })
-    .txInScript(scriptCbor)
-    .txOut(
-      "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9",
-      [{ unit: "lovelace", quantity: "5000000" }]
-    )
-    .txInCollateral(
-      "abc123def456789abc123def456789abc123def456789abc123def456789abc1",
-      0
-    )
-    .changeAddress(
-      "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9"
-    )
-    .complete();
+  const built = await builder.build(
+    [
+      spend.plutus({
+        utxo: {
+          txHash: "5de23a2f1c5e8b9d0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f",
+          outputIndex: 0,
+        },
+        script: { code: scriptCbor, version: "V3" },
+        redeemer: { data: { alternative: 0, fields: [] } },
+      }),
+      output({
+        address: "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9",
+        value: { lovelace: 5_000_000n },
+      }),
+    ],
+    {
+      payer: "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9",
+    },
+  );
 
   // Evaluate
   try {
-    const costs = await evaluator.evaluateTx(unsignedTx);
+    const costs = await evaluator.evaluateTx(built.tx);
 
     console.log("Evaluation results:");
     costs.forEach((cost, i) => {
@@ -401,12 +484,12 @@ async function evaluateSmartContract() {
 
 ### Invalid Script
 
-**Problem:** Evaluation fails with script execution error.
+**Problem:** Evaluation fails with a script execution error. `evaluateTx` rejects with a `ScriptEvaluationError`, whose `failures` give the redeemer that failed (`tag` and `index`) and the script's `logs`. The evaluator of `@meshsdk/core-csl` threw an `Error` whose message held them as JSON. In `builder.build`, the build rejects with a `TxBuildError` of code `EVALUATION_FAILED`: its `details.failures` hold the same entries with the part of each redeemer, and its `cause` is the `ScriptEvaluationError`.
 
 **Solution:**
 1. Verify the script CBOR is correct
 2. Check that datum and redeemer match what the script expects
-3. Ensure the script version (V1, V2, V3) matches the transaction builder call
+3. Ensure the script version (V1, V2, V3) matches the `version` of the script you give the builder
 
 ### Budget Exceeded
 
@@ -434,6 +517,6 @@ async function evaluateSmartContract() {
 ## Related Links
 
 - [Offline Fetcher](/providers/offline-fetcher) - Mock blockchain data for testing
-- [MeshJS Transaction Builder](/transaction/basics)
+- [MeshJS Transaction Builder](/apis/txbuilder/basics)
 - [MeshJS Smart Contracts](/smart-contracts)
-- [Plutus Script Development](/guides/plutus)
+- [Plutus Scripts with TxBuilder](/apis/txbuilder/smart-contracts)

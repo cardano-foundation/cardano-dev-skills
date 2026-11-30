@@ -118,27 +118,24 @@ See the [Wallet documentation](/apis/wallets).
 
 ### How do I build transactions?
 
-Use `MeshTxBuilder` for intuitive transaction construction:
+Use `TxBuilder` for intuitive transaction construction:
 
 ```typescript
-import { MeshTxBuilder } from '@meshsdk/core';
+import { output, TxBuilder } from '@meshsdk/core';
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  verbose: true,
-});
+const builder = new TxBuilder({ network: 'mainnet', provider });
 
-const unsignedTx = await txBuilder
-  .txOut('addr1...', [{ unit: 'lovelace', quantity: '1000000' }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  output({ address: 'addr1...', value: { lovelace: 1_000_000n } }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign();
+await built.submit();
+const txHash = built.txHash;
 ```
 
-See the [MeshTxBuilder documentation](/apis/txbuilder).
+See the [TxBuilder documentation](/apis/txbuilder).
 
 ### Does Mesh support smart contracts?
 
@@ -176,7 +173,7 @@ See the [Minting guide](/guides/nft-collection).
 
 ### Where can I find examples?
 
-- [Documentation](/docs) - Guides with code samples
+- [Documentation](/guides) - Guides with code samples
 - [GitHub examples](https://github.com/MeshJS/examples) - Working projects
 - [API pages](/apis) - Interactive demos
 
@@ -247,7 +244,7 @@ See the [contributing guide](https://github.com/MeshJS/mesh/blob/main/CONTRIBUTI
 
 - [Discord community](https://discord.gg/dH48jH3BKa)
 - [GitHub Discussions](https://github.com/MeshJS/mesh/discussions)
-- [Documentation](/docs)
+- [Documentation](/)
 
 <script type="application/ld+json">
 {JSON.stringify({

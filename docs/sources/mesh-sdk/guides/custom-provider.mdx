@@ -521,29 +521,24 @@ export class CustomProvider implements IFetcher, ISubmitter {
 Use the custom provider with Mesh:
 
 ```typescript
-import { MeshTxBuilder } from "@meshsdk/core";
+import { output, TxBuilder } from "@meshsdk/core";
 import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
 import { CustomProvider } from "./providers/custom-provider";
 
 const provider = new CustomProvider("https://your-api.com", "your-api-key");
 const wallet = await MeshCardanoBrowserWallet.enable("eternl");
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+// The builder reads through your provider, and submits through it too
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const utxos = await wallet.getUtxos();
-const changeAddress = await wallet.getChangeAddress();
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+  { payer: wallet }, // the wallet's UTxOs pay, and the change goes back to it
+);
 
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
-
-const signedTx = await wallet.signTx(unsignedTx);
-const txHash = await provider.submitTx(signedTx);
+await built.sign(); // the wallet signs
+await built.submit(); // provider.submitTx
+const txHash = built.txHash;
 ```
 
 ## Troubleshooting

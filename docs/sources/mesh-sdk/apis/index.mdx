@@ -22,7 +22,7 @@ npm install @meshsdk/core
 ```
 
 ```tsx
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
 
 // Connect to a browser wallet
@@ -30,20 +30,17 @@ const wallet = await MeshCardanoBrowserWallet.enable("eternl");
 
 // Initialize provider and transaction builder
 const provider = new BlockfrostProvider("<YOUR_API_KEY>");
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+const builder = new TxBuilder({ network: "preprod", provider });
 
-// Build and submit a transaction
-const utxos = await wallet.getUtxosMesh();
-const changeAddress = await wallet.getChangeAddressBech32();
+// Build and submit a transaction: the wallet pays, its UTxOs and change address are read
+const built = await builder.build(
+  output({ address: "addr_test1...", value: { lovelace: 5_000_000n } }),
+  { payer: wallet },
+);
 
-const unsignedTx = await txBuilder
-  .txOut("addr_test1...", [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
-
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign(); // the wallet signs
+await built.submit({ submitter: wallet }); // the wallet submits
+const txHash = built.txHash;
 ```
 
 ## API Categories
@@ -51,7 +48,7 @@ const txHash = await wallet.submitTx(signedTx);
 | Category | Purpose | Key Classes |
 |----------|---------|-------------|
 | [Wallets](/apis/wallets) | Connect and interact with user wallets | `MeshCardanoBrowserWallet`, `MeshCardanoHeadlessWallet` |
-| [Transaction Builder](/apis/txbuilder) | Construct and customize transactions | `MeshTxBuilder` |
+| [Transaction Builder](/apis/txbuilder) | Construct and customize transactions | `TxBuilder` |
 | [Transaction Parser](/apis/txparser) | Parse and test transaction data | `MeshTxParser`, `TxTester` |
 | [Data](/apis/data) | Handle Cardano data types and conversions | `MeshValue`, JSON/Mesh formats |
 | [Utilities](/apis/utilities) | Serialize, deserialize, and resolve data | Serializers, deserializers, resolvers |
@@ -83,18 +80,18 @@ const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
 Build any type of Cardano transaction with fine-grained control over inputs, outputs, metadata, and scripts.
 
 ```tsx
-import { MeshTxBuilder } from "@meshsdk/core";
+import { metadata, mint, output, TxBuilder } from "@meshsdk/core";
 
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const unsignedTx = await txBuilder
-  .txOut(recipient, [{ unit: "lovelace", quantity: "5000000" }])
-  .mint("1", policyId, assetName)
-  .mintingScript(forgingScript)
-  .metadataValue(721, metadata)
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  [
+    output({ address: recipient, value: { lovelace: 5_000_000n } }),
+    mint.native({ script: forgingScript, assets: { [assetName]: 1n } }),
+    metadata({ metadataLabel: 721n, value: nft }),
+  ],
+  { payer: wallet },
+);
 ```
 
 [Learn more about Transaction Builder →](/apis/txbuilder)

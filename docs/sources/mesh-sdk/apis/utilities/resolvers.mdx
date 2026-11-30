@@ -98,25 +98,25 @@ resolveTxHash(txCbor: string): string
 ### Example
 
 ```tsx
-import { resolveTxHash, MeshTxBuilder } from "@meshsdk/core";
+import { output, resolveTxHash, TxBuilder } from "@meshsdk/core";
 
-const txBuilder = new MeshTxBuilder();
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const unsignedTx = await txBuilder
-  .txOut("addr_test1vpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0c7e4cxr", [
-    { unit: "lovelace", quantity: "1500000" },
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  output({
+    address: "addr_test1vpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0c7e4cxr",
+    value: { lovelace: 1_500_000n },
+  }),
+  { payer: wallet },
+);
 
-// Get hash before signing
-const hash1 = resolveTxHash(unsignedTx);
+// Get hash before signing (built.txHash holds it too)
+const hash1 = resolveTxHash(built.tx);
 console.log("Transaction Hash:", hash1);
 
 // Hash remains the same after signing
-const signedTx = await wallet.signTx(unsignedTx);
-const hash2 = resolveTxHash(signedTx);
+await built.sign();
+const hash2 = resolveTxHash(built.signedTx!);
 
 console.log("Hashes match:", hash1 === hash2); // true
 ```
@@ -526,19 +526,20 @@ console.log("Current Slot:", currentSlot);
 ### Example: Time-Locked Transaction
 
 ```tsx
-import { resolveSlotNo, MeshTxBuilder } from "@meshsdk/core";
+import { output, resolveSlotNo, TxBuilder, validity } from "@meshsdk/core";
 
 // Lock transaction until 1 hour from now
 const oneHourFromNow = Date.now() + 60 * 60 * 1000;
 const validFromSlot = resolveSlotNo("preprod", oneHourFromNow);
 
-const txBuilder = new MeshTxBuilder();
-await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .invalidBefore(validFromSlot)
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const builder = new TxBuilder({ network: "preprod", provider });
+const built = await builder.build(
+  [
+    output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+    validity({ invalidBefore: Number(validFromSlot) }), // or validity({ from: oneHourFromNow }), in ms
+  ],
+  { payer: wallet },
+);
 ```
 
 ---

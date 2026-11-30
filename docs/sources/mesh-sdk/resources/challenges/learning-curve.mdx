@@ -13,7 +13,7 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   steps={[
     { name: "Install Mesh SDK", text: "Run npm install @meshsdk/core @meshsdk/react to add the Cardano SDK." },
     { name: "Connect a wallet", text: "Use MeshCardanoBrowserWallet to connect any Cardano wallet with a single function call." },
-    { name: "Build your first transaction", text: "Use MeshTxBuilder to construct and submit a simple ADA transfer." }
+    { name: "Build your first transaction", text: "Use TxBuilder to build and submit a simple ADA transfer." }
   ]}
 />
 
@@ -92,18 +92,14 @@ function App() {
 ### Build a transaction
 
 ```typescript
-import { MeshTxBuilder } from "@meshsdk/core";
+import { output, TxBuilder } from "@meshsdk/core";
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(myAddress)
-  .selectUtxosFrom(myUtxos)
-  .complete();
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+  { payer: { changeAddress: myAddress, utxos: myUtxos } }, // or a wallet: { payer: wallet }
+);
 ```
 
 You say "send 5 ADA to this address." Mesh handles UTXO selection, fee calculation, and change automatically.
@@ -137,14 +133,15 @@ const utxos = await wallet.getUtxosMesh();
 | Multi-asset transactions | Token bundles |
 
 ```typescript
-const tx = await txBuilder
-  .txOut(recipient, [
-    { unit: "lovelace", quantity: "2000000" },
-    { unit: policyId + assetName, quantity: "10" }
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output } from "@meshsdk/core";
+
+const built = await builder.build(
+  output({
+    address: recipient,
+    value: { lovelace: 2_000_000n, [policyId + assetName]: 10n },
+  }),
+  { payer: wallet },
+);
 ```
 
 ### Week 3: Metadata
@@ -156,12 +153,15 @@ const tx = await txBuilder
 | Message standards | CIP-20 |
 
 ```typescript
-const tx = await txBuilder
-  .txOut(recipient, [{ unit: "lovelace", quantity: "5000000" }])
-  .metadataValue("674", { msg: ["Hello Cardano"] })
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { message, output } from "@meshsdk/core";
+
+const built = await builder.build(
+  [
+    output({ address: recipient, value: { lovelace: 5_000_000n } }),
+    message({ text: "Hello Cardano" }), // CIP-20, metadata label 674
+  ],
+  { payer: wallet },
+);
 ```
 
 ### Week 4+: Smart contracts
@@ -173,13 +173,17 @@ const tx = await txBuilder
 | Script execution | Budgets, collateral |
 
 ```typescript
-const tx = await txBuilder
-  .spendingPlutusScript("V2")
-  .txIn(scriptUtxo.input.txHash, scriptUtxo.input.outputIndex)
-  .txInScript(scriptCbor)
-  .txInDatumValue(datum)
-  .txInRedeemerValue(redeemer)
-  .complete();
+import { spend } from "@meshsdk/core";
+
+const built = await builder.build(
+  spend.plutus({
+    utxo: scriptUtxo,
+    script: { code: scriptCbor, version: "V2" },
+    datum: { data: datum }, // the datum of an output that holds only its hash
+    redeemer: { data: redeemer },
+  }),
+  { payer: wallet }, // collateral and the execution budget are worked out for you
+);
 ```
 
 ---
@@ -188,10 +192,10 @@ const tx = await txBuilder
 
 | Term | Meaning | Mesh usage |
 |------|---------|------------|
-| Lovelace | Smallest ADA unit (1M = 1 ADA) | `{ unit: "lovelace", quantity: "1000000" }` |
+| Lovelace | Smallest ADA unit (1M = 1 ADA) | `{ lovelace: 1_000_000n }` |
 | UTXO | Unspent output - a "coin" to spend | `wallet.getUtxos()` |
-| Datum | Data attached to script output | `txInDatumValue()` |
-| Redeemer | Input to unlock script output | `txInRedeemerValue()` |
+| Datum | Data attached to script output | `datum` of `output()` and `spend.plutus()` |
+| Redeemer | Input to unlock script output | `redeemer` of `spend.plutus()` |
 | Policy ID | Token collection identifier | Part of asset unit string |
 
 ---
@@ -242,7 +246,7 @@ Full type definitions for IDE autocompletion and compile-time error catching.
 
 | Resource | Link |
 |----------|------|
-| Mesh Documentation | [/docs](/docs) |
+| Mesh Documentation | [meshjs.dev](/) |
 | Getting Started | [/guides](/guides) |
 | Developer Portal | [developers.cardano.org](https://developers.cardano.org) |
 | Discord | [Join](https://discord.gg/dH48jH3BKa) |

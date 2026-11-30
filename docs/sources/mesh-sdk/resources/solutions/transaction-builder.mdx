@@ -13,8 +13,8 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   steps={[
     { name: "Install Mesh core", text: "Run npm install @meshsdk/core to add transaction building capabilities." },
     { name: "Configure a provider", text: "Set up Blockfrost or another provider to fetch UTXOs and submit transactions." },
-    { name: "Create MeshTxBuilder", text: "Initialize MeshTxBuilder with your provider." },
-    { name: "Build and submit", text: "Define outputs, call complete(), then sign and submit." }
+    { name: "Create TxBuilder", text: "Initialize TxBuilder with your network and provider." },
+    { name: "Build and submit", text: "Pass your outputs and a payer to build(), then sign and submit." }
   ]}
 />
 
@@ -22,24 +22,24 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   faqs={[
     {
       question: "How does Mesh handle UTXO selection?",
-      answer: "Mesh analyzes your outputs and selects optimal UTXOs from your wallet to cover the transaction. It considers token requirements, minimizes inputs, and handles change automatically."
+      answer: "TxBuilder reads the payer's UTXOs and selects inputs that cover the outputs, deposits and fee: each token from the UTXOs that hold the most of it, then lovelace from ADA-only UTXOs first, largest first. What is left goes back to the payer as change."
     },
     {
       question: "Does Mesh calculate fees automatically?",
-      answer: "Yes. When you call complete(), Mesh calculates the exact fee based on transaction size and protocol parameters."
+      answer: "Yes. When you call build(), Mesh calculates the fee from the transaction's size, its scripts' execution units, the reference scripts it uses and the protocol parameters."
     },
     {
       question: "Can I build complex multi-output transactions?",
-      answer: "Yes. MeshTxBuilder supports multiple outputs, native tokens, metadata, smart contract interactions, and multi-signature requirements."
+      answer: "Yes. TxBuilder supports multiple outputs, native tokens, metadata, smart contract interactions, and multi-signature requirements."
     },
     {
       question: "What happens if my transaction fails?",
-      answer: "Mesh provides descriptive error messages for common issues like insufficient funds, invalid addresses, or missing collateral."
+      answer: "Mesh throws errors with a code and details for common issues, such as INSUFFICIENT_FUNDS with the amount missing, INVALID_ADDRESS, or INSUFFICIENT_COLLATERAL."
     }
   ]}
 />
 
-MeshTxBuilder simplifies Cardano transaction construction. Specify outputs, and Mesh handles UTXO selection, fee calculation, and change management automatically.
+TxBuilder simplifies Cardano transaction construction. Specify outputs, and Mesh handles UTXO selection, fee calculation, and change management automatically.
 
 ## Quick start
 
@@ -50,25 +50,22 @@ npm install @meshsdk/core @meshsdk/react
 ### Basic transaction
 
 ```typescript
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
 
 const provider = new BlockfrostProvider("<your-api-key>");
 const wallet = await MeshCardanoBrowserWallet.enable("eternl");
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(await wallet.getChangeAddressBech32())
-  .selectUtxosFrom(await wallet.getUtxosMesh())
-  .complete();
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign(); // the wallet signs
+await built.submit({ submitter: wallet }); // the wallet submits
+const txHash = built.txHash;
 ```
 
 ---
@@ -77,7 +74,7 @@ const txHash = await wallet.submitTx(signedTx);
 
 | Feature | Description |
 |---------|-------------|
-| Automatic UTXO selection | Optimal input selection based on outputs |
+| Automatic UTXO selection | Inputs chosen from the payer's UTXOs to cover the outputs and fee |
 | Fee calculation | Precise fee using protocol parameters |
 | Change handling | Automatic change output with correct address |
 | Native token support | Send tokens with automatic minimum ADA |
@@ -93,81 +90,99 @@ const txHash = await wallet.submitTx(signedTx);
 ### Send ADA
 
 ```typescript
-const tx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "10000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output } from "@meshsdk/core";
+
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 10_000_000n } }),
+  { payer: wallet },
+);
 ```
 
 ### Send native tokens
 
 ```typescript
-const tx = await txBuilder
-  .txOut(recipientAddress, [
-    { unit: policyId + assetName, quantity: "1" },
-    { unit: "lovelace", quantity: "2000000" }
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output } from "@meshsdk/core";
+
+const built = await builder.build(
+  output({
+    address: recipientAddress,
+    value: { [policyId + assetName]: 1n, lovelace: 2_000_000n },
+  }),
+  { payer: wallet },
+);
 ```
 
 ### Send to multiple recipients
 
 ```typescript
-const tx = await txBuilder
-  .txOut(address1, [{ unit: "lovelace", quantity: "5000000" }])
-  .txOut(address2, [{ unit: "lovelace", quantity: "3000000" }])
-  .txOut(address3, [{ unit: "lovelace", quantity: "7000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output } from "@meshsdk/core";
+
+const built = await builder.build(
+  [
+    output({ address: address1, value: { lovelace: 5_000_000n } }),
+    output({ address: address2, value: { lovelace: 3_000_000n } }),
+    output({ address: address3, value: { lovelace: 7_000_000n } }),
+  ],
+  { payer: wallet },
+);
 ```
 
 ### Add metadata
 
 ```typescript
-const tx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .metadataValue("674", { msg: ["Transaction message"] })
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { message, output } from "@meshsdk/core";
+
+const built = await builder.build(
+  [
+    output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+    message({ text: "Transaction message" }), // metadata label 674
+  ],
+  { payer: wallet },
+);
 ```
 
 ### Mint tokens
 
 ```typescript
-const tx = await txBuilder
-  .mint("1", policyId, tokenName)
-  .mintingScript(mintingScript)
-  .mintRedeemerValue(redeemer)
-  .txOut(recipientAddress, [
-    { unit: policyId + tokenName, quantity: "1" },
-    { unit: "lovelace", quantity: "2000000" }
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { mint, output } from "@meshsdk/core";
+
+const built = await builder.build(
+  [
+    mint.plutus({
+      script: { code: mintingScript, version: "V3" },
+      redeemer: { data: redeemer },
+      assets: { [tokenName]: 1n },
+    }),
+    output({
+      address: recipientAddress,
+      value: { [policyId + tokenName]: 1n, lovelace: 2_000_000n },
+    }),
+  ],
+  { payer: wallet },
+);
 ```
 
 ### Interact with smart contracts
 
 ```typescript
-const tx = await txBuilder
-  .spendingPlutusScriptV2()
-  .txIn(scriptUtxo.input.txHash, scriptUtxo.input.outputIndex)
-  .txInInlineDatumPresent()
-  .txInRedeemerValue(redeemer)
-  .txInScript(script)
-  .txOut(recipientAddress, scriptUtxo.output.amount)
-  .txOutInlineDatumValue(newDatum)
-  .requiredSignerHash(signerPkh)
-  .changeAddress(changeAddress)
-  .txInCollateral(collateralUtxo.input.txHash, collateralUtxo.input.outputIndex)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { guard, output, spend } from "@meshsdk/core";
+
+const built = await builder.build(
+  [
+    spend.plutus({
+      utxo: scriptUtxo, // the inline datum is read from the output
+      script: { code: script, version: "V2" },
+      redeemer: { data: redeemer },
+    }),
+    output({
+      address: recipientAddress,
+      value: scriptUtxo.output.amount,
+      datum: { type: "inline", data: newDatum },
+    }),
+    guard.pubKey({ keyHash: signerPkh }),
+  ],
+  { payer: wallet }, // collateral is picked from the payer's UTXOs
+);
 ```
 
 ---
@@ -177,36 +192,43 @@ const tx = await txBuilder
 ### Manual UTXO selection
 
 ```typescript
-const tx = await txBuilder
-  .txIn(specificUtxo.input.txHash, specificUtxo.input.outputIndex)
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(changeAddress)
-  .complete();
+import { output, spend } from "@meshsdk/core";
+
+const built = await builder.build(
+  [
+    spend.pubKey({ utxo: specificUtxo }), // always spent; other inputs only if it does not cover
+    output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+  ],
+  { payer: wallet },
+);
 ```
 
 ### Validity intervals
 
 ```typescript
-const slot = await provider.resolveSlotNo("now");
+import { output, validity } from "@meshsdk/core";
 
-const tx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .invalidBefore(slot)
-  .invalidHereafter(slot + 600) // Valid for ~10 minutes
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  [
+    output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+    validity({ until: Date.now() + 10 * 60_000 }), // Valid for ~10 minutes from now
+  ],
+  { payer: wallet },
+);
 ```
 
 ### Required signers
 
 ```typescript
-const tx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .requiredSignerHash(additionalSignerPkh)
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { guard, output } from "@meshsdk/core";
+
+const built = await builder.build(
+  [
+    output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+    guard.pubKey({ keyHash: additionalSignerPkh }),
+  ],
+  { payer: wallet },
+);
 ```
 
 ---
@@ -214,20 +236,21 @@ const tx = await txBuilder
 ## Error handling
 
 ```typescript
-try {
-  const tx = await txBuilder
-    .txOut(recipientAddress, amount)
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+import { output, TxError } from "@meshsdk/core";
 
-  const signedTx = await wallet.signTx(tx);
-  const txHash = await wallet.submitTx(signedTx);
-  console.log("Transaction submitted:", txHash);
+try {
+  const built = await builder.build(
+    output({ address: recipientAddress, value: amount }),
+    { payer: wallet },
+  );
+
+  await built.sign();
+  await built.submit();
+  console.log("Transaction submitted:", built.txHash);
 } catch (error) {
-  if (error.message.includes("Insufficient")) {
+  if (TxError.is(error, "INSUFFICIENT_FUNDS")) {
     showError("Not enough ADA to complete this transaction");
-  } else if (error.message.includes("User")) {
+  } else if (TxError.is(error, "SIGN_DECLINED")) {
     showInfo("Transaction cancelled");
   } else {
     showError("Transaction failed. Please try again.");
@@ -235,33 +258,31 @@ try {
 }
 ```
 
+`TxError.is` checks the error's code, not its message, and `error.details` of `INSUFFICIENT_FUNDS` says which unit is short and by how much. After `SUBMIT_FAILED` the transaction may still land: call `submit()` again on the same `built` instead of building a new one. Every code is in [Errors](/apis/txbuilder/errors).
+
 ---
 
 ## Integration with React
 
 ```tsx
 import { useWallet } from "@meshsdk/react";
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 
 function SendButton({ recipient, amount }) {
   const { wallet } = useWallet();
   const provider = new BlockfrostProvider("<api-key>");
 
   async function handleSend() {
-    const txBuilder = new MeshTxBuilder({
-      fetcher: provider,
-      submitter: provider,
-    });
+    const builder = new TxBuilder({ network: "preprod", provider });
 
-    const tx = await txBuilder
-      .txOut(recipient, [{ unit: "lovelace", quantity: amount }])
-      .changeAddress(await wallet.getChangeAddress())
-      .selectUtxosFrom(await wallet.getUtxos())
-      .complete();
+    const built = await builder.build(
+      output({ address: recipient, value: { lovelace: BigInt(amount) } }),
+      { payer: wallet },
+    );
 
-    const signedTx = await wallet.signTx(tx);
-    const txHash = await wallet.submitTx(signedTx);
-    return txHash;
+    await built.sign();
+    await built.submit({ submitter: wallet });
+    return built.txHash;
   }
 
   return <button onClick={handleSend}>Send {Number(amount) / 1_000_000} ADA</button>;
@@ -270,7 +291,7 @@ function SendButton({ recipient, amount }) {
 
 ---
 
-## Why MeshTxBuilder
+## Why TxBuilder
 
 | Benefit | Details |
 |---------|---------|
@@ -290,3 +311,4 @@ function SendButton({ recipient, amount }) {
 | Transaction failures | [/resources/challenges/transaction-failures](/resources/challenges/transaction-failures) |
 | UTXO model | [/resources/challenges/utxo-model](/resources/challenges/utxo-model) |
 | Transaction documentation | [/apis/txbuilder](/apis/txbuilder) |
+| Migrating from MeshTxBuilder | [/apis/txbuilder/migration](/apis/txbuilder/migration) |

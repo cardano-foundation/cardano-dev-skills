@@ -62,7 +62,7 @@ aiken build
 ```
 
 ```typescript
-import { MeshTxBuilder, applyParamsToScript, resolvePlutusScriptAddress } from "@meshsdk/core";
+import { applyParamsToScript, resolvePlutusScriptAddress } from "@meshsdk/core";
 import blueprint from "./plutus.json";
 
 const scriptCbor = applyParamsToScript(blueprint.validators[0].compiledCode, []);
@@ -84,7 +84,7 @@ const scriptAddress = resolvePlutusScriptAddress({ code: scriptCbor, version: "V
 
 ## Related Links
 
-- <Link href="/docs/aiken/getting-started">Getting Started</Link> - Install Aiken and set up your environment
-- <Link href="/docs/aiken/first-script">Write a Smart Contract</Link> - Create your first validator
-- <Link href="/docs/aiken/transactions">Build Transactions</Link> - Lock and redeem assets
+- <Link href="/aiken/getting-started">Getting Started</Link> - Install Aiken and set up your environment
+- <Link href="/aiken/first-script">Write a Smart Contract</Link> - Create your first validator
+- <Link href="/aiken/transactions">Build Transactions</Link> - Lock and redeem assets
 - <Link href="https://aiken-lang.org">Aiken Documentation</Link> - Official Aiken language reference

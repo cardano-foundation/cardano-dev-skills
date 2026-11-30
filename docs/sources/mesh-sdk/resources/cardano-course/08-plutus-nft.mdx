@@ -287,10 +287,13 @@ Before minting NFTs, initialize the oracle with its state thread token.
 ```ts
 import {
   BlockfrostProvider,
-  MeshTxBuilder,
+  TxBuilder,
   applyParamsToScript,
+  metadata,
+  mint,
+  output,
   resolveScriptHash,
-  serializePlutusScript,
+  spend,
   mOutputReference,
   mConStr0,
   mPubKeyAddress,
@@ -300,6 +303,7 @@ import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
 import blueprint from "./plutus.json";
 
 const provider = new BlockfrostProvider("YOUR_BLOCKFROST_API_KEY");
+const builder = new TxBuilder({ network: "preprod", provider });
 
 // Initialize wallet
 const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
@@ -311,7 +315,6 @@ const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
 });
 
 const utxos = await wallet.getUtxosMesh();
-const collateral = (await wallet.getCollateral())[0];
 const walletAddress = await wallet.getChangeAddressBech32();
 
 // Select a UTXO to parameterize the one-time minting policy
@@ -332,55 +335,45 @@ const oracleNftPolicyId = resolveScriptHash(oracleNftScript, "V3");
 const oracleValidator = blueprint.validators.find(
   (v) => v.title === "oracle.oracle.spend"
 );
-const oracleScript = serializePlutusScript(
-  { code: oracleValidator.compiledCode, version: "V3" },
-  undefined,
-  "preprod"
-);
+const oracleScript = { code: oracleValidator.compiledCode, version: "V3" as const };
+const oracleAddress = builder.scriptAddress(oracleScript);
 
 // Build initial oracle datum
 const { pubKeyHash, stakeCredentialHash } = deserializeAddress(walletAddress);
 const lovelacePrice = 5000000; // 5 ADA per NFT
 
-const txBuilder = new MeshTxBuilder({ fetcher: provider, verbose: true });
+const built = await builder.build(
+  [
+    // Consume the parameter UTXO (enables one-time minting)
+    spend.pubKey({ utxo: paramUtxo }),
+    // Mint the oracle NFT
+    mint.plutus({
+      script: { code: oracleNftScript, version: "V3" },
+      redeemer: { data: mConStr0([]) }, // RMint
+      assets: { "": 1n },
+    }),
+    // Send oracle NFT to oracle address with initial datum
+    output({
+      address: oracleAddress,
+      value: { [oracleNftPolicyId]: 1n },
+      datum: {
+        type: "inline",
+        data: mConStr0([
+          0, // count starts at 0
+          lovelacePrice,
+          mPubKeyAddress(pubKeyHash, stakeCredentialHash),
+        ]),
+      },
+    }),
+  ],
+  // The builder picks collateral from the wallet's UTXOs
+  { payer: wallet },
+);
 
-const unsignedTx = await txBuilder
-  // Consume the parameter UTXO (enables one-time minting)
-  .txIn(
-    paramUtxo.input.txHash,
-    paramUtxo.input.outputIndex,
-    paramUtxo.output.amount,
-    paramUtxo.output.address
-  )
-  // Mint the oracle NFT
-  .mintPlutusScriptV3()
-  .mint("1", oracleNftPolicyId, "")
-  .mintingScript(oracleNftScript)
-  .mintRedeemerValue(mConStr0([]))  // RMint
-  // Send oracle NFT to oracle address with initial datum
-  .txOut(oracleScript.address, [{ unit: oracleNftPolicyId, quantity: "1" }])
-  .txOutInlineDatumValue(
-    mConStr0([
-      0,  // count starts at 0
-      lovelacePrice,
-      mPubKeyAddress(pubKeyHash, stakeCredentialHash),
-    ])
-  )
-  // Collateral
-  .txInCollateral(
-    collateral.input.txHash,
-    collateral.input.outputIndex,
-    collateral.output.amount,
-    collateral.output.address
-  )
-  .changeAddress(walletAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+await built.sign();
+await built.submit();
 
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
-
-console.log("Oracle setup transaction:", txHash);
+console.log("Oracle setup transaction:", built.txHash);
 // Save paramUtxo info for later use
 ```
 
@@ -389,7 +382,7 @@ console.log("Oracle setup transaction:", txHash);
 With the oracle set up, mint NFTs by updating the oracle state and minting the token.
 
 ```ts
-import { stringToHex, parseDatumCbor, integer, conStr0 } from "@meshsdk/core";
+import { stringToHex, deserializeDatum, integer, conStr0, serializeAddressObj } from "@meshsdk/core";
 
 // Helper to find UTXOs with a specific token
 const getAddressUtxosWithToken = async (address: string, assetHex: string) => {
@@ -402,13 +395,13 @@ const getAddressUtxosWithToken = async (address: string, assetHex: string) => {
 
 // Get current oracle data
 const getOracleData = async () => {
-  const oracleUtxo = (await getAddressUtxosWithToken(oracleScript.address, oracleNftPolicyId))[0];
-  const oracleDatum = parseDatumCbor(oracleUtxo.output.plutusData!);
+  const oracleUtxo = (await getAddressUtxosWithToken(oracleAddress, oracleNftPolicyId))[0];
+  const oracleDatum = deserializeDatum(oracleUtxo.output.plutusData!);
 
   return {
-    nftIndex: oracleDatum.fields[0].int,
-    lovelacePrice: oracleDatum.fields[1].int,
-    feeCollectorAddress: serializeAddressObj(oracleDatum.fields[2], "preprod"),
+    nftIndex: Number(oracleDatum.fields[0].int), // integers are read as bigint
+    lovelacePrice: Number(oracleDatum.fields[1].int),
+    feeCollectorAddress: serializeAddressObj(oracleDatum.fields[2], 0), // 0: a test network
     feeCollectorAddressObj: oracleDatum.fields[2],
     oracleUtxo,
   };
@@ -416,10 +409,6 @@ const getOracleData = async () => {
 
 // Mint the NFT
 const mintNft = async () => {
-  const utxos = await wallet.getUtxosMesh();
-  const collateral = (await wallet.getCollateral())[0];
-  const walletAddress = await wallet.getChangeAddressBech32();
-
   const collectionName = "MyNFTCollection";
 
   // Get NFT minting script
@@ -447,59 +436,53 @@ const mintNft = async () => {
     feeCollectorAddressObj,
   ]);
 
-  const txBuilder = new MeshTxBuilder({ fetcher: provider, verbose: true });
-
-  // Spend the oracle UTXO
-  txBuilder
-    .spendingPlutusScriptV3()
-    .txIn(
-      oracleUtxo.input.txHash,
-      oracleUtxo.input.outputIndex,
-      oracleUtxo.output.amount,
-      oracleUtxo.output.address
-    )
-    .txInRedeemerValue(mConStr0([]))  // MintPlutusNFT
-    .txInScript(oracleValidator.compiledCode)
-    .txInInlineDatumPresent()
-
-    // Output oracle with updated state
-    .txOut(oracleScript.address, [{ unit: oracleNftPolicyId, quantity: "1" }])
-    .txOutInlineDatumValue(updatedOracleDatum, "JSON")
-
-    // Mint the NFT
-    .mintPlutusScriptV3()
-    .mint("1", nftPolicyId, tokenNameHex)
-    .mintingScript(nftScript)
-    .mintRedeemerValue(mConStr0([]));  // RMint
-
-  // Add CIP-25 metadata
+  // CIP-25 metadata
   const assetMetadata = {
     name: tokenName,
     image: "ipfs://QmRzicpReutwCkM6aotuKjErFCUD213DpwPq6ByuzMJaua",
     mediaType: "image/jpg",
     description: "This NFT was minted by Mesh (https://meshjs.dev/).",
   };
-  const metadata = { [nftPolicyId]: { [tokenName]: assetMetadata } };
-  txBuilder.metadataValue(721, metadata);
+  const nftMetadata = { [nftPolicyId]: { [tokenName]: assetMetadata } };
 
-  // Pay the fee
-  txBuilder
-    .txOut(feeCollectorAddress, [{ unit: "lovelace", quantity: lovelacePrice.toString() }])
-    .txInCollateral(
-      collateral.input.txHash,
-      collateral.input.outputIndex,
-      collateral.output.amount,
-      collateral.output.address
-    )
-    .changeAddress(walletAddress)
-    .selectUtxosFrom(utxos);
+  const built = await builder.build(
+    [
+      // Spend the oracle UTXO: its inline datum is read from the output
+      spend.plutus({
+        utxo: oracleUtxo,
+        script: oracleScript,
+        redeemer: { data: mConStr0([]) }, // MintPlutusNFT
+      }),
 
-  const unsignedTx = await txBuilder.complete();
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  const txHash = await wallet.submitTx(signedTx);
+      // Output oracle with updated state
+      output({
+        address: oracleAddress,
+        value: { [oracleNftPolicyId]: 1n },
+        datum: { type: "inline", data: { type: "JSON", content: updatedOracleDatum } },
+      }),
+
+      // Mint the NFT
+      mint.plutus({
+        script: { code: nftScript, version: "V3" },
+        redeemer: { data: mConStr0([]) }, // RMint
+        assets: { [tokenNameHex]: 1n },
+      }),
+
+      // Add CIP-25 metadata
+      metadata({ metadataLabel: 721n, value: nftMetadata }),
+
+      // Pay the fee
+      output({ address: feeCollectorAddress, value: { lovelace: BigInt(lovelacePrice) } }),
+    ],
+    // The builder picks collateral from the wallet's UTXOs
+    { payer: wallet },
+  );
+
+  await built.sign();
+  await built.submit();
 
   console.log("NFT minted:", tokenName);
-  console.log("Transaction hash:", txHash);
+  console.log("Transaction hash:", built.txHash);
 };
 ```
 

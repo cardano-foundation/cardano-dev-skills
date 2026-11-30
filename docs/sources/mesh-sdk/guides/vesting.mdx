@@ -215,7 +215,7 @@ export function createVestingDatum(
 Create the deposit transaction:
 
 ```typescript
-import { MeshTxBuilder, KoiosProvider } from "@meshsdk/core";
+import { TxBuilder, KoiosProvider, output } from "@meshsdk/core";
 import { useWallet } from "@meshsdk/react";
 import { script, scriptAddress, createVestingDatum } from "@/lib/vesting";
 
@@ -227,9 +227,7 @@ async function depositFunds(
   const provider = new KoiosProvider("preprod");
   const { wallet } = useWallet();
 
-  const utxos = await wallet.getUtxos();
-  const changeAddress = await wallet.getChangeAddress();
-  const ownerAddress = (await wallet.getUsedAddresses())[0];
+  const ownerAddress = (await wallet.getUsedAddressesBech32())[0];
 
   // Calculate lock time
   const lockUntilMs = Date.now() + lockDurationMinutes * 60 * 1000;
@@ -237,18 +235,21 @@ async function depositFunds(
   // Create datum
   const datum = createVestingDatum(lockUntilMs, ownerAddress, beneficiaryAddress);
 
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  const unsignedTx = await txBuilder
+  const built = await builder.build(
     // Lock funds at script with inline datum
-    .txOut(scriptAddress, [{ unit: "lovelace", quantity: amountLovelace }])
-    .txOutInlineDatumValue(datum)
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+    output({
+      address: scriptAddress,
+      value: { lovelace: BigInt(amountLovelace) },
+      datum: { type: "inline", data: datum },
+    }),
+    { payer: wallet }, // the wallet pays and gets the change
+  );
 
-  const signedTx = await wallet.signTx(unsignedTx);
-  const txHash = await wallet.submitTx(signedTx);
+  await built.sign();
+  await built.submit({ submitter: wallet });
+  const txHash = built.txHash;
 
   console.log("Deposited funds:", txHash);
   console.log("Unlocks at:", new Date(lockUntilMs).toISOString());
@@ -265,11 +266,13 @@ Create the withdrawal transaction:
 
 ```typescript
 import {
-  MeshTxBuilder,
+  TxBuilder,
   KoiosProvider,
   deserializeAddress,
-  unixTimeToEnclosingSlot,
-  SLOT_CONFIG_NETWORK,
+  deserializeDatum,
+  guard,
+  spend,
+  validity,
 } from "@meshsdk/core";
 import { useWallet } from "@meshsdk/react";
 import { script, scriptAddress, createVestingDatum } from "@/lib/vesting";
@@ -287,9 +290,9 @@ async function withdrawFunds(depositTxHash: string) {
   }
 
   // Parse the inline datum
-  const plutusData = vestingUtxo.output.plutusData;
-  // Extract lock_until from datum
-  const lockUntilMs = plutusData.fields[0].int;
+  const plutusData = deserializeDatum(vestingUtxo.output.plutusData!);
+  // Extract lock_until from datum (a bigint in the datum)
+  const lockUntilMs = Number(plutusData.fields[0].int);
 
   // Check if we can withdraw
   const now = Date.now();
@@ -297,45 +300,28 @@ async function withdrawFunds(depositTxHash: string) {
     throw new Error(`Cannot withdraw yet. Unlocks in ${Math.ceil((lockUntilMs - now) / 60000)} minutes`);
   }
 
-  const utxos = await wallet.getUtxos();
-  const changeAddress = await wallet.getChangeAddress();
-  const collateral = await wallet.getCollateral();
+  const changeAddress = await wallet.getChangeAddressBech32();
   const { pubKeyHash } = deserializeAddress(changeAddress);
 
-  // Calculate validity interval (must be after lock_until)
-  const invalidBefore = unixTimeToEnclosingSlot(
-    Math.max(lockUntilMs, now - 15000),
-    SLOT_CONFIG_NETWORK.preprod
-  ) + 1;
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
+  const built = await builder.build(
+    [
+      spend.plutus({
+        utxo: vestingUtxo, // the inline datum is read from the output
+        script,
+        redeemer: { data: "" }, // Empty redeemer
+      }),
+      // Validity interval: must start after lock_until, in POSIX ms
+      validity({ from: lockUntilMs + 1 }),
+      guard.pubKey({ keyHash: pubKeyHash }),
+    ],
+    { payer: wallet }, // the unlocked funds go to the wallet as change
+  );
 
-  const unsignedTx = await txBuilder
-    .spendingPlutusScriptV2()
-    .txIn(
-      vestingUtxo.input.txHash,
-      vestingUtxo.input.outputIndex,
-      vestingUtxo.output.amount,
-      scriptAddress
-    )
-    .spendingReferenceTxInInlineDatumPresent()
-    .spendingReferenceTxInRedeemerValue("") // Empty redeemer
-    .txInScript(script.code)
-    .txOut(changeAddress, [])
-    .txInCollateral(
-      collateral[0].input.txHash,
-      collateral[0].input.outputIndex,
-      collateral[0].output.amount,
-      collateral[0].output.address
-    )
-    .invalidBefore(invalidBefore)
-    .requiredSignerHash(pubKeyHash)
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
-
-  const signedTx = await wallet.signTx(unsignedTx, true);
-  const txHash = await wallet.submitTx(signedTx);
+  await built.sign();
+  await built.submit({ submitter: wallet });
+  const txHash = built.txHash;
 
   console.log("Withdrawn funds:", txHash);
   return txHash;
@@ -423,22 +409,22 @@ export default function VestingApp() {
 
 **Cause:** Current time is before `lock_until`.
 
-**Solution:** Wait for the lock period to expire. The `invalidBefore` constraint must be after `lock_until` for the transaction to be valid.
+**Solution:** Wait for the lock period to expire. The lower bound, `validity({ from })`, must be after `lock_until` for the transaction to be valid.
 
 ### Validity interval error
 
-**Cause:** The `invalidBefore` slot is in the past or incorrectly calculated.
+**Cause:** The lower bound is not after `lock_until`, or the builder's `network` is not the network your wallet and provider use.
 
-**Solution:** Ensure you use the correct slot config for your network:
+**Solution:** `validity({ from })` takes POSIX milliseconds, and the builder turns them into a slot of its own `network`, so you need no slot config. Ensure the builder uses your network:
 
 ```typescript
-import { SLOT_CONFIG_NETWORK } from "@meshsdk/core";
+import { TxBuilder } from "@meshsdk/core";
 
 // For preprod testnet
-const slotConfig = SLOT_CONFIG_NETWORK.preprod;
+const builder = new TxBuilder({ network: "preprod", provider });
 
 // For mainnet
-const slotConfig = SLOT_CONFIG_NETWORK.mainnet;
+const mainnetBuilder = new TxBuilder({ network: "mainnet", provider });
 ```
 
 ### Owner vs beneficiary withdrawal
@@ -447,18 +433,21 @@ const slotConfig = SLOT_CONFIG_NETWORK.mainnet;
 
 **Solution:** The owner can withdraw anytime by signing. The beneficiary must:
 1. Sign the transaction
-2. Set `invalidBefore` to a slot after `lock_until`
+2. Set `validity({ from })` to a time after `lock_until`
 
 ### Inline datum not found
 
 **Cause:** The UTxO was created with a datum hash instead of inline datum.
 
-**Solution:** Use `txOutInlineDatumValue` for deposits:
+**Solution:** Use an inline datum for deposits:
 
 ```typescript
-.txOut(scriptAddress, amount)
-.txOutInlineDatumValue(datum)  // Use inline datum
-// NOT .txOutDatumHashValue(datum)
+output({
+  address: scriptAddress,
+  value: amount,
+  datum: { type: "inline", data: datum }, // Use inline datum
+  // NOT { type: "hash", data: datum }
+});
 ```
 
 ## References

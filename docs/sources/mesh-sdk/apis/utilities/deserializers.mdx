@@ -200,19 +200,18 @@ console.log("Pool Key Hash:", keyHash);
 ### Example: Use in Delegation Transaction
 
 ```tsx
-import { deserializePoolId, MeshTxBuilder } from "@meshsdk/core";
+import { certificate, deserializePoolId, TxBuilder } from "@meshsdk/core";
 
 const poolId = "pool107k26e3wrqxwghju2py40ngngx2qcu48ppeg7lk0cm35jl2aenx";
 const poolKeyHash = deserializePoolId(poolId);
 
-const txBuilder = new MeshTxBuilder();
+const builder = new TxBuilder({ network: "preprod", provider });
 
-// Use the key hash in a delegation certificate
-await txBuilder
-  .delegateStakeCertificate(stakeKeyHash, poolKeyHash)
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+// Use the key hash in a delegation certificate (pool also takes the bech32 pool ID)
+const built = await builder.build(
+  certificate.stakeDelegation({ stake: rewardAddress, pool: poolKeyHash }),
+  { payer: wallet },
+);
 ```
 
 ---

@@ -234,7 +234,8 @@ await provider.newTx(tx: HydraTransaction): Promise<string>
 **Example:**
 
 ```tsx
-import { HydraProvider, MeshTxBuilder } from "@meshsdk/hydra";
+import { HydraProvider } from "@meshsdk/hydra";
+import { output, TxBuilder } from "@meshsdk/core";
 import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
 
 const provider = new HydraProvider({
@@ -252,25 +253,24 @@ const wallet = await MeshCardanoHeadlessWallet.fromCliKeys({
   paymentSkey: "58201aae63d93899640e91b51c5e8bd542262df3ecf3246c3854f39c40f4eb83557d",
 });
 
-const utxos = await wallet.getUtxosMesh();
-const changeAddress = await wallet.getChangeAddressBech32();
-
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
+// The head has its own protocol parameters
+const builder = new TxBuilder({
+  network: "preprod",
   params: await provider.fetchProtocolParameters(),
 });
 
-const unsignedTx = await txBuilder
-  .txOut("addr_test1vpd5axpq4qsh8sxvzny49cp22gc5tqx0djf6wmjv5cx7q5qyrzuw8", [
-    { unit: "lovelace", quantity: "3000000" },
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  output({
+    address: "addr_test1vpd5axpq4qsh8sxvzny49cp22gc5tqx0djf6wmjv5cx7q5qyrzuw8",
+    value: { lovelace: 3_000_000n },
+  }),
+  { payer: wallet },
+);
+await built.sign(); // the wallet signs
 
 // Submit via newTx
 const txHash = await provider.newTx({
-  cborHex: unsignedTx,
+  cborHex: built.signedTx!,
   type: "Tx ConwayEra",
   description: "Payment transaction",
 });
@@ -584,7 +584,8 @@ console.log("Transaction submitted:", txHash);
 ## Complete Example
 
 ```tsx
-import { HydraProvider, MeshTxBuilder } from "@meshsdk/hydra";
+import { HydraProvider } from "@meshsdk/hydra";
+import { output, TxBuilder } from "@meshsdk/core";
 import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
 
 async function hydraPayment() {
@@ -612,30 +613,29 @@ async function hydraPayment() {
     paymentSkey: "58201aae63d93899640e91b51c5e8bd542262df3ecf3246c3854f39c40f4eb83557d",
   });
 
-  // Get protocol parameters and UTxOs
+  // Get the head's protocol parameters
   const params = await provider.fetchProtocolParameters();
-  const utxos = await wallet.getUtxosMesh();
-  const changeAddress = await wallet.getChangeAddressBech32();
 
-  // Build transaction
-  const txBuilder = new MeshTxBuilder({
-    fetcher: provider,
-    params: params,
+  // Build transaction: the head's parameters, and the head's provider submits
+  const builder = new TxBuilder({
+    network: "preprod",
+    params,
+    submitter: provider,
   });
 
-  const unsignedTx = await txBuilder
-    .txOut("addr_test1vpd5axpq4qsh8sxvzny49cp22gc5tqx0djf6wmjv5cx7q5qyrzuw8", [
-      { unit: "lovelace", quantity: "3000000" },
-    ])
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    output({
+      address: "addr_test1vpd5axpq4qsh8sxvzny49cp22gc5tqx0djf6wmjv5cx7q5qyrzuw8",
+      value: { lovelace: 3_000_000n },
+    }),
+    { payer: wallet },
+  );
 
   // Sign and submit
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  const txHash = await provider.submitTx(signedTx);
+  await built.sign();
+  await built.submit();
 
-  console.log("Transaction submitted:", txHash);
+  console.log("Transaction submitted:", built.txHash);
 
   // When done, close the head
   // await provider.close();
@@ -699,5 +699,5 @@ async function hydraPayment() {
 - <Link href="https://hydra.family/head-protocol/">Hydra Head Protocol</Link>
 - <Link href="https://hydra.family/head-protocol/docs/getting-started">Hydra Getting Started</Link>
 - <Link href="https://hydra.family/head-protocol/api-reference">Hydra API Reference</Link>
-- [MeshJS Transaction Builder](/transaction/basics)
-- [MeshJS Wallets](/wallets)
+- [MeshJS Transaction Builder](/apis/txbuilder/basics)
+- [MeshJS Wallets](/apis/wallets)

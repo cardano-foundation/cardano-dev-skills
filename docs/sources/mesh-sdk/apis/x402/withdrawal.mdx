@@ -17,20 +17,26 @@ x402 `/settle` is the incoming payment. Whether you then need a withdrawal depen
 
 ## Script (`script`)
 
-x402 only checks that the lock went to **your** script, with the datum you declared. It never spends from it. Unlocking is a normal script spend you build for that contract ([MeshTxBuilder](/apis/txbuilder/smart-contract)): your redeemer, your validity window, your payouts.
+x402 only checks that the lock went to **your** script, with the datum you declared. It never spends from it. Unlocking is a normal script spend you build for that contract ([TxBuilder](/apis/txbuilder/smart-contracts)): your redeemer, your validity window, your payouts.
 
 ```ts
-const unsigned = await new MeshTxBuilder({ fetcher: provider, evaluator: provider })
-  .spendingPlutusScriptV3()
-  .txIn(utxo.input.txHash, utxo.input.outputIndex, utxo.output.amount, utxo.output.address)
-  .txInInlineDatumPresent()
-  .txInRedeemerValue(yourRedeemer, "Mesh")
-  .txInScript(script.code)
-  .txOut(destination, utxo.output.amount)
-  .complete();
+import { output, spend, TxBuilder } from "@meshsdk/core";
+
+const builder = new TxBuilder({ network: "preprod", provider });
+const built = await builder.build(
+  [
+    spend.plutus({
+      utxo,
+      script: { code: script.code, version: "V3" },
+      redeemer: { data: yourRedeemer },
+    }),
+    output({ address: destination, value: utxo.output.amount }),
+  ],
+  { payer: wallet }, // pays the fee and gets the change
+);
 ```
 
-Pass an `evaluator` (the same `BlockfrostProvider` works) so execution units are estimated. Without one, Mesh uses a default budget and the spend can fail on-chain even when the redeemer is right.
+The builder reads the inline datum from the output, evaluates execution units itself and adds collateral from the payer's UTxOs. Sign and submit `built` as in [Transaction Basics](/apis/txbuilder/basics#build-sign-and-submit).
 
 ## Masumi (`masumi`)
 

@@ -526,17 +526,28 @@ await provider.evaluateTx(tx: string): Promise<Omit<Action, "data">[]>
 **Example:**
 
 ```tsx
-import { YaciProvider, MeshTxBuilder } from "@meshsdk/core";
+import { customNetwork, TxBuilder, YaciProvider } from "@meshsdk/core";
 
 const provider = new YaciProvider("http://localhost:3001");
 
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+const builder = new TxBuilder({
+  // The devnet's clock: systemStart from its genesis, Yaci's default slot and epoch lengths
+  network: customNetwork({
+    systemStart: "<GENESIS_SYSTEM_START>",
+    slotLengthMs: 1_000,
+    epochLength: 500,
+  }),
+  provider,
+});
 
-const unsignedTx = await txBuilder
-  // ... transaction building code
-  .complete();
+const built = await builder.build(
+  [
+    // ... transaction parts
+  ],
+  { payer: wallet },
+);
 
-const evaluation = await provider.evaluateTx(unsignedTx);
+const evaluation = await provider.evaluateTx(built.tx);
 console.log(evaluation);
 ```
 
@@ -725,7 +736,7 @@ console.log("Address topped up!");
 ## Complete Example
 
 ```tsx
-import { YaciProvider, MeshTxBuilder } from "@meshsdk/core";
+import { customNetwork, output, TxBuilder, YaciProvider } from "@meshsdk/core";
 import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
 
 async function developWithYaci() {
@@ -761,25 +772,33 @@ async function developWithYaci() {
   const utxos = await wallet.getUtxosMesh();
   console.log(`Wallet has ${utxos.length} UTxOs`);
 
-  // Build transaction
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
+  // Build transaction on the devnet's clock: systemStart from its Shelley genesis
+  // (getGenesisByEra("shelley")), Yaci's default slot and epoch lengths
+  const builder = new TxBuilder({
+    network: customNetwork({
+      systemStart: "<GENESIS_SYSTEM_START>",
+      slotLengthMs: 1_000,
+      epochLength: 500,
+    }),
+    provider,
+  });
 
-  const unsignedTx = await txBuilder
-    .txOut("addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9", [
-      { unit: "lovelace", quantity: "5000000" },
-    ])
-    .changeAddress(address)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    output({
+      address: "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9",
+      value: { lovelace: 5_000_000n },
+    }),
+    { payer: wallet },
+  );
 
   // Sign and submit
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  const txHash = await provider.submitTx(signedTx);
+  await built.sign();
+  await built.submit();
 
-  console.log(`Transaction submitted: ${txHash}`);
+  console.log(`Transaction submitted: ${built.txHash}`);
 
   // Wait for confirmation
-  provider.onTxConfirmed(txHash, () => {
+  provider.onTxConfirmed(built.txHash, () => {
     console.log("Transaction confirmed!");
   });
 }
@@ -834,5 +853,5 @@ async function developWithYaci() {
 - <Link href="https://github.com/bloxbean/yaci-devkit">Yaci DevKit GitHub</Link>
 - <Link href="https://github.com/bloxbean/yaci">Yaci Core</Link>
 - <Link href="https://github.com/bloxbean/yaci-store">Yaci Store (Indexer)</Link>
-- [MeshJS Transaction Builder](/transaction/basics)
+- [MeshJS Transaction Builder](/apis/txbuilder/basics)
 - [MeshJS Smart Contracts](/smart-contracts)

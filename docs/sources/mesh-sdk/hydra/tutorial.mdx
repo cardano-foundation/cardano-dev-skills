@@ -42,7 +42,7 @@ If you already have Hydra nodes running, connect to a Head with Mesh:
 
 ```typescript
 import { HydraProvider, HydraInstance } from "@meshsdk/hydra";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider } from "@meshsdk/core";
 import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
 
 // Connect to Hydra
@@ -322,35 +322,28 @@ const aliceUtxos = await hydraProvider.fetchAddressUTxOs(aliceAddress);
 Send ADA from Alice to Bob inside the Head:
 
 ```typescript
-import { MeshTxBuilder } from "@meshsdk/core";
+import { output, TxBuilder } from "@meshsdk/core";
 
 // Fetch protocol parameters from the Head
-const protocolParams = await hydraProvider.fetchProtocolParameters();
+const params = await hydraProvider.fetchProtocolParameters();
 
-// Get Alice's UTxOs
+// Get Alice's UTxOs in the Head
 const aliceAddress = await wallet.getChangeAddressBech32();
 const utxos = await hydraProvider.fetchAddressUTxOs(aliceAddress);
 
-// Build the transaction
-const txBuilder = new MeshTxBuilder({
-  fetcher: hydraProvider,
-  submitter: hydraProvider,
-  isHydra: true,
-  params: protocolParams,
-});
+// Build the transaction on the Head's parameters: the Head's provider submits
+const builder = new TxBuilder({ network: "preprod", params, submitter: hydraProvider });
 
-const unsignedTx = await txBuilder
-  .txOut(bobAddress, [{ unit: "lovelace", quantity: "3000000" }])
-  .changeAddress(aliceAddress)
-  .selectUtxosFrom(utxos)
-  .setNetwork("preprod")
-  .complete();
+const built = await builder.build(
+  output({ address: bobAddress, value: { lovelace: 3_000_000n } }),
+  { payer: { changeAddress: aliceAddress, utxos } },
+);
 
-// Sign and submit
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await hydraProvider.submitTx(signedTx);
+// Sign and submit to the Head
+await built.sign({ signers: wallet });
+await built.submit();
 
-console.log("L2 transaction submitted:", txHash);
+console.log("L2 transaction submitted:", built.txHash);
 ```
 
 ### Transaction status flow
@@ -409,7 +402,7 @@ Here is the full workflow in a single script:
 
 ```typescript
 import { HydraProvider, HydraInstance } from "@meshsdk/hydra";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
 
 async function main() {
@@ -461,22 +454,16 @@ async function main() {
         const pp = await hydraProvider.fetchProtocolParameters();
         const l2Utxos = await hydraProvider.fetchAddressUTxOs(aliceAddress);
 
-        const txBuilder = new MeshTxBuilder({
-          fetcher: hydraProvider,
-          submitter: hydraProvider,
-          isHydra: true,
-          params: pp,
-        });
+        // The Head's protocol parameters, and the Head's provider submits
+        const builder = new TxBuilder({ network: "preprod", params: pp, submitter: hydraProvider });
 
-        const unsignedTx = await txBuilder
-          .txOut(bobAddress, [{ unit: "lovelace", quantity: "5000000" }])
-          .changeAddress(aliceAddress)
-          .selectUtxosFrom(l2Utxos)
-          .setNetwork("preprod")
-          .complete();
+        const built = await builder.build(
+          output({ address: bobAddress, value: { lovelace: 5_000_000n } }),
+          { payer: { changeAddress: aliceAddress, utxos: l2Utxos } },
+        );
 
-        const signedTx = await wallet.signTx(unsignedTx, false);
-        await hydraProvider.submitTx(signedTx);
+        await built.sign({ signers: wallet });
+        await built.submit();
         break;
 
       case "SnapshotConfirmed":
@@ -546,8 +533,8 @@ Check the `TxInvalid` message for specific error details.
 
 ## Related resources
 
-- [Hydra Instance API](/docs/hydra/instance) - Detailed API reference
-- [Hydra Overview](/docs/hydra) - Introduction and architecture
+- [Hydra Instance API](/hydra/instance) - Detailed API reference
+- [Hydra Overview](/hydra) - Introduction and architecture
 - [Official Hydra Tutorial](https://hydra.family/head-protocol/docs/tutorial) - Full setup guide
 - [Hydra Configuration](https://hydra.family/head-protocol/docs/configuration) - All node options
 - [Cardano Providers](/providers) - Configure blockchain providers

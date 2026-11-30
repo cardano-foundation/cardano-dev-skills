@@ -19,7 +19,7 @@ The `m` prefix distinguishes Mesh data functions from JSON data functions.
 ## Quick Start
 
 ```tsx
-import { mConStr0, mBool } from "@meshsdk/core";
+import { mConStr0, mBool, output, TxBuilder } from "@meshsdk/core";
 
 // Build a simple datum using native types
 const datum = mConStr0([
@@ -27,12 +27,16 @@ const datum = mConStr0([
   1000000n, // bigint as Integer
 ]);
 
-// Use in a transaction
-const txBuilder = new MeshTxBuilder();
-await txBuilder
-  .txOut(scriptAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .txOutInlineDatumValue(datum, "Mesh")
-  .complete();
+// Use in a transaction: Mesh data goes in as it is
+const builder = new TxBuilder({ network: "preprod", provider });
+const built = await builder.build(
+  output({
+    address: scriptAddress,
+    value: { lovelace: 5_000_000n },
+    datum: { type: "inline", data: datum },
+  }),
+  { payer: wallet },
+);
 ```
 
 ---
@@ -393,7 +397,10 @@ import {
   mConStr1,
   mPubKeyAddress,
   mBool,
-  MeshTxBuilder,
+  output,
+  spend,
+  TxBuilder,
+  validity,
 } from "@meshsdk/core";
 
 // Build the vesting datum
@@ -431,19 +438,21 @@ const complexDatum = mConStr0([
 ]);
 
 // Use in transaction
-const txBuilder = new MeshTxBuilder();
+const builder = new TxBuilder({ network: "preprod", provider });
 
-await txBuilder
-  .spendingPlutusScript("V2")
-  .txIn(utxo.txHash, utxo.outputIndex)
-  .txInScript(vestingScriptCbor)
-  .txInDatumValue(vestingDatum, "Mesh")
-  .txInRedeemerValue(claimRedeemer, "Mesh")
-  .txOut(beneficiaryAddress, [{ unit: "lovelace", quantity: "50000000" }])
-  .invalidBefore(1704067200)
-  .changeAddress(beneficiaryAddress)
-  .selectUtxosFrom(beneficiaryUtxos)
-  .complete();
+const built = await builder.build(
+  [
+    spend.plutus({
+      utxo,
+      script: { code: vestingScriptCbor, version: "V2" },
+      datum: { data: vestingDatum },
+      redeemer: { data: claimRedeemer },
+    }),
+    output({ address: beneficiaryAddress, value: { lovelace: 50_000_000n } }),
+    validity({ invalidBefore: 1704067200 }),
+  ],
+  { payer: { changeAddress: beneficiaryAddress, utxos: beneficiaryUtxos } },
+);
 ```
 
 ---

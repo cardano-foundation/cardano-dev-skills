@@ -38,25 +38,22 @@ npm install @meshsdk/contract @meshsdk/core
 Every contract follows the same initialization pattern:
 
 ```typescript
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // 1. Set up your provider
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-// 2. Create a transaction builder
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+// 2. Create a transaction builder on your network ("mainnet" for production)
+const builder = new TxBuilder({ network: "preprod", provider });
 
 // 3. Initialize any contract with the same config
 const contract = new MeshContractName({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: wallet, // Your connected wallet
-  networkId: 0,   // 0 for testnet, 1 for mainnet
 });
 ```
+
+`builder` is a [`TxBuilder`](/apis/txbuilder). Its `network` sets the contract's network id (0 for `"preprod"` and `"preview"`, 1 for `"mainnet"`), and the contract reads protocol parameters and UTxOs through its `provider`. One builder serves every contract. A method that builds a transaction returns it unsigned, as CBOR hex, for the wallet to sign and submit. The `mesh` input (a `MeshTxBuilder`) is deprecated: give `builder` in its place. To move your own `MeshTxBuilder` code, see [Migrating to TxBuilder](/apis/txbuilder/migration).
 
 ## Contract Categories
 
@@ -70,8 +67,8 @@ const contract = new MeshContractName({
 ## Network Support
 
 All contracts work on:
-- **Preprod Testnet** (networkId: 0) - For development and testing
-- **Mainnet** (networkId: 1) - For production deployments
+- **Preprod Testnet** (`network: "preprod"`) - For development and testing
+- **Mainnet** (`network: "mainnet"`) - For production deployments
 
 ## Source Code
 

@@ -12,8 +12,8 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   totalTime="PT8M"
   steps={[
     { name: "Install Mesh SDK", text: "Run npm install @meshsdk/core to add the Cardano SDK to your project." },
-    { name: "Fetch available UTXOs", text: "Use wallet.getUtxosMesh() to retrieve all spendable UTXOs from the connected wallet." },
-    { name: "Use selectUtxosFrom", text: "Pass UTXOs to MeshTxBuilder's selectUtxosFrom method for automatic optimal selection." }
+    { name: "Connect a wallet", text: "Connect the wallet that pays. TxBuilder reads its UTXOs when it builds the transaction." },
+    { name: "Build with a payer", text: "Pass the wallet as the payer of TxBuilder's build() method, which selects the inputs, adds change and sets the fee." }
   ]}
 />
 
@@ -25,15 +25,15 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
     },
     {
       question: "Why do I get 'insufficient funds' when my wallet has enough ADA?",
-      answer: "This happens when ADA is distributed across UTXOs inefficiently. For example, 100 ADA spread across 50 small UTXOs might exceed transaction size limits. Or ADA might be locked alongside native tokens."
+      answer: "The builder counts only the UTXOs it may select: UTXOs your parts only read, UTXOs canSelect refuses and script-locked UTXOs are left out, and error.details.pool counts each kind. ADA held with native tokens can be spent, but the tokens go to change, which needs its own minimum ADA: error.details.reason is 'change' when only that minimum is short. Too many small UTXOs fail with TX_TOO_LARGE instead."
     },
     {
       question: "What coin selection algorithm does Mesh use?",
-      answer: "Mesh implements largest-first selection with optimizations for minimizing transaction size, avoiding unnecessary token movements, meeting minimum UTXO requirements, and handling change efficiently."
+      answer: "TxBuilder takes each token the transaction needs from the UTXOs that hold the most of it, then lovelace from plain UTXOs first (no tokens, no reference script), largest first. It adds inputs until they cover the outputs, deposits, fee and the minimum ADA of the change. The coinSelection option replaces this rule, and canSelect limits which UTXOs it may take."
     },
     {
       question: "Can bad coin selection cause wallet fragmentation?",
-      answer: "Yes. Many small change outputs fragment your wallet over time, making future transactions harder to build. Mesh minimizes fragmentation by creating efficient change outputs."
+      answer: "Yes. Many small change outputs fragment your wallet over time, making future transactions harder to build. TxBuilder returns the change in one output, and splits it only when its tokens do not fit in one."
     }
   ]}
 />
@@ -73,7 +73,7 @@ Change calculation is not simple subtraction:
 
 ## The solution
 
-Mesh's `selectUtxosFrom()` handles all coin selection complexity.
+Mesh's `TxBuilder` handles coin selection. Give `build()` a payer, and it selects the inputs, makes the change and sets the fee.
 
 ### Quick start
 
@@ -84,32 +84,30 @@ npm install @meshsdk/core @meshsdk/react
 ### Basic usage
 
 ```typescript
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
 
 const provider = new BlockfrostProvider("<your-api-key>");
 const wallet = await MeshCardanoBrowserWallet.enable("eternl");
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "10000000" }])
-  .changeAddress(await wallet.getChangeAddressBech32())
-  .selectUtxosFrom(await wallet.getUtxosMesh())
-  .complete();
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 10_000_000n } }),
+  { payer: wallet }, // its UTXOs are read and selected here
+);
 ```
 
-### What selectUtxosFrom does
+### What the builder does
 
 | Action | Benefit |
 |--------|---------|
-| Minimizes transaction size | Fewer inputs = lower fees |
-| Avoids token entanglement | Prefers ADA-only UTXOs when possible |
-| Satisfies minimums | Ensures value covers outputs, fees, and valid change |
-| Retries intelligently | Alternative strategies if initial selection fails |
+| Takes each token from the UTXOs that hold the most of it, and lovelace largest first | Few inputs, so a smaller transaction and a lower fee |
+| Avoids token entanglement | Takes lovelace from ADA-only UTXOs before UTXOs with tokens |
+| Satisfies minimums | Adds inputs until they cover outputs, deposits, fee, and the change's minimum ADA |
+| Reports shortfalls | `INSUFFICIENT_FUNDS` names the unit and the amount missing |
+
+To keep some UTXOs out of the choice, pass `canSelect`. To pick inputs by your own rule, pass `coinSelection`. See [UTxOs and Inputs](/apis/txbuilder/utxos).
 
 ---
 
@@ -118,34 +116,28 @@ const unsignedTx = await txBuilder
 ### Send multiple tokens
 
 ```typescript
-const tx = await txBuilder
-  .txOut(recipient, [
-    { unit: "lovelace", quantity: "3000000" },
-    { unit: policyId1 + assetName1, quantity: "50" },
-    { unit: policyId2 + assetName2, quantity: "1" }
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output } from "@meshsdk/core";
+
+const built = await builder.build(
+  output({
+    address: recipient,
+    value: {
+      lovelace: 3_000_000n,
+      [policyId1 + assetName1]: 50n,
+      [policyId2 + assetName2]: 1n,
+    },
+  }),
+  { payer: wallet },
+);
 ```
 
 ### Consolidate fragmented wallet
 
 ```typescript
-const allUtxos = await wallet.getUtxos();
-const totalLovelace = allUtxos.reduce((sum, utxo) =>
-  sum + BigInt(utxo.output.amount.find(a => a.unit === "lovelace")?.quantity || 0),
-  BigInt(0)
-);
-
-const tx = await txBuilder
-  .txOut(changeAddress, [{
-    unit: "lovelace",
-    quantity: (totalLovelace - BigInt(500000)).toString()
-  }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(allUtxos)
-  .complete();
+const built = await builder.build([], {
+  payer: wallet,
+  sendAllTo: changeAddress, // every selectable UTXO, less the fee, back to one address
+});
 ```
 
 ### Manual UTXO selection
@@ -153,13 +145,17 @@ const tx = await txBuilder
 When you need specific UTXOs:
 
 ```typescript
-const specificUtxo = utxos.find(u => /* your criteria */);
+import { output, spend } from "@meshsdk/core";
 
-const tx = await txBuilder
-  .txIn(specificUtxo.input.txHash, specificUtxo.input.outputIndex)
-  .txOut(recipient, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(changeAddress)
-  .complete();
+const specificUtxo = utxos.find((u) => u.input.txHash === txHash); // your criteria
+
+const built = await builder.build(
+  [
+    spend.pubKey({ utxo: specificUtxo }), // always spent; other inputs only if it does not cover
+    output({ address: recipient, value: { lovelace: 5_000_000n } }),
+  ],
+  { payer: wallet },
+);
 ```
 
 ---
@@ -167,22 +163,25 @@ const tx = await txBuilder
 ## Handle selection failures
 
 ```typescript
-async function buildTransaction(amount: string) {
+import { output, TxError } from "@meshsdk/core";
+
+async function buildTransaction(amount: bigint) {
   try {
-    const utxos = await wallet.getUtxos();
-    return await txBuilder
-      .txOut(recipient, [{ unit: "lovelace", quantity: amount }])
-      .changeAddress(await wallet.getChangeAddress())
-      .selectUtxosFrom(utxos)
-      .complete();
+    return await builder.build(
+      output({ address: recipient, value: { lovelace: amount } }),
+      { payer: wallet },
+    );
   } catch (error) {
-    if (error.message.includes("Insufficient")) {
-      throw new Error("Unable to build transaction. Try a smaller amount.");
+    if (TxError.is(error, "INSUFFICIENT_FUNDS")) {
+      const { unit, missing } = error.details; // what is short, and how much to add
+      throw new Error(`Unable to build transaction: ${missing} ${unit} missing. Try a smaller amount.`);
     }
     throw error;
   }
 }
 ```
+
+`error.details` also holds `required`, `available` and `reason`: `payment`, `change` when only the change's minimum ADA is short, or `noUtxos`. Its `pool` counts the payer's UTXOs, and those it could not select because they are script-locked, read by your parts, refused by `canSelect`, or spent by a transaction given in `after`.
 
 ---
 

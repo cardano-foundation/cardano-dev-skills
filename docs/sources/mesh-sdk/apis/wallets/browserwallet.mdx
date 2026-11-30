@@ -270,7 +270,7 @@ See <Link href="/guides/prove-wallet-ownership">Prove Wallet Ownership</Link> to
 
 ```tsx
 import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 
 // Setup provider
 const provider = new BlockfrostProvider("<YOUR_API_KEY>");
@@ -294,23 +294,17 @@ console.log(`Address: ${address}`);
 console.log(`Balance: ${Number(lovelace) / 1_000_000} ADA`);
 
 // Build and send transaction
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  verbose: true,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const utxos = await wallet.getUtxosMesh();
+const built = await builder.build(
+  output({ address: "addr_test1qz...", value: { lovelace: 5_000_000n } }),
+  { payer: wallet }, // its UTxOs and change address are read
+);
 
-const unsignedTx = await txBuilder
-  .txOut("addr_test1qz...", [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(address)
-  .selectUtxosFrom(utxos)
-  .complete();
+await built.sign(); // the wallet signs
+await built.submit({ submitter: wallet }); // the wallet submits
 
-const signedTx = await wallet.signTxReturnFullTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
-
-console.log(`Transaction submitted: ${txHash}`);
+console.log(`Transaction submitted: ${built.txHash}`);
 ```
 
 ## React Integration
@@ -384,9 +378,9 @@ try {
 The wallet is locked or no account is selected. Prompt the user to unlock their wallet.
 
 ### Transaction signing fails
-- Ensure UTXOs are up to date (call `getUtxosMesh()` before building)
+- Ensure UTXOs are up to date: build right before signing, as `payer: wallet` reads the wallet's UTXOs at each build
 - Verify the transaction has sufficient funds for outputs + fees
-- For Plutus transactions, ensure collateral is set
+- For Plutus transactions, the builder adds collateral from the wallet's UTXOs
 
 ### Multi-signature transaction issues
 - Set `partialSign: true` when calling `signTx()`

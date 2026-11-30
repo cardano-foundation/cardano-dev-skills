@@ -72,24 +72,18 @@ contract.setupOracle(priceLovelace: number): Promise<{ tx: string; paramUtxo: { 
 
 ```typescript
 import { MeshPlutusNFTContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-  verbose: true,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 // Initialize contract with collection name
 const contract = new MeshPlutusNFTContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   {
     collectionName: "MeshCollection",
@@ -132,24 +126,18 @@ contract.mintPlutusNFT(assetMetadata: object): Promise<string>
 
 ```typescript
 import { MeshPlutusNFTContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-  verbose: true,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 // Initialize contract with collection name AND paramUtxo from setup
 const contract = new MeshPlutusNFTContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   {
     collectionName: "MeshCollection",
@@ -196,31 +184,25 @@ Fetch the current oracle state including the next NFT index.
 #### Method Signature
 
 ```typescript
-contract.getOracleData(): Promise<{ nftIndex: number; price: number }>
+contract.getOracleData(): Promise<{ nftIndex: number; lovelacePrice: number }>
 ```
 
 #### Code Example
 
 ```typescript
 import { MeshPlutusNFTContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-  verbose: true,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 // Initialize contract with paramUtxo
 const contract = new MeshPlutusNFTContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   {
     collectionName: "MeshCollection",
@@ -235,15 +217,15 @@ const contract = new MeshPlutusNFTContract(
 const oracleData = await contract.getOracleData();
 
 console.log("Current NFT Index:", oracleData.nftIndex);
-console.log("Mint Price:", oracleData.price / 1000000, "ADA");
+console.log("Mint Price:", Number(oracleData.lovelacePrice) / 1000000, "ADA");
 ```
 
 #### Return Value
 
 ```typescript
 {
-  nftIndex: 5,      // Next NFT will be #5
-  price: 10000000   // 10 ADA mint price
+  nftIndex: 5,            // Next NFT will be #5
+  lovelacePrice: 10000000 // 10 ADA mint price
 }
 ```
 
@@ -251,29 +233,22 @@ console.log("Mint Price:", oracleData.price / 1000000, "ADA");
 
 ```typescript
 import { MeshPlutusNFTContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
 
 async function nftMintingMachineDemo() {
   // Connect wallet
   const wallet = await MeshCardanoBrowserWallet.enable("eternl");
 
-  // Initialize provider
+  // Initialize provider and builder (one builder serves every step)
   const provider = new BlockfrostProvider("<Your-API-Key>");
+  const builder = new TxBuilder({ network: "preprod", provider });
 
   // Step 1: Setup Oracle (ONE TIME ONLY)
-  const setupMeshTxBuilder = new MeshTxBuilder({
-    fetcher: provider,
-    submitter: provider,
-    verbose: true,
-  });
-
   const setupContract = new MeshPlutusNFTContract(
     {
-      mesh: setupMeshTxBuilder,
-      fetcher: provider,
+      builder,
       wallet: wallet,
-      networkId: 0,
     },
     {
       collectionName: "MeshCollection",
@@ -292,18 +267,10 @@ async function nftMintingMachineDemo() {
   await new Promise((resolve) => setTimeout(resolve, 60000));
 
   // Step 2: Mint NFTs (can be done multiple times)
-  const mintMeshTxBuilder = new MeshTxBuilder({
-    fetcher: provider,
-    submitter: provider,
-    verbose: true,
-  });
-
   const mintContract = new MeshPlutusNFTContract(
     {
-      mesh: mintMeshTxBuilder,
-      fetcher: provider,
+      builder,
       wallet: wallet,
-      networkId: 0,
     },
     {
       collectionName: "MeshCollection",
@@ -397,5 +364,5 @@ async function mintSequentially(count: number) {
 
 - [Source Code on GitHub](https://github.com/MeshJS/mesh/tree/main/packages/mesh-contract/src/plutus-nft)
 - [CIP-25 NFT Metadata Standard](https://cips.cardano.org/cips/cip25/)
-- [MeshTxBuilder Documentation](/apis/transaction)
-- [Wallet Integration Guide](/wallets)
+- [TxBuilder Documentation](/apis/txbuilder)
+- [Wallet Integration Guide](/apis/wallets)

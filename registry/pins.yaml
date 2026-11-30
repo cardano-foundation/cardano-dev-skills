@@ -21,32 +21,32 @@
 "Aiken": 7644b3879af2fc9d25df35249fb9b688c17238b1
 "Aiken BLS Signatures": 31fe5e6e0a1fa262c2d61579a41dae4cedf4eb61
 "Aiken Design Patterns": 1e8d8ce84fe8c0ed9ab3257c2076049fee86bd29
-"Aiken Examples": 909a7a230c35ffc3dac2c2228c55679df5fdbeda
+"Aiken Examples": b298f3fe77a8f4704c79167294ab289f29c191fc
 "Aiken Stdlib": 8e43f28e39f5394f9913109a75ad52054ff29c71
 "Aiken ZKP Verifiers": a52b5ba4527be182cb3c8320ede9c3df096e685b
 "Amaru": b71231209a233c5fb98472b7e6209dbc03cf13f2
 "Apollo": d03e68cf6e0ad33cc3bb3d3f49edeb877edeea49
-"BLS12-381 Examples and Standards": 72d6988adf85cf48c56e68cff1a321e254b4d58a
+"BLS12-381 Examples and Standards": 8a49c10ae033f7c3b01a0f93e3d156159e62cdaf
 "Blockfrost OpenAPI": 1d4d5d8bac8f0c641eea5c6f7b1f3fbbed8d1505
 "Buildooor": 284672f467a054cd7170d8be13cd581eb19f3987
-"CHaP": e724a4b47596fbd163a70333ad2a20038be377e2
+"CHaP": ace2bfb01373cce3e0c4451dbf578c40c5459a97
 "CIP-113 Programmable Tokens": 369e8c280609208b388c77937dc3a18e02561b0a
 "CIP-113 Programmable Tokens Platform": dd94999ef9cb3af7d192e621fd30890fb7282931
 "CIP-113 SDK (TypeScript)": 547132ccd417be670534098a8b1cb3d5d2715243
 "CIPs": 5674581ce3ab6f813c1b429b2ca68cc3e508155f
 "Cardano Addresses": b7387a1395e23e96f41ce07828e8a0ee32279bfb
-"Cardano CLI": d9730d8a7a149b6645fe1dd1b6bea10089553c0f
+"Cardano CLI": dabfa5aed60d308a4026aed69157c99b995a8e73
 "Cardano Connect with Wallet": 83c55f4788483218d1446d02930a777921dc3b6e
 "Cardano Constitution": 3d4c0d9cc76ee4a4b02cc9742bd4d92bc408ffe2
-"Cardano Docs": af137fb6d9da075e990aaf1d14d0e03c4a27f6ea
+"Cardano Docs": 453c3de8825b3b0053b69c4f91d9f6bc8d0d1b41
 "Cardano GraphQL": fcfe3154115ef176788a60b2eae925ee42aabd7c
-"Cardano Ledger": cc2b0654c90f2b729a7b29a5dc0a6ea00ad2ebcd
+"Cardano Ledger": 085b8cc6b17c808b241d00096dfa27c0fcd09f12
 "Cardano Ledger API Blaster": 3dd048e3eb8619007a4bd7e2f5f9c03e18f2bf74
-"Cardano Node Antithesis": e70ae1e7a7a28a052001e8170302e8e0661a837b
+"Cardano Node Antithesis": 14981ee62ec21f58af4d34fcf26b140b6cc51a7f
 "Cardano Node Wiki": 2b069655b5cacda7be6c2ac21a4fa159ec6a4c09
 "Cardano Serialization Lib": 6b4253814f1831fee06cda2718fd47174960ace1
 "Cardano Use Case Templates": cbc86fc5d5a25daece94666a9e6f1c48368c1c72
-"Cardano Wallet": 2fc5c383c94bb907deaa0cd27b1b407f86224b6c
+"Cardano Wallet": e0c5ba1763d34d3ca021c242925aec3394f17317
 "Charli3 Pull Oracle Client": 4f90fa3b1d41d6251ff3de246606b1abacc9cda1
 "Charli3 Pull Oracle Contracts": b5e1ecdefc6e3aae324d59898884bcab7d6e0335
 "Charli3 Pull Oracle SDK": acc01827e66c04b7f83c801a4e63603d6e641dea
@@ -55,8 +55,8 @@
 "Developer Portal Templates": f372df41ec506a334537204523ffee4d8a1b028c
 "Dingo": 25c7f0d4d8fc106b9bd97d2cc11d1e44ed542412
 "Dolos": 53501d4cccc60aacc75ce22c31bd70bf0da1ae08
-"Evolution SDK": 010e5fa82107dae2d86ae34a0f289ffee8f0a8fc
-"Evolution SDK Packages": 010e5fa82107dae2d86ae34a0f289ffee8f0a8fc
+"Evolution SDK": ab8cfd601a0381af914c86fae60c6148b5ceb61a
+"Evolution SDK Packages": ab8cfd601a0381af914c86fae60c6148b5ceb61a
 "GovTool": b9dbdc0ebca0430df726a254df7852f5f88f134f
 "Helios": 7364d795562b96d14b1e177b28c103eb240d0f54
 "Hydra": d8594ebd2974ca0a113ae94666ccb4caee1cfdcf
@@ -69,18 +69,18 @@
 "Mithril": 736297b8a9d7e1f492ff6a9902fced1e9ac1d1c8
 "Ogmios": 435189aea2d9a047dc395a6f1cdef737d52f1cbe
 "OpShin": 9353152af41a0cfd273ab8060ccffac8aba7be2d
-"Oura": 75370b4780ab6a8c6637577230cf04d65a6d8dc1
+"Oura": c60a8f889527842e7dbc8ed32e41a703b5e24e6b
 "Ouroboros Leios": 8e9622351c8270a28d7568504845ca31e7861b4b
 "Pallas": 2b111ca808d259510856d180272a7641d60e9cd2
 "Pebble": 6b23f7346a93242e1049098e27813f40d7ad0215
 "Plinth": 92e74380206d33adb51356edfad98d12119bb4d1
 "Plutarch": 84f02d544c10d67084c8a0e304758ec8cfbc5dd7
-"PyCardano": 877be3ad9a2221fce7eac777c9927430cbc3b868
-"Pyth Lazer Cardano": 4d7e5ba3fa35f294706d41e1cc299b0b090eca7d
+"PyCardano": ad026fa45a98e664ec071e23a4ff9f5c48b7578b
+"Pyth Lazer Cardano": de5612d4a7a9f86de1a84308578c204184e8b767
 "SanchoNet": b4ece78e1552ba4e61426fb4fa53aead0e18da4a
 "Scalus": 3cae5becc4c756e2ff036c761191359e3f55bdea
 "Tx3": 4e0e4cf09084a3d17dc71744d0d4db896b91e4d2
-"UTxORPC Go SDK": 79d67071369bb88e651c997b4738545e0cf3d08d
+"UTxORPC Go SDK": d4c6db221cdae3bf18fa6cdb0cf486a6350a3206
 "Yaci DevKit": d93538a264cdf3e74d291598f46daa90d0db57b4
 "Yaci Store": b740611eeeff7deec74f4961278535991251d793
 "Yaci Store MCP": b740611eeeff7deec74f4961278535991251d793

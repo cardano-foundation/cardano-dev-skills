@@ -13,7 +13,7 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   steps={[
     { name: "Understand UTXO basics", text: "Learn that UTXOs are discrete unspent outputs that must be fully consumed in transactions." },
     { name: "Install Mesh SDK", text: "Run npm install @meshsdk/core to add the Cardano SDK." },
-    { name: "Use automatic UTXO selection", text: "Let MeshTxBuilder handle UTXO selection and change calculation automatically." }
+    { name: "Use automatic UTXO selection", text: "Let TxBuilder handle UTXO selection and change calculation automatically." }
   ]}
 />
 
@@ -122,37 +122,33 @@ Mesh lets you describe intent instead of managing UTXOs manually.
 ### Basic transaction
 
 ```typescript
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
 
 const provider = new BlockfrostProvider("<your-api-key>");
 const wallet = await MeshCardanoBrowserWallet.enable("eternl");
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "10000000" }])
-  .changeAddress(await wallet.getChangeAddressBech32())
-  .selectUtxosFrom(await wallet.getUtxosMesh())
-  .complete();
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 10_000_000n } }),
+  { payer: wallet },
+);
 
 // Mesh automatically handles:
-// - Optimal UTXO selection
+// - UTXO selection
 // - Fee calculation
 // - Change output creation
 // - Minimum UTXO requirements
 ```
 
-### What selectUtxosFrom does
+### What the builder selects
 
 Mesh selects UTXOs that:
 
-- Satisfy required output value
-- Minimize transaction size (fewer inputs = lower fees)
-- Avoid unnecessary wallet fragmentation
+- Satisfy the required output value, deposits, fee, and the change's minimum ADA
+- Keep the transaction small: each token comes from the UTXOs that hold the most of it, then lovelace from ADA-only UTXOs first, largest first
+- Avoid unnecessary wallet fragmentation: the change goes back in one output, or several only when its tokens do not fit in one
 - Handle tokens correctly (included in change if not sent)
 
 ### Native token handling
@@ -160,14 +156,15 @@ Mesh selects UTXOs that:
 Tokens are bundled with ADA in UTXOs. Mesh handles this automatically:
 
 ```typescript
+import { output } from "@meshsdk/core";
+
 // Wallet has: UTXO 1 (10 ADA + 100 TokenA), UTXO 2 (5 ADA)
 // You want to send 3 ADA
 
-const tx = await txBuilder
-  .txOut(recipient, [{ unit: "lovelace", quantity: "3000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  output({ address: recipient, value: { lovelace: 3_000_000n } }),
+  { payer: wallet },
+);
 
 // Mesh selects UTXO 2 to avoid TokenA complexity
 // Or ensures TokenA goes to change if UTXO 1 is needed
@@ -178,14 +175,15 @@ const tx = await txBuilder
 Every UTXO needs minimum ADA (~1-2 ADA depending on contents):
 
 ```typescript
-const tx = await txBuilder
-  .txOut(recipient, [
-    { unit: policyId + assetName, quantity: "1" }
-    // Mesh adds minimum required ADA automatically
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output } from "@meshsdk/core";
+
+const built = await builder.build(
+  output({
+    address: recipient,
+    value: { [policyId + assetName]: 1n }, // no lovelace: Mesh adds the minimum the output needs
+  }),
+  { payer: wallet },
+);
 ```
 
 ---
@@ -211,28 +209,35 @@ utxos.forEach(utxo => {
 ### Lock funds to script
 
 ```typescript
-const tx = await txBuilder
-  .txOut(scriptAddress, [{ unit: "lovelace", quantity: "10000000" }])
-  .txOutDatumHashValue(datum)
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output } from "@meshsdk/core";
+
+const built = await builder.build(
+  output({
+    address: scriptAddress,
+    value: { lovelace: 10_000_000n },
+    datum: { type: "hash", data: datum },
+  }),
+  { payer: wallet },
+);
 ```
 
 ### Unlock funds from script
 
 ```typescript
-const tx = await txBuilder
-  .spendingPlutusScript(languageVersion)
-  .txIn(scriptUtxo.input.txHash, scriptUtxo.input.outputIndex)
-  .txInScript(scriptCbor)
-  .txInDatumValue(datum)
-  .txInRedeemerValue(redeemer)
-  .txOut(recipient, outputValue)
-  .txInCollateral(collateralTxHash, collateralIndex)
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output, spend } from "@meshsdk/core";
+
+const built = await builder.build(
+  [
+    spend.plutus({
+      utxo: scriptUtxo,
+      script: { code: scriptCbor, version: languageVersion },
+      datum: { data: datum },
+      redeemer: { data: redeemer },
+    }),
+    output({ address: recipient, value: outputValue }),
+  ],
+  { payer: wallet }, // collateral is picked from the payer's UTXOs
+);
 ```
 
 ### Reference inputs
@@ -240,12 +245,15 @@ const tx = await txBuilder
 Read UTXO without consuming it:
 
 ```typescript
-const tx = await txBuilder
-  .readOnlyTxInReference(refTxHash, refIndex)
-  .txOut(recipient, outputValue)
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output, referenceInput } from "@meshsdk/core";
+
+const built = await builder.build(
+  [
+    referenceInput({ utxo: { txHash: refTxHash, outputIndex: refIndex } }),
+    output({ address: recipient, value: outputValue }),
+  ],
+  { payer: wallet },
+);
 ```
 
 ---
@@ -257,18 +265,10 @@ const tx = await txBuilder
 Many small transactions create many small UTXOs. Consolidate periodically:
 
 ```typescript
-const utxos = await wallet.getUtxos();
-const total = utxos.reduce((sum, u) =>
-  sum + BigInt(u.output.amount.find(a => a.unit === "lovelace")?.quantity || 0),
-  BigInt(0)
-);
-
-const tx = await txBuilder
-  .txOut(await wallet.getChangeAddress(), [
-    { unit: "lovelace", quantity: total.toString() }
-  ])
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build([], {
+  payer: wallet,
+  sendAllTo: await wallet.getChangeAddress(), // every selectable UTXO, less the fee, to one address
+});
 ```
 
 ### Concurrent transaction conflicts
@@ -276,12 +276,13 @@ const tx = await txBuilder
 Building multiple transactions from the same UTXOs causes conflicts:
 
 ```typescript
-// Wrong: both use same UTXOs
-const utxos = await wallet.getUtxos();
-const tx1 = await txBuilder.selectUtxosFrom(utxos).complete();
-const tx2 = await txBuilder.selectUtxosFrom(utxos).complete(); // Conflict!
+// Wrong: both may select the same UTXOs
+const tx1 = await builder.build(parts1, { payer: wallet });
+const tx2 = await builder.build(parts2, { payer: wallet }); // Conflict!
 
-// Correct: wait for confirmation, then fetch fresh UTXOs
+// Correct: the second build leaves out what the first spends; submit them in order
+const first = await builder.build(parts1, { payer: wallet });
+const second = await builder.build(parts2, { payer: wallet, after: first });
 ```
 
 ### Token bundles
@@ -289,14 +290,15 @@ const tx2 = await txBuilder.selectUtxosFrom(utxos).complete(); // Conflict!
 Tokens are always bundled with ADA. You must send minimum ADA with any token:
 
 ```typescript
-const tx = await txBuilder
-  .txOut(recipient, [
-    { unit: "lovelace", quantity: "1500000" }, // Minimum ADA required
-    { unit: tokenUnit, quantity: "50" }
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output } from "@meshsdk/core";
+
+const built = await builder.build(
+  output({
+    address: recipient,
+    value: { lovelace: 1_500_000n, [tokenUnit]: 50n }, // below the minimum is OUTPUT_BELOW_MIN_COIN
+  }),
+  { payer: wallet },
+);
 ```
 
 ---

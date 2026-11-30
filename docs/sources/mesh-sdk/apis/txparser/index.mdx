@@ -27,11 +27,11 @@ import {
 
 ```tsx
 import { BlockfrostProvider, TxParser } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 // Initialize parser
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 // Parse a transaction

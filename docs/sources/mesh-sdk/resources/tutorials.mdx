@@ -35,21 +35,18 @@ Learn to build and submit Cardano transactions.
 ### Send ADA example
 
 ```typescript
-import { MeshTxBuilder } from '@meshsdk/core';
+import { output, TxBuilder } from '@meshsdk/core';
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: 'preprod', provider });
 
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: 'lovelace', quantity: '5000000' }])
-  .changeAddress(await wallet.getChangeAddress())
-  .selectUtxosFrom(await wallet.getUtxos())
-  .complete();
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign();
+await built.submit();
+const txHash = built.txHash;
 ```
 
 ---
@@ -63,21 +60,23 @@ Create and manage NFTs on Cardano.
 | [Mint Your First NFT](/guides/nft-collection) | 30 min | Beginner |
 | [Multi-Signature Minting](/guides/multisig-minting) | 45 min | Intermediate |
 | [Advanced NFT Metadata](/apis/txbuilder/minting) | 35 min | Intermediate |
-| [Burning Assets](/apis/txbuilder/minting#burning-assets) | 25 min | Intermediate |
+| [Burning Assets](/apis/txbuilder/minting#burn-assets) | 25 min | Intermediate |
 
 ### Mint NFT example
 
 ```typescript
-const tx = await txBuilder
-  .mint('1', policyId, assetName)
-  .mintingScript(mintingScript)
-  .txOut(recipientAddress, [
-    { unit: policyId + assetName, quantity: '1' },
-    { unit: 'lovelace', quantity: '2000000' }
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { mint, output } from '@meshsdk/core';
+
+const built = await builder.build(
+  [
+    mint.native({ script: mintingScript, assets: { [assetName]: 1n } }),
+    output({
+      address: recipientAddress,
+      value: { [policyId + assetName]: 1n, lovelace: 2_000_000n },
+    }),
+  ],
+  { payer: { changeAddress, utxos } },
+);
 ```
 
 ---
@@ -96,28 +95,35 @@ Build with Plutus and Aiken smart contracts.
 ### Lock funds to script
 
 ```typescript
-const tx = await txBuilder
-  .txOut(scriptAddress, [{ unit: 'lovelace', quantity: '10000000' }])
-  .txOutDatumHashValue(datum)
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output } from '@meshsdk/core';
+
+const built = await builder.build(
+  output({
+    address: scriptAddress,
+    value: { lovelace: 10_000_000n },
+    datum: { type: 'hash', data: datum },
+  }),
+  { payer: { changeAddress, utxos } },
+);
 ```
 
 ### Unlock funds from script
 
 ```typescript
-const tx = await txBuilder
-  .spendingPlutusScript(languageVersion)
-  .txIn(scriptUtxo.input.txHash, scriptUtxo.input.outputIndex)
-  .txInScript(scriptCbor)
-  .txInDatumValue(datum)
-  .txInRedeemerValue(redeemer)
-  .txOut(recipient, outputValue)
-  .txInCollateral(collateralTxHash, collateralIndex)
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output, spend } from '@meshsdk/core';
+
+const built = await builder.build(
+  [
+    spend.plutus({
+      utxo: scriptUtxo,
+      script: { code: scriptCbor, version: languageVersion },
+      datum: { data: datum }, // the datum the output holds the hash of
+      redeemer: { data: redeemer },
+    }),
+    output({ address: recipient, value: outputValue }),
+  ],
+  { payer: { changeAddress, utxos } }, // collateral is picked from utxos
+);
 ```
 
 ---

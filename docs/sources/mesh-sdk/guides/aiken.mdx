@@ -219,8 +219,8 @@ export function createRedeemer(): Data {
 
 Create a component that locks ADA at the script address:
 
-```typescript
-import { MeshTxBuilder, KoiosProvider, resolvePaymentKeyHash } from "@meshsdk/core";
+```tsx
+import { TxBuilder, KoiosProvider, output, resolvePaymentKeyHash } from "@meshsdk/core";
 import { useWallet } from "@meshsdk/react";
 import { script, scriptAddress, createDatum } from "@/lib/contract";
 
@@ -231,30 +231,30 @@ export function LockFunds() {
     const provider = new KoiosProvider("preprod");
 
     // Get wallet info
-    const utxos = await wallet.getUtxos();
-    const changeAddress = await wallet.getChangeAddress();
-    const usedAddresses = await wallet.getUsedAddresses();
+    const usedAddresses = await wallet.getUsedAddressesBech32();
     const ownerPubKeyHash = resolvePaymentKeyHash(usedAddresses[0]);
 
     // Create the datum with owner's public key hash
     const datum = createDatum(ownerPubKeyHash);
 
-    // Build the transaction
-    const txBuilder = new MeshTxBuilder({ fetcher: provider });
+    // Build the transaction: the wallet pays and gets the change
+    const builder = new TxBuilder({ network: "preprod", provider });
 
-    const unsignedTx = await txBuilder
-      .txOut(scriptAddress, [{ unit: "lovelace", quantity: "5000000" }])
-      .txOutDatumHashValue(datum)
-      .changeAddress(changeAddress)
-      .selectUtxosFrom(utxos)
-      .complete();
+    const built = await builder.build(
+      output({
+        address: scriptAddress,
+        value: { lovelace: 5_000_000n },
+        datum: { type: "hash", data: datum },
+      }),
+      { payer: wallet },
+    );
 
     // Sign and submit
-    const signedTx = await wallet.signTx(unsignedTx);
-    const txHash = await wallet.submitTx(signedTx);
+    await built.sign();
+    await built.submit({ submitter: wallet });
 
-    console.log("Locked 5 ADA at script. TX:", txHash);
-    return txHash;
+    console.log("Locked 5 ADA at script. TX:", built.txHash);
+    return built.txHash;
   }
 
   return (
@@ -271,12 +271,15 @@ export function LockFunds() {
 
 Create a component that unlocks ADA from the script:
 
-```typescript
+```tsx
 import {
-  MeshTxBuilder,
+  TxBuilder,
   KoiosProvider,
+  guard,
+  output,
   resolvePaymentKeyHash,
   resolveDataHash,
+  spend,
 } from "@meshsdk/core";
 import { useWallet } from "@meshsdk/react";
 import { script, scriptAddress, createDatum, createRedeemer } from "@/lib/contract";
@@ -288,10 +291,8 @@ export function UnlockFunds() {
     const provider = new KoiosProvider("preprod");
 
     // Get wallet info
-    const utxos = await wallet.getUtxos();
     const changeAddress = await wallet.getChangeAddress();
-    const collateral = await wallet.getCollateral();
-    const usedAddresses = await wallet.getUsedAddresses();
+    const usedAddresses = await wallet.getUsedAddressesBech32();
     const ownerPubKeyHash = resolvePaymentKeyHash(usedAddresses[0]);
 
     // Recreate the original datum
@@ -311,33 +312,29 @@ export function UnlockFunds() {
     // Create the redeemer with the magic message
     const redeemer = createRedeemer();
 
-    // Build the unlock transaction
-    const txBuilder = new MeshTxBuilder({ fetcher: provider });
+    // Build the unlock transaction: the builder picks collateral from the wallet's UTxOs
+    const builder = new TxBuilder({ network: "preprod", provider });
 
-    const unsignedTx = await txBuilder
-      .spendingPlutusScriptV2()
-      .txIn(lockedUtxo.input.txHash, lockedUtxo.input.outputIndex)
-      .txInDatumValue(datum)
-      .txInRedeemerValue(redeemer)
-      .txInScript(script.code)
-      .txOut(changeAddress, lockedUtxo.output.amount)
-      .requiredSignerHash(ownerPubKeyHash)
-      .txInCollateral(
-        collateral[0].input.txHash,
-        collateral[0].input.outputIndex,
-        collateral[0].output.amount,
-        collateral[0].output.address
-      )
-      .changeAddress(changeAddress)
-      .selectUtxosFrom(utxos)
-      .complete();
+    const built = await builder.build(
+      [
+        spend.plutus({
+          utxo: lockedUtxo,
+          script,
+          datum: { data: datum }, // the output holds only the datum's hash
+          redeemer: { data: redeemer },
+        }),
+        output({ address: changeAddress, value: lockedUtxo.output.amount }),
+        guard.pubKey({ keyHash: ownerPubKeyHash }),
+      ],
+      { payer: wallet },
+    );
 
-    // Sign with partial signing (required for Plutus scripts)
-    const signedTx = await wallet.signTx(unsignedTx, true);
-    const txHash = await wallet.submitTx(signedTx);
+    // Sign (partial signing is the default) and submit
+    await built.sign();
+    await built.submit({ submitter: wallet });
 
-    console.log("Unlocked ADA from script. TX:", txHash);
-    return txHash;
+    console.log("Unlocked ADA from script. TX:", built.txHash);
+    return built.txHash;
   }
 
   return (
@@ -354,14 +351,17 @@ export function UnlockFunds() {
 
 Here is a complete page component:
 
-```typescript
+```tsx
 import { useState } from "react";
 import { CardanoWallet, useWallet } from "@meshsdk/react";
 import {
-  MeshTxBuilder,
+  TxBuilder,
   KoiosProvider,
+  guard,
+  output,
   resolvePaymentKeyHash,
   resolveDataHash,
+  spend,
 } from "@meshsdk/core";
 import { script, scriptAddress, createDatum, createRedeemer } from "@/lib/contract";
 
@@ -371,28 +371,28 @@ export default function HelloWorldContract() {
   const [loading, setLoading] = useState(false);
 
   const provider = new KoiosProvider("preprod");
+  const builder = new TxBuilder({ network: "preprod", provider });
 
   async function lockAda() {
     setLoading(true);
     try {
-      const utxos = await wallet.getUtxos();
-      const changeAddress = await wallet.getChangeAddress();
-      const usedAddresses = await wallet.getUsedAddresses();
+      const usedAddresses = await wallet.getUsedAddressesBech32();
       const ownerPubKeyHash = resolvePaymentKeyHash(usedAddresses[0]);
 
       const datum = createDatum(ownerPubKeyHash);
-      const txBuilder = new MeshTxBuilder({ fetcher: provider });
 
-      const unsignedTx = await txBuilder
-        .txOut(scriptAddress, [{ unit: "lovelace", quantity: "5000000" }])
-        .txOutDatumHashValue(datum)
-        .changeAddress(changeAddress)
-        .selectUtxosFrom(utxos)
-        .complete();
+      const built = await builder.build(
+        output({
+          address: scriptAddress,
+          value: { lovelace: 5_000_000n },
+          datum: { type: "hash", data: datum },
+        }),
+        { payer: wallet },
+      );
 
-      const signedTx = await wallet.signTx(unsignedTx);
-      const txHash = await wallet.submitTx(signedTx);
-      setLockTxHash(txHash);
+      await built.sign();
+      await built.submit({ submitter: wallet });
+      setLockTxHash(built.txHash);
     } finally {
       setLoading(false);
     }
@@ -401,10 +401,8 @@ export default function HelloWorldContract() {
   async function unlockAda() {
     setLoading(true);
     try {
-      const utxos = await wallet.getUtxos();
       const changeAddress = await wallet.getChangeAddress();
-      const collateral = await wallet.getCollateral();
-      const usedAddresses = await wallet.getUsedAddresses();
+      const usedAddresses = await wallet.getUsedAddressesBech32();
       const ownerPubKeyHash = resolvePaymentKeyHash(usedAddresses[0]);
 
       const datum = createDatum(ownerPubKeyHash);
@@ -415,28 +413,23 @@ export default function HelloWorldContract() {
       if (!lockedUtxo) throw new Error("No locked UTxO found");
 
       const redeemer = createRedeemer();
-      const txBuilder = new MeshTxBuilder({ fetcher: provider });
 
-      const unsignedTx = await txBuilder
-        .spendingPlutusScriptV2()
-        .txIn(lockedUtxo.input.txHash, lockedUtxo.input.outputIndex)
-        .txInDatumValue(datum)
-        .txInRedeemerValue(redeemer)
-        .txInScript(script.code)
-        .txOut(changeAddress, lockedUtxo.output.amount)
-        .requiredSignerHash(ownerPubKeyHash)
-        .txInCollateral(
-          collateral[0].input.txHash,
-          collateral[0].input.outputIndex,
-          collateral[0].output.amount,
-          collateral[0].output.address
-        )
-        .changeAddress(changeAddress)
-        .selectUtxosFrom(utxos)
-        .complete();
+      const built = await builder.build(
+        [
+          spend.plutus({
+            utxo: lockedUtxo,
+            script,
+            datum: { data: datum },
+            redeemer: { data: redeemer },
+          }),
+          output({ address: changeAddress, value: lockedUtxo.output.amount }),
+          guard.pubKey({ keyHash: ownerPubKeyHash }),
+        ],
+        { payer: wallet },
+      );
 
-      const signedTx = await wallet.signTx(unsignedTx, true);
-      await wallet.submitTx(signedTx);
+      await built.sign();
+      await built.submit({ submitter: wallet });
     } finally {
       setLoading(false);
     }
@@ -495,9 +488,9 @@ export default function HelloWorldContract() {
 
 ### No collateral available
 
-**Cause:** The wallet has no collateral set.
+**Cause:** The wallet holds no UTxO that can be put up as collateral, so `build()` throws `INSUFFICIENT_COLLATERAL`.
 
-**Solution:** Enable collateral in your wallet settings. Most wallets require at least 5 ADA as collateral.
+**Solution:** The builder picks collateral from the wallet's UTxOs, ADA-only ones first, and asks the wallet for its collateral when they do not cover it. Keep an ADA-only UTxO of at least 5 ADA in the wallet, or enable collateral in your wallet settings.
 
 ### UTxO not found
 

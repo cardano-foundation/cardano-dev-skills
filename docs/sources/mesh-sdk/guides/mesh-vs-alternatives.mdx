@@ -94,11 +94,11 @@ await lucid.selectWallet(walletApi);
 ```typescript
 // Mesh pattern
 import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 const provider = new BlockfrostProvider("key");
 const wallet = await MeshCardanoBrowserWallet.enable("eternl");
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+const builder = new TxBuilder({ network: "preprod", provider }); // holds no wallet: each build names its payer
 ```
 
 This separation enables:

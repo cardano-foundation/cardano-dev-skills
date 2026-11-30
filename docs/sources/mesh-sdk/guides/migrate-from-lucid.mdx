@@ -14,7 +14,7 @@ import { HowToSchema } from "@/components/seo";
     { name: "Install Mesh packages", text: "Install @meshsdk/core and @meshsdk/react." },
     { name: "Replace provider setup", text: "Configure BlockfrostProvider, KoiosProvider, or another provider." },
     { name: "Update wallet connection", text: "Use MeshCardanoBrowserWallet or React hooks instead of Lucid wallet selection." },
-    { name: "Refactor transactions", text: "Map Lucid methods to Mesh MeshTxBuilder equivalents." },
+    { name: "Refactor transactions", text: "Map Lucid methods to Mesh TxBuilder parts." },
     { name: "Update smart contract code", text: "Adjust script loading and datum handling for Mesh patterns." },
     { name: "Replace serialization", text: "Use Mesh serialization utilities." },
     { name: "Update tests", text: "Migrate from Lucid Emulator to Mesh testing tools." }
@@ -72,12 +72,12 @@ const tx = await lucid.newTx().payToAddress(...).complete();
 
 ```typescript
 // Mesh pattern
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
 
 const provider = new BlockfrostProvider("key");
 const wallet = await MeshCardanoBrowserWallet.enable("eternl");
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+const builder = new TxBuilder({ network: "preprod", provider }); // holds no wallet: each build names its payer
 ```
 
 **Why this matters:** You can swap providers without changing wallet code, and test transactions without blockchain connectivity.
@@ -193,28 +193,25 @@ const txHash = await signedTx.submit();
 **Mesh payment transaction:**
 
 ```typescript
-import { MeshTxBuilder } from "@meshsdk/core";
+import { output, TxBuilder } from "@meshsdk/core";
 
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const utxos = await wallet.getUtxosMesh();
-const changeAddress = await wallet.getChangeAddressBech32();
+const built = await builder.build(
+  output({ address: "addr_test1...", value: { lovelace: 5_000_000n } }),
+  { payer: wallet }, // the wallet's UTxOs pay, and the change goes back to it
+);
 
-const unsignedTx = await txBuilder
-  .txOut("addr_test1...", [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
-
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign();
+await built.submit({ submitter: wallet });
+const txHash = built.txHash;
 ```
 
 **Key differences:**
-- Mesh uses explicit input/output methods (`txIn`, `txOut`)
-- Amounts are strings, not BigInt
-- Signing returns a new string, does not mutate
-- Change address must be set explicitly
+- Mesh builds a transaction from a list of parts (`output`, `mint.native`, `spend.plutus`)
+- The builder holds no wallet: each `build()` names its `payer`, which pays and gets the change
+- `build()` signs and sends nothing: `built.sign()` and `built.submit()` work on the same object
+- `built.txHash` is known before signing
 
 **What to expect:** Transaction hashes on successful submission.
 
@@ -242,8 +239,10 @@ const tx = await lucid
 
 ```typescript
 import {
-  MeshTxBuilder,
+  TxBuilder,
   ForgeScript,
+  mint,
+  output,
   resolveScriptHash,
   stringToHex,
 } from "@meshsdk/core";
@@ -253,19 +252,19 @@ const forgingScript = ForgeScript.withOneSignature(address);
 const policyId = resolveScriptHash(forgingScript);
 const tokenNameHex = stringToHex("MyToken");
 
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
-const utxos = await wallet.getUtxosMesh();
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const unsignedTx = await txBuilder
-  .mint("1", policyId, tokenNameHex)
-  .mintingScript(forgingScript)
-  .txOut(address, [{ unit: policyId + tokenNameHex, quantity: "1" }])
-  .changeAddress(address)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  [
+    mint.native({ script: forgingScript, assets: { [tokenNameHex]: 1n } }),
+    output({ address, value: { [policyId + tokenNameHex]: 1n } }),
+  ],
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign(); // the wallet signs for its UTxOs and for the policy
+await built.submit({ submitter: wallet });
+const txHash = built.txHash;
 ```
 
 **What to expect:** NFTs minted with Mesh's ForgeScript utilities.
@@ -284,14 +283,14 @@ const tx = await lucid
 **Mesh locking funds:**
 
 ```typescript
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
-
-const unsignedTx = await txBuilder
-  .txOut(scriptAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .txOutInlineDatumValue(datum)
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  output({
+    address: scriptAddress,
+    value: { lovelace: 5_000_000n },
+    datum: { type: "inline", data: datum },
+  }),
+  { payer: wallet },
+);
 ```
 
 **Lucid unlocking funds:**
@@ -307,27 +306,22 @@ const tx = await lucid
 **Mesh unlocking funds:**
 
 ```typescript
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+import { guard, output, spend } from "@meshsdk/core";
 
-const unsignedTx = await txBuilder
-  .spendingPlutusScriptV2()
-  .txIn(utxo.input.txHash, utxo.input.outputIndex)
-  .txInInlineDatumPresent()
-  .txInRedeemerValue(redeemer)
-  .txInScript(scriptCbor)
-  .txOut(recipientAddress, utxo.output.amount)
-  .requiredSignerHash(pubKeyHash)
-  .txInCollateral(
-    collateral.input.txHash,
-    collateral.input.outputIndex,
-    collateral.output.amount,
-    collateral.output.address
-  )
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  [
+    spend.plutus({
+      utxo, // the datum is read from the output
+      script: { code: scriptCbor, version: "V2" },
+      redeemer: { data: redeemer },
+    }),
+    output({ address: recipientAddress, value: utxo.output.amount }),
+    guard.pubKey({ keyHash: pubKeyHash }),
+  ],
+  { payer: wallet }, // collateral comes from the wallet's UTxOs
+);
 
-const signedTx = await wallet.signTx(unsignedTx, true); // true for partial signing
+await built.sign(); // partial signing is the default
 ```
 
 **What to expect:** Smart contract transactions with explicit script and datum handling.
@@ -376,18 +370,20 @@ const lucid = await Lucid.new(emulator);
 **Mesh testing:**
 
 ```typescript
-import { OfflineFetcher, MeshTxBuilder } from "@meshsdk/core";
+import { TxBuilder } from "@meshsdk/core";
+import type { UTxO } from "@meshsdk/core";
 
-// Mock blockchain state
-const offlineFetcher = new OfflineFetcher();
-offlineFetcher.addUTxOs([
+// Mock blockchain state: the UTxOs the payer holds
+const utxos: UTxO[] = [
   {
     input: { txHash: "abc...", outputIndex: 0 },
     output: { address, amount: [{ unit: "lovelace", quantity: "100000000" }] },
   },
-]);
+];
 
-const txBuilder = new MeshTxBuilder({ fetcher: offlineFetcher });
+// Offline: nothing is read, so give the protocol parameters yourself
+const builder = new TxBuilder({ network: "preprod", params, costModels });
+const built = await builder.build(parts, { payer: { changeAddress: address, utxos } });
 ```
 
 For local development, use Yaci:
@@ -404,20 +400,20 @@ const yaci = new YaciProvider("http://localhost:8080");
 
 | Lucid | Mesh | Notes |
 |-------|------|-------|
-| `Lucid.new()` | `new BlockfrostProvider()` + `new MeshTxBuilder()` | Separate provider and builder |
+| `Lucid.new()` | `new BlockfrostProvider()` + `new TxBuilder()` | Separate provider and builder |
 | `lucid.selectWallet()` | `MeshCardanoBrowserWallet.enable()` | Returns wallet instance |
-| `lucid.newTx()` | `new MeshTxBuilder()` | Builder pattern |
-| `tx.payToAddress()` | `txBuilder.txOut()` | Output construction |
-| `tx.payToContract()` | `txBuilder.txOut()` + `txOutInlineDatumValue()` | With datum |
-| `tx.mintAssets()` | `txBuilder.mint()` + `mintingScript()` | Minting |
-| `tx.collectFrom()` | `txBuilder.txIn()` + script methods | Script spending |
-| `tx.attachSpendingValidator()` | `txBuilder.txInScript()` | Attach validator |
-| `tx.complete()` | `txBuilder.complete()` | Build transaction |
-| `tx.sign().complete()` | `wallet.signTx()` | Returns signed CBOR |
-| `signedTx.submit()` | `wallet.submitTx()` | Submit to network |
+| `lucid.newTx()` | A list of parts | One builder for every transaction |
+| `tx.payToAddress()` | `output()` | Output construction |
+| `tx.payToContract()` | `output()` with `datum` | With datum |
+| `tx.mintAssets()` | `mint.native()` or `mint.plutus()` | Minting |
+| `tx.collectFrom()` | `spend.plutus()` | Script spending |
+| `tx.attachSpendingValidator()` | `script` of `spend.plutus()` | Attach validator |
+| `tx.complete()` | `builder.build(parts, { payer })` | Build transaction |
+| `tx.sign().complete()` | `built.sign()` | `built.signedTx` is the signed CBOR |
+| `signedTx.submit()` | `built.submit()` | Submit to network |
 | `Data.to()` | `serializePlutusData()` | Serialize datum |
 | `Data.from()` | `deserializePlutusData()` | Parse datum |
-| `Emulator` | `OfflineFetcher` | Testing |
+| `Emulator` | `TxBuilder` with `params` and your own UTxOs | Testing without a provider |
 
 ## Complete Example
 
@@ -452,28 +448,24 @@ async function sendPayment() {
 **After (Mesh):**
 
 ```typescript
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
 
 async function sendPayment() {
   const provider = new BlockfrostProvider("key_preprod");
   const wallet = await MeshCardanoBrowserWallet.enable("eternl");
 
-  const utxos = await wallet.getUtxosMesh();
-  const changeAddress = await wallet.getChangeAddressBech32();
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  const txBuilder = new MeshTxBuilder({ fetcher: provider, submitter: provider });
+  const built = await builder.build(
+    output({ address: "addr_test1...", value: { lovelace: 5_000_000n } }),
+    { payer: wallet },
+  );
 
-  const unsignedTx = await txBuilder
-    .txOut("addr_test1...", [{ unit: "lovelace", quantity: "5000000" }])
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+  await built.sign();
+  await built.submit({ submitter: wallet });
 
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  const txHash = await wallet.submitTx(signedTx);
-
-  console.log("TX:", txHash);
+  console.log("TX:", built.txHash);
 }
 ```
 
@@ -481,37 +473,37 @@ async function sendPayment() {
 
 ### Type errors with amounts
 
-**Cause:** Lucid uses BigInt for amounts, Mesh uses strings.
+**Cause:** Lucid uses BigInt for amounts, and so does `TxBuilder`: a string amount such as `{ lovelace: "5000000" }` is `INVALID_VALUE`.
 
-**Solution:** Convert amounts when migrating:
+**Solution:** Keep amounts as `bigint` when migrating:
 
 ```typescript
 // Lucid
 { lovelace: 5000000n }
 
 // Mesh
-[{ unit: "lovelace", quantity: "5000000" }]
+{ lovelace: 5_000_000n }
 ```
 
 ### Transaction signing fails
 
-**Cause:** Missing the partial signing flag for Plutus scripts.
+**Cause:** A key the transaction needs has not signed, so `submit()` throws `MISSING_SIGNATURES` and sends nothing.
 
-**Solution:** Pass `true` as the second argument to `signTx()`:
+**Solution:** `built.sign()` signs partially by default and takes no flag. Look at `built.missing`, and give the signer of each key it lists to `built.sign({ signers })`:
 
 ```typescript
-const signedTx = await wallet.signTx(unsignedTx, true);
+await built.sign(); // the payer signs the keys it holds
+console.log(built.missing); // the keys still to sign, each with its roles
 ```
 
 ### Missing change address error
 
-**Cause:** Mesh requires explicit change address.
+**Cause:** The build has no payer, so it throws `MISSING_PAYER`. The payer gives the change address.
 
-**Solution:** Always set the change address:
+**Solution:** Always give the payer:
 
 ```typescript
-const changeAddress = await wallet.getChangeAddress();
-txBuilder.changeAddress(changeAddress);
+const built = await builder.build(parts, { payer: wallet }); // change goes to the wallet's change address
 ```
 
 ### Script validation fails
@@ -531,14 +523,11 @@ const datum: Data = {
 
 **Cause:** UTxOs fetched at different times may be spent.
 
-**Solution:** Fetch UTxOs immediately before building the transaction:
+**Solution:** Give the wallet as the payer, so that its UTxOs are read when the transaction is built:
 
 ```typescript
-const utxos = await wallet.getUtxosMesh();
-// Build transaction immediately after
-const unsignedTx = await txBuilder
-  .selectUtxosFrom(utxos)
-  .complete();
+// The wallet's UTxOs are read by build() itself
+const built = await builder.build(parts, { payer: wallet });
 ```
 
 ## Related Links

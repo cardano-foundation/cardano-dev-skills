@@ -1,6 +1,289 @@
 This file contains a summary of changes to Haskell.nix and `nix-tools`
 that will impact users.
 
+## November 26, 2026
+
+  * `ghc914-sh`'s boot libraries now have ordinary hashed unit ids
+    (`base-4.22.1.0-<hash>` rather than `base-4.22.1.0`), both in the
+    compiler's own package database and when a `-target` cross project
+    builds them for its target.  They come from a package repository of
+    GHC's boot packages instead of being listed as local packages, which
+    made cabal name every unit above them after its package id.  `ghc`
+    itself keeps its bare id (`ghc-9.14`): the compiler binary looks the
+    library up by that id for plugins, on every target.  A plan whose build
+    tool has a bare id (only possible for a tool depending on a local
+    package under `inplace-builds: False`) is now an evaluation error
+    rather than a tool rebuilt in every slice.  `v2-cabal-install` now
+    pins stable-haskell/cabal `hkm/sh-merge3-ports`: haskell.nix's cabal
+    changes rebased onto the current `stable-haskell/merge` (73d3ffda3),
+    without the change that reused receipts of local packages.  The two
+    wrapper compilers whose binary links a `ghc-internal` other than the
+    one they build for (stage1 and the `-target` wrapper) no longer report
+    it in `ghc --info`, so cabal does not pin `ghc-internal` to a unit
+    their package databases can never have.  The new
+    `v2-cabal-install` rebuilds every v2 slice once, the `ghc914-sh`
+    compilers included.
+  * A `ghc914-sh` cross project that sets its own
+    `active-repositories` now has to list `ghc-boot-target:override` in
+    it: the target's boot libraries come from that repository, and
+    without it cabal can pick Hackage's `base`, `ghc-internal`, ... for
+    the target instead.  See
+    [Cross compilation](https://ican-group.github.io/haskell.nix/tutorials/cross-compilation.html#targets).
+
+## November 25, 2026
+
+  * A v2 `shellFor` for a stable-haskell (`ghc914-sh`) cross target now
+    lets `cabal build` reuse the shell's prebuilt build-machine packages:
+    a custom `Setup.hs`'s `setup-depends`, and build tools.  cabal
+    compiles such a `Setup.hs` with the build compiler and runs it on the
+    build machine, but it rebuilt all of those packages from source (and,
+    without a build-machine linker in the shell, failed).  The shell's
+    cabal store now has them under `build/<platform>/`, where cabal looks
+    for build-machine packages, kept apart from the target's under
+    `host/<platform>/`.  The shell also gives cabal the build machine's
+    `pkg-config`.  `v2-cabal-install` moves to a stable-haskell cabal
+    commit that stops it planning build-machine packages inplace (or, in
+    slices, naming them after their package id) when the project builds
+    a package of the same name for the target (`system-cxx-std-lib`).
+    This rebuilds every v2 slice, the ghc914-sh compilers included,
+    once.  For #1388.
+
+## November 24, 2026
+
+  * `shellFor` and `ghcWithPackages` (including on Stackage snapshots,
+    `haskell-nix.snapshots."lts-…".ghcWithPackages`) no longer expose two
+    copies of a package GHC ships when the plan builds it from source
+    (every snapshot package, or a `constraints: text source`).  GHC's
+    copy used to stay exposed next to the built one, so imports of its
+    modules failed with "Ambiguous module name".  GHC's copy is now
+    hidden; it stays in the package database for the other packages GHC
+    ships that depend on it.
+
+    Those packages are hidden too (for instance GHC's `parsec`, `Cabal`,
+    `process` and `directory` once `text` or `bytestring` is rebuilt):
+    exposed, they mixed with the built copy and failed with "Couldn't
+    match type `Text' with `Text'".  Importing one of their modules now
+    reports a hidden package instead.  Add the package to the shell (for
+    `ghcWithPackages`, to the list) to get a copy built against the
+    rebuilt packages, or pass `-package <name>` to use GHC's copy as
+    before.
+  * New project argument `hpack` chooses the hpack that turns
+    `package.yaml` files into `.cabal` files for a cabal project with
+    `supportHpack = true`, instead of the one in nix-tools.  It takes a
+    version, such as `hpack = "0.38.1";`, other `haskell-nix.tool`
+    arguments, or a derivation.  When it is set, it runs on the project
+    source in a step of its own, and the `.cabal` files it writes are what
+    plan-to-nix reads and what the packages are built with (the builders no
+    longer run hpack for them), so plan and build agree.  Editing a source
+    file does not re-plan the project unless a generated `.cabal` file
+    changes.  Stack projects ignore it.  Projects that do not set it build
+    exactly what they did before.
+  * New `stackProject` option `gitExtraDepsLocal` (default `false`).  When
+    set, the packages from the stack.yaml's git `extra-deps` get
+    `package.isLocal` (but not `package.isProject`), the same as a
+    `cabal.project` `source-repository-package`; git packages from a custom
+    snapshot do not (they are told apart by url, commit and subdir, and a
+    package whose source comes from a later snapshot entry of the same name
+    stays non-local).  `selectLocalPackages`, and so `shellFor`'s default
+    `packages`, then include them: the shell provides their dependencies
+    (and those of their test suites and benchmarks) and leaves out the
+    packages themselves and the packages that depend on them, for cabal to
+    build from the source a `cabal.project` next to the stack.yaml points
+    at.  `localPackages` module options apply to them too.  Without the
+    option nothing changes.
+  * A tool in `shellFor`'s `tools`, a project's `shell.tools`,
+    `project.tools` or `haskell-nix.tool`/`tools` can now be a derivation,
+    which is used as it is (with the default builder as well as with
+    `builderVersion = 2`; `tools.hoogle` too).  `tools.cabal =
+    "v2-cabal-install"` asks for haskell.nix's own cabal-install (the
+    same derivation as `project.v2-cabal-install`) for the project's
+    `evalSystem`, in shells of either builder and in a project's `shell`
+    argument.  It gives a default-builder shell a cabal-install that can
+    reuse the shell's pre-built packages for dependencies on public
+    sub-libraries (`build-depends: pkg:sublib`).  The cabal-install from
+    Hackage cannot, and rebuilds such packages from source
+    (haskell/cabal#6039).  See "Why does `cabal build` in my shell
+    rebuild a dependency that has public sub-libraries?" in
+    `docs/troubleshooting.md`.
+
+  * A tool given both in a project's `shell.tools` and in `shellFor`'s
+    `tools` is now merged by these rules: `"latest"` and `{}` give way to
+    any other definition; a derivation wins over a version or module
+    spec (with a warning when that discards a pin); two different
+    derivations or two different version strings are an error (use
+    `lib.mkForce` to pick one).  Two version strings used to be
+    concatenated, and a string and a derivation could not be merged at
+    all.
+  * With `builderVersion = 2`, the `doCoverage` module option on its own
+    no longer fails silently.  v2 builds only produce coverage when it is
+    in the plan, i.e. `coverage: True` in `cabal.project` or
+    `cabalProjectLocal`, so `coverageReport` / `projectCoverageReport` now
+    fail with a message saying what to add instead of producing an empty
+    report (for libraries and for the test suites whose checks they run),
+    and instantiating such a component of a local package prints the same
+    message as a warning.  Dependencies are flagged
+    (`coverageIgnored`) but not warned about.
+  * The flake's coverage jobs (`flake.doCoverage`,
+    `haskellLib.projectCoverageCiJobs`) work again.
+    * With `builderVersion = 2` (read from the coverage project, so a
+      `coverageProjectModule` that sets it counts) they add
+      `package <name>\n  coverage: True` for the selected packages to
+      `cabalProjectLocal`; before, their reports were empty.  To leave a
+      package out, put `package <name>\n  coverage: False` in
+      `coverageProjectModule`'s `cabalProjectLocal`, or narrow the
+      package selector.
+    * With `builderVersion = 1` their `doCoverage` no longer conflicts with
+      the global `doCoverage` default ("conflicting definition values").
+      To leave a package out, set its `doCoverage = false` with a plain
+      definition (or `mkForce`): a `mkDefault` has the same priority as the
+      project-wide default and loses to the jobs' setting.  This also makes
+      `projectCoverageCiJobs` work for stack projects.
+    * They leave out the compiler's boot packages even when the selector
+      picks them.  A stable-haskell cross compiler (ghc914-sh for a cross
+      target) builds `rts`, `ghc-internal`, `base`, ... from source as local
+      packages, so `selectProjectPackages` returns them too, and coverage on
+      `ghc-internal` panics GHC.
+  * New `project.projectHaddock`: the haddock docs of all the project's own
+    libraries and sub-libraries in one directory (`share/doc/<name>/html`)
+    with a combined contents page and index, like `cabal haddock-project`.
+    It reuses the components' `.doc` outputs.  Links between the project's
+    packages are relative, so that part can be published as it is; links to
+    dependencies still point at their docs in the store.
+
+  * `builderVersion = 2` doc slices (`.doc` with `documentation: True`)
+    register their docs' real store paths in `haddock-interfaces` and
+    `haddock-html`.  Links to a dependency's docs now point at the
+    dependency's own `.doc` slice; they pointed into the consumer's copy of
+    it, which the consumer deletes, so every such link was broken.  A
+    sub-library's interface is now found too (its fields pointed one
+    directory too high), so a library's docs link to its sub-libraries'
+    docs.  A doc slice also drops the plain twin of each dependency that
+    comes in with its own `.doc` slice: which of the two the solver took
+    depended on their unit-id hashes, so on some platforms haddock linked
+    to the plain twin's (missing) docs.  This rebuilds the doc slices of
+    projects that set `documentation: True`; nothing else.
+
+  * New docs page, Project options: every argument of `cabalProject'`,
+    `stackProject'` and `project'`, and of their `shell` and `flake`
+    submodules, with its type, default and description.  It is generated
+    from the modules, like the Module options page.  Options that had no
+    description now have one.  The Module options page now lists the
+    package options once (as `packages.<name>.*`), not once for each
+    package that a built-in module configures, and lists the component
+    options under `components.library` only.
+
+  * New flake-parts module, `haskellNix.flakeModules.default` (see
+    "Using flake-parts" in the docs).  `perSystem.haskellNix.projects.<name>`
+    takes the arguments of `project'`, and the projects' packages, apps,
+    checks, dev shells, `hydraJobs` and `ciJobs` become the flake's (the
+    `default` project's under their own names, the others' with
+    `<name>:` in front).  `perSystem.haskellNix.hydraJobs` adds more
+    jobs.  The flake template (`nix flake init --template
+    github:ican-group/haskell.nix`) and `hix init` now write a flake-parts
+    `flake.nix`, which also no longer needs its own `nixpkgs` and
+    `nixpkgs-2605` inputs.  Existing `flake.nix` files are unaffected.
+
+  * Every option on the Module options page now has a description (the
+    package, component and package-set options), saying when
+    `builderVersion = 2` ignores it.  Options that are only plumbing
+    between haskell.nix's own modules (the plan data, settings copied from
+    the project, the Hackage index) are marked internal and left off the
+    page.
+
+## November 20, 2026
+
+  * `source-repository-package`s with an ssh location (`ssh://...`,
+    `git+ssh://...`, `ssh+git://...` or `[user@]host:path`) are now
+    fetched with `builtins.fetchGit`, which runs as you and uses your ssh
+    agent and config, so private repositories work.  They used to go to
+    `fetchgit` whenever a `--sha256` was given, and its build sandbox has
+    no `ssh` ("error: cannot run ssh").  Submodules are included.  A
+    `--sha256` is optional; one that is given is checked and gives the
+    source `fetchgit`'s store path.  `tag` may also be a tag, branch or
+    abbreviated hash (outside pure evaluation).  An scp-like location is
+    fetched as `ssh://[user@]host/path`.  Evaluation needs ssh access (or
+    Nix's fetcher cache): the source is no longer a fixed-output derivation
+    a binary cache could provide, and restricted evaluation (Hydra,
+    non-flake) refuses ssh fetches.  Use `inputMap` for those.  See
+    `docs/tutorials/source-repository-hashes.md`.
+  * `project.flake` (`haskellLib.mkFlake`) no longer builds, in `ciJobs`
+    and `hydraJobs`, a sub-library that only components left out of the
+    build use, such as a private library used only by test suites when the
+    plan disables them (`configureArgs = "--disable-tests"`) or by a
+    component that is not buildable, or only by another such sub-library.
+    cabal still plans such a sub-library, but nothing that is built needs
+    it.  It stays in the flake's `packages` (so
+    `nix build .#pkg:lib:sublib` works), and a sub-library that nothing
+    uses at all is still built, since it may be a public one.  Stack
+    projects leave nothing out.  Set `flake.ciSkip = [];` in the project
+    (or pass `ciSkip = [];` to `project.flake`) to build them all.
+  * The flake template (`nix flake init --template github:ican-group/haskell.nix`)
+    and `hix init` now list `https://cache.zw3rk.com` (key
+    `loony-tools:pr9m4BkM/5/eSTZlkQyRt57Jz7OMBxNSUiMC4FkcNfk=`) next to
+    `https://cache.iog.io` in their `nixConfig`.  It holds every compiler
+    `haskell.nix` CI tests; `cache.iog.io` only has the ones IOG uses.  The
+    getting started guide's binary cache section covers both caches, and a
+    new "Caching your project's builds" page explains how to push a
+    project's evaluation-time builds (`plan-nix`, `roots`) along with its
+    packages.
+
+## November 19, 2026
+
+  * New `projectPackages` and `localPackages` module options set package
+    options for all of the project's own packages (`package.isProject`) or
+    all local packages (`package.isLocal`, which also includes
+    `source-repository-package`s) without listing them, for instance
+    `modules = [{ projectPackages.ghcOptions = [ "-Werror" ]; }]` to use
+    `-Werror` only in Nix builds.  See the Modules section of
+    `docs/reference/library.md`.
+  * Each package now has an `sdist` attribute
+    (`project.hsPkgs.<pkg>.sdist`), the tarball `cabal sdist` makes for
+    it.  It needs no compiler and no dependencies, and fails if the
+    `.cabal` file lists a file that is not in the source.
+  * `project.flake` (and `haskellLib.mkFlake`) now adds `packages.default`
+    and `apps.default` when the project directory (the one holding
+    `cabal.project` or `stack.yaml`) is itself a package's directory, so
+    a bare `nix build` or `nix run` works, taking its target from the
+    same package a bare `cabal build` or `cabal run` would.
+    `packages.default` is that package's executable when it has exactly
+    one, and otherwise its library; `apps.default` is that executable.
+    Nothing is added when there is no such package or no single choice,
+    nor to cross or variant (prefixed) flakes.  A `default` passed in
+    `packages` or `apps` wins.  To turn it off set `flake.doDefaults =
+    false` (or pass `doDefaults = false`, `defaultPackage = null` or
+    `defaultApp = null` to `haskellLib.mkFlake`).  `ciJobs` and
+    `hydraJobs` do not get a second copy of the component.
+  * Local files a `cabal.project` (or `cabalProjectLocal`) pulls in with
+    `import:` are now kept in the source used to compute the plan, whatever
+    their names, and so are the files they import in turn.  Before only
+    `.cabal` and `package.yaml` files were kept, so cabal failed with
+    `withBinaryFile: does not exist` for the imported file.  Projects
+    without local imports get the same plan as before.  Imported files are
+    used as they are, so a `source-repository-package` or `repository`
+    stanza in one is reported as an error (move it to the project file or
+    `cabalProjectLocal`, where `sha256map`/`inputMap` apply).
+  * New component option `generateOptparseApplicativeCompletions` (and
+    `haskellLib.addOptparseApplicativeCompletions`) installs bash, zsh and
+    fish completion scripts for an exe built with optparse-applicative:
+
+        packages.my-pkg.components.exes.my-exe.generateOptparseApplicativeCompletions = true;
+
+    The scripts are made in a separate derivation that links to the exe,
+    so this does not rebuild it, and are installed with nixpkgs'
+    `installShellCompletion`.  When cross compiling the exe runs under
+    the component's `testWrapper` (emulator); without one the exe is left
+    without completions.  Set it per exe or per package, not project-wide
+    (that would include build tools such as `alex`).
+  * `shellFor` now includes the libraries of the project's `extra-packages`
+    in the shell's package db.  They are in the plan, but nothing depends
+    on them, so `cabal build` never builds them and an `exactDeps = true`
+    shell could not use them at all.  Set `includeExtraPackages = false`
+    to leave them out.  Under `builderVersion = 2` they are added to the
+    shell's composed cabal store.
+  * A `builderVersion = 2` shell with `exposePackagesVia = "ghc-pkg"` no
+    longer fails to build when every dependency is a boot package (the
+    composed store has no package db; an empty one is used).
+
 ## November 8, 2026
 
   * A v2 slice's pkg-config table now holds only the names declared by the

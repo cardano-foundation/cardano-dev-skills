@@ -154,7 +154,7 @@ export default function SignMessage() {
   const handleSign = async () => {
     if (!wallet) return;
 
-    const address = await wallet.getChangeAddress();
+    const address = await wallet.getChangeAddressBech32();
     const signature = await wallet.signData(address, "Hello, Cardano!");
     console.log("Signature:", signature);
   };
@@ -931,8 +931,8 @@ const assets = useAssets() as Asset[] | undefined;
 
 ## Related Links
 
-- [Getting Started](/docs/react/getting-started) - Installation and setup
-- [UI Components](/docs/react/ui-components) - Pre-built wallet button and badge
+- [Getting Started](/react/getting-started) - Installation and setup
+- [UI Components](/react/ui-components) - Pre-built wallet button and badge
 - [Browser Wallet API](/apis/wallets/browserwallet) - Full CIP-30 wallet interface
-- [Transaction Builder](/apis/transaction) - Build and sign transactions
+- [Transaction Builder](/apis/txbuilder) - Build and sign transactions
 - [GitHub Source](https://github.com/MeshJS/mesh/tree/main/packages/mesh-react) - Hook implementations

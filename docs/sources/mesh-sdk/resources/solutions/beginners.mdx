@@ -13,7 +13,7 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   steps={[
     { name: "Install Mesh SDK", text: "Run npm install @meshsdk/core @meshsdk/react to add Cardano capabilities." },
     { name: "Add wallet connection", text: "Use the CardanoWallet component for one-click wallet connectivity." },
-    { name: "Build your first transaction", text: "Use MeshTxBuilder to send ADA with just a few lines of code." },
+    { name: "Build your first transaction", text: "Use TxBuilder to send ADA with just a few lines of code." },
     { name: "Test on preprod", text: "Connect to Cardano preprod testnet to test with free test ADA." }
   ]}
 />
@@ -30,7 +30,7 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
     },
     {
       question: "How long does it take to learn?",
-      answer: "Most developers can build their first transaction within an hour. The wallet connection takes minutes, and the transaction builder uses intuitive method chaining."
+      answer: "Most developers can build their first transaction within an hour. The wallet connection takes minutes, and the transaction builder takes a plain list of parts and a payer."
     },
     {
       question: "Do I need to understand UTXOs?",
@@ -67,25 +67,23 @@ function App() {
 
 ```tsx
 import { useWallet } from "@meshsdk/react";
-import { MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
+
+const provider = new BlockfrostProvider("<your-api-key>");
+const builder = new TxBuilder({ network: "preprod", provider });
 
 function SendADA() {
   const { wallet, connected } = useWallet();
 
   const sendADA = async () => {
-    const utxos = await wallet.getUtxos();
-    const changeAddress = await wallet.getChangeAddress();
+    const built = await builder.build(
+      output({ address: "addr_test1...", value: { lovelace: 5_000_000n } }),
+      { payer: wallet }, // its UTXOs and change address are read here
+    );
 
-    const txBuilder = new MeshTxBuilder();
-    const unsignedTx = await txBuilder
-      .txOut("addr_test1...", [{ unit: "lovelace", quantity: "5000000" }])
-      .changeAddress(changeAddress)
-      .selectUtxosFrom(utxos)
-      .complete();
-
-    const signedTx = await wallet.signTx(unsignedTx);
-    const txHash = await wallet.submitTx(signedTx);
-    console.log("Transaction:", txHash);
+    await built.sign();
+    await built.submit({ submitter: wallet });
+    console.log("Transaction:", built.txHash);
   };
 
   return (
@@ -126,12 +124,13 @@ const { connected, wallet, connect, disconnect } = useWallet();
 ### Build a transaction
 
 ```typescript
-const txBuilder = new MeshTxBuilder();
-const unsignedTx = await txBuilder
-  .txOut("addr...", [{ unit: "lovelace", quantity: "10000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output, TxBuilder } from "@meshsdk/core";
+
+const builder = new TxBuilder({ network: "preprod", provider });
+const built = await builder.build(
+  output({ address: "addr...", value: { lovelace: 10_000_000n } }),
+  { payer: wallet },
+);
 ```
 
 ### Read blockchain data
@@ -177,19 +176,17 @@ Learn: React context, wallet state, connection handling.
 ### Step 2: Simple transactions
 
 ```typescript
+import { output } from "@meshsdk/core";
+
 async function sendPayment(wallet, recipient, amount) {
-  const utxos = await wallet.getUtxos();
-  const changeAddress = await wallet.getChangeAddress();
+  const built = await builder.build(
+    output({ address: recipient, value: { lovelace: BigInt(amount) } }),
+    { payer: wallet },
+  );
 
-  const txBuilder = new MeshTxBuilder();
-  const unsigned = await txBuilder
-    .txOut(recipient, [{ unit: "lovelace", quantity: amount }])
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
-
-  const signed = await wallet.signTx(unsigned);
-  return await wallet.submitTx(signed);
+  await built.sign();
+  await built.submit({ submitter: wallet });
+  return built.txHash;
 }
 ```
 
@@ -198,15 +195,19 @@ Learn: Transaction building, signing, submission.
 ### Step 3: Token operations
 
 ```typescript
-// Send existing tokens
-txBuilder.txOut(recipient, [
-  { unit: "policyId" + "tokenNameHex", quantity: "10" }
-]);
+import { mint, output } from "@meshsdk/core";
 
-// Mint new tokens
-txBuilder
-  .mint("1000", policyId, tokenNameHex)
-  .mintingScript(forgingScript);
+// Send existing tokens
+await builder.build(
+  output({ address: recipient, value: { ["policyId" + "tokenNameHex"]: 10n } }),
+  { payer: wallet },
+);
+
+// Mint new tokens: the policy id comes from the script
+await builder.build(
+  mint.native({ script: forgingScript, assets: { [tokenNameHex]: 1000n } }),
+  { payer: wallet },
+);
 ```
 
 Learn: Asset structure, minting, multi-asset transactions.
@@ -214,20 +215,27 @@ Learn: Asset structure, minting, multi-asset transactions.
 ### Step 4: Smart contracts
 
 ```typescript
-import { mConStr0 } from "@meshsdk/core";
+import { mConStr0, output, spend } from "@meshsdk/core";
 
 // Lock funds at script
-txBuilder
-  .txOut(scriptAddress, [{ unit: "lovelace", quantity: "50000000" }])
-  .txOutInlineDatumValue(mConStr0([]));
+await builder.build(
+  output({
+    address: scriptAddress,
+    value: { lovelace: 50_000_000n },
+    datum: { type: "inline", data: mConStr0([]) },
+  }),
+  { payer: wallet },
+);
 
-// Unlock funds
-txBuilder
-  .spendingPlutusScriptV2()
-  .txIn(utxo.input.txHash, utxo.input.outputIndex)
-  .txInInlineDatumPresent()
-  .txInRedeemerValue(mConStr0([]))
-  .txInScript(scriptCbor);
+// Unlock funds: the inline datum is read from the output
+await builder.build(
+  spend.plutus({
+    utxo,
+    script: { code: scriptCbor, version: "V2" },
+    redeemer: { data: mConStr0([]) },
+  }),
+  { payer: wallet },
+);
 ```
 
 Learn: Datums, redeemers, script addresses.
@@ -258,22 +266,19 @@ function NFTGallery() {
 ### Payment button
 
 ```tsx
+import { output } from "@meshsdk/core";
+
 function PaymentButton({ amount, recipient }) {
   const { wallet, connected } = useWallet();
 
   const pay = async () => {
-    const utxos = await wallet.getUtxos();
-    const changeAddress = await wallet.getChangeAddress();
+    const built = await builder.build(
+      output({ address: recipient, value: { lovelace: BigInt(amount) } }),
+      { payer: wallet },
+    );
 
-    const txBuilder = new MeshTxBuilder();
-    const unsigned = await txBuilder
-      .txOut(recipient, [{ unit: "lovelace", quantity: amount }])
-      .changeAddress(changeAddress)
-      .selectUtxosFrom(utxos)
-      .complete();
-
-    const signed = await wallet.signTx(unsigned);
-    await wallet.submitTx(signed);
+    await built.sign();
+    await built.submit({ submitter: wallet });
   };
 
   return (
@@ -312,7 +317,7 @@ npm run dev
 | Skip the deep dive | Build first, learn concepts as needed |
 | Use familiar JavaScript | No new programming language |
 | Working examples | Copy, paste, modify |
-| Clear error messages | "Insufficient funds" not cryptographic dump |
+| Clear error messages | `INSUFFICIENT_FUNDS` with the amount missing, not a cryptographic dump |
 | Community support | Active Discord, no question too basic |
 
 ---

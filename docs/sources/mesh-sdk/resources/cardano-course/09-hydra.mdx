@@ -274,21 +274,21 @@ Once open, submit transactions directly to the Head.
 
 ### Build a Transaction
 
-Use the same transaction format as Layer 1:
+Use the same transaction format as Layer 1. A head has its own protocol parameters, and the builder takes them as `params`. Here `headParams` is a Mesh `Protocol`: read it with `fetchProtocolParameters()` of the [Hydra provider](/providers/hydra#fetchprotocolparameters), or make it from the file the head was started with. See [Run on a Devnet or a Hydra Head](/apis/txbuilder/networks#run-on-a-devnet-or-a-hydra-head).
 
 ```ts
-import { MeshTxBuilder } from "@meshsdk/core";
+import { output, TxBuilder } from "@meshsdk/core";
 import { MeshCardanoHeadlessWallet } from "@meshsdk/wallet";
 
-// Build transaction (same as Layer 1!)
-const txBuilder = new MeshTxBuilder();
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "1000000" }])
-  .changeAddress(myAddress)
-  .selectUtxosFrom(headUtxos)
-  .complete();
+// Build transaction (same as Layer 1!), on the head's protocol parameters
+const builder = new TxBuilder({ network: "preprod", params: headParams });
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 1_000_000n } }),
+  { payer: { changeAddress: myAddress, utxos: headUtxos } },
+);
 
-const signedTx = await wallet.signTx(unsignedTx, false);
+await built.sign({ signers: wallet, partial: false }); // throws if a key did not sign
+const signedTx = built.signedTx;
 ```
 
 ### Submit to the Head
@@ -370,17 +370,21 @@ hydra-demo/
 
 ```ts
 import WebSocket from "ws";
-import { MeshTxBuilder } from "@meshsdk/core";
+import { output, TxBuilder } from "@meshsdk/core";
+import type { Protocol } from "@meshsdk/core";
 import { MeshCardanoHeadlessWallet } from "@meshsdk/wallet";
 
 export class HydraClient {
   private ws: WebSocket;
   private wallet: MeshCardanoHeadlessWallet;
+  private builder: TxBuilder;
   private headUtxos: Map<string, any> = new Map();
 
-  constructor(nodeUrl: string, wallet: MeshCardanoHeadlessWallet) {
+  constructor(nodeUrl: string, wallet: MeshCardanoHeadlessWallet, headParams: Protocol) {
     this.ws = new WebSocket(nodeUrl);
     this.wallet = wallet;
+    // The head's own protocol parameters, from the file the head was started with
+    this.builder = new TxBuilder({ network: "preprod", params: headParams });
     this.setupListeners();
   }
 
@@ -419,20 +423,23 @@ export class HydraClient {
   }
 
   async sendPayment(recipient: string, amount: string) {
-    const txBuilder = new MeshTxBuilder();
     const myAddress = await this.wallet.getChangeAddressBech32();
 
-    const unsignedTx = await txBuilder
-      .txOut(recipient, [{ unit: "lovelace", quantity: amount }])
-      .changeAddress(myAddress)
-      .selectUtxosFrom(Array.from(this.headUtxos.values()))
-      .complete();
+    const built = await this.builder.build(
+      output({ address: recipient, value: { lovelace: BigInt(amount) } }),
+      {
+        payer: {
+          changeAddress: myAddress,
+          utxos: Array.from(this.headUtxos.values()),
+        },
+      },
+    );
 
-    const signedTx = await this.wallet.signTx(unsignedTx, false);
+    await built.sign({ signers: this.wallet, partial: false });
 
     this.ws.send(JSON.stringify({
       tag: "NewTx",
-      transaction: { cborHex: signedTx }
+      transaction: { cborHex: built.signedTx }
     }));
   }
 
@@ -452,7 +459,7 @@ export class HydraClient {
 
 Hydra uses the same transaction format as Layer 1. This means:
 
-- Existing tools work (MeshTxBuilder, etc.)
+- Existing tools work (TxBuilder, etc.)
 - Smart contracts work unchanged
 - Developers do not need to learn new formats
 

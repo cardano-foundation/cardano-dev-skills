@@ -158,35 +158,43 @@ For complete Mesh data utilities, see [Mesh Data](/apis/data/mesh).
 Use the transaction builder to automatically convert JSON data to CBOR:
 
 ```tsx
-import { MeshTxBuilder, conStr0, byteString, integer } from "@meshsdk/core";
+import { TxBuilder, conStr0, byteString, integer, output } from "@meshsdk/core";
 
 const datum = conStr0([
   byteString("aa048e4cc8a1e67e1d97ffbd4be614388014cbc2b2451527202943b6"),
   integer(1000000),
 ]);
 
-const txBuilder = new MeshTxBuilder();
-await txBuilder
-  .txOut(scriptAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .txOutInlineDatumValue(datum, "JSON")
-  .complete();
+const builder = new TxBuilder({ network: "preprod", provider });
+const built = await builder.build(
+  output({
+    address: scriptAddress,
+    value: { lovelace: 5_000_000n },
+    datum: { type: "inline", data: { type: "JSON", content: datum } },
+  }),
+  { payer: wallet },
+);
 ```
 
 ### Mesh Data to CBOR
 
 ```tsx
-import { MeshTxBuilder, mConStr0 } from "@meshsdk/core";
+import { TxBuilder, mConStr0, output } from "@meshsdk/core";
 
 const datum = mConStr0([
   "aa048e4cc8a1e67e1d97ffbd4be614388014cbc2b2451527202943b6",
   1000000n,
 ]);
 
-const txBuilder = new MeshTxBuilder();
-await txBuilder
-  .txOut(scriptAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .txOutInlineDatumValue(datum, "Mesh")
-  .complete();
+const builder = new TxBuilder({ network: "preprod", provider });
+const built = await builder.build(
+  output({
+    address: scriptAddress,
+    value: { lovelace: 5_000_000n },
+    datum: { type: "inline", data: datum },
+  }),
+  { payer: wallet },
+);
 ```
 
 ### CBOR to JSON/Mesh
@@ -281,12 +289,14 @@ This example shows using both data formats in a complete smart contract interact
 
 ```tsx
 import {
-  MeshTxBuilder,
+  TxBuilder,
   conStr0,
   byteString,
   integer,
   mConStr0,
   deserializeDatum,
+  output,
+  spend,
 } from "@meshsdk/core";
 
 // 1. Create datum in JSON format (for validation)
@@ -299,17 +309,20 @@ const jsonDatum = conStr0([
 const redeemer = mConStr0(["unlock"]);
 
 // 3. Build transaction with both formats
-const txBuilder = new MeshTxBuilder();
+const builder = new TxBuilder({ network: "preprod", provider });
 
-await txBuilder
-  .spendingPlutusScript("V2")
-  .txIn(utxo.txHash, utxo.outputIndex)
-  .txInScript(scriptCbor)
-  .txInDatumValue(jsonDatum, "JSON")
-  .txInRedeemerValue(redeemer, "Mesh")
-  .txOut(walletAddress, utxo.output.amount)
-  .changeAddress(walletAddress)
-  .complete();
+const built = await builder.build(
+  [
+    spend.plutus({
+      utxo,
+      script: { code: scriptCbor, version: "V2" },
+      datum: { data: { type: "JSON", content: jsonDatum } },
+      redeemer: { data: redeemer },
+    }),
+    output({ address: walletAddress, value: utxo.output.amount }),
+  ],
+  { payer: walletAddress },
+);
 
 // 4. Decode datum from blockchain (returns CBOR-decoded structure)
 const onChainDatum = deserializeDatum(utxo.output.plutusData);
@@ -322,7 +335,7 @@ console.log("On-chain datum:", onChainDatum);
 
 ### Type mismatch errors
 
-Ensure you specify the correct format when providing data to transaction builders. Use `"JSON"` for JSON format data and `"Mesh"` for Mesh format data.
+Ensure you specify the correct format when providing data to the transaction builder. Wrap JSON format data as `{ type: "JSON", content }`, and give Mesh format data as it is.
 
 ### Integer precision issues
 

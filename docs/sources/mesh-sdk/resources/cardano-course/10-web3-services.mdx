@@ -182,30 +182,29 @@ export function WalletConnect() {
 
 ### Sign Transactions
 
-Use the WaaS wallet like any other wallet:
+Use the WaaS wallet like any other wallet. `provider` is a provider such as the `BlockfrostProvider` from Lesson 1:
 
 ```ts
-import { MeshTxBuilder } from "@meshsdk/core";
+import { output, TxBuilder } from "@meshsdk/core";
 
 async function sendTransaction(wallet: UTXOSWallet) {
   const utxos = await wallet.getUtxos();
   const address = await wallet.getAddress();
 
-  const txBuilder = new MeshTxBuilder();
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  const unsignedTx = await txBuilder
-    .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-    .changeAddress(address)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+    { payer: { changeAddress: address, utxos } },
+  );
 
   // Signs in isolated iframe using reconstructed key
-  const signedTx = await wallet.signTx(unsignedTx);
+  await built.sign({ signers: wallet });
 
   // Submit to blockchain
-  const txHash = await wallet.submitTx(signedTx);
+  await built.submit({ submitter: wallet });
 
-  return txHash;
+  return built.txHash;
 }
 ```
 
@@ -264,23 +263,21 @@ const sponsor = new UTXOSSponsor({
 
 ### Build a Sponsored Transaction
 
+`assembleTxPrototype` puts the parts together without selecting inputs, adding change or working out the fee, so the sponsor can add them: see [Assemble Without Balancing](/apis/txbuilder/offline#assemble-without-balancing).
+
 ```ts
-import { MeshTxBuilder } from "@meshsdk/core";
+import { assembleTxPrototype, cst, output } from "@meshsdk/core";
 
 async function buildSponsoredTransaction(
   wallet: UTXOSWallet,
   sponsor: UTXOSSponsor
 ) {
-  const userAddress = await wallet.getAddress();
-
-  // Build transaction without user inputs
-  const txBuilder = new MeshTxBuilder();
-
-  const partialTx = await txBuilder
-    .txOut(recipientAddress, [{ unit: "lovelace", quantity: "2000000" }])
-    .changeAddress(userAddress)
-    // No selectUtxosFrom - sponsor will provide inputs
-    .complete({ noCoinSelection: true });
+  // Build transaction without user inputs: assembled as given, not balanced
+  const { prototype } = assembleTxPrototype(
+    [output({ address: recipientAddress, value: { lovelace: 2_000_000n } })],
+    { fee: 0n }, // No inputs and no fee - sponsor will provide them
+  );
+  const partialTx = new cst.CardanoSDKSerializer().serializeTxPrototype(prototype);
 
   // Send to sponsor to add inputs and fees
   const sponsoredTx = await sponsor.sponsorTransaction(partialTx);
@@ -487,7 +484,7 @@ export function useWallet() {
 
 ```tsx
 import { useState } from "react";
-import { MeshTxBuilder } from "@meshsdk/core";
+import { assembleTxPrototype, cst, output } from "@meshsdk/core";
 import { useWallet } from "./WalletProvider";
 
 interface SponsoredActionProps {
@@ -511,12 +508,11 @@ export function SponsoredAction({
     setLoading(true);
 
     try {
-      const txBuilder = new MeshTxBuilder();
-
-      const partialTx = await txBuilder
-        .txOut(recipientAddress, [{ unit: "lovelace", quantity: amount }])
-        .changeAddress(address)
-        .complete({ noCoinSelection: true });
+      const { prototype } = assembleTxPrototype(
+        [output({ address: recipientAddress, value: { lovelace: BigInt(amount) } })],
+        { fee: 0n }, // the sponsor adds inputs and the fee
+      );
+      const partialTx = new cst.CardanoSDKSerializer().serializeTxPrototype(prototype);
 
       const sponsoredTx = await sponsor.sponsorTransaction(partialTx);
       const userSignedTx = await wallet.signTx(sponsoredTx, true);

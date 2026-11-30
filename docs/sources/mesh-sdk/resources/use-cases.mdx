@@ -47,18 +47,18 @@ Build custom staking solutions:
 Mesh simplifies NFT creation:
 
 ```typescript
-import { MeshTxBuilder } from '@meshsdk/core';
+import { mint, output } from '@meshsdk/core';
 
-const tx = await txBuilder
-  .mint('1', policyId, assetName)
-  .mintingScript(mintingScript)
-  .txOut(recipientAddress, [
-    { unit: policyId + assetName, quantity: '1' },
-    { unit: 'lovelace', quantity: '2000000' }
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  [
+    mint.native({ script: mintingScript, assets: { [assetName]: 1n } }),
+    output({
+      address: recipientAddress,
+      value: { [policyId + assetName]: 1n, lovelace: 2_000_000n },
+    }),
+  ],
+  { payer: { changeAddress, utxos } },
+);
 ```
 
 | Use case | Mesh features |
@@ -133,23 +133,29 @@ Build metaverse platforms:
 Track products on-chain:
 
 ```typescript
+import { metadata, output } from '@meshsdk/core';
+
 // Record product transfer
-const tx = await txBuilder
-  .txOut(newOwnerAddress, [
-    { unit: productNftUnit, quantity: '1' },
-    { unit: 'lovelace', quantity: '2000000' }
-  ])
-  .metadataValue('674', {
-    transfer: {
-      from: currentOwner,
-      to: newOwner,
-      timestamp: Date.now(),
-      location: 'Warehouse A'
-    }
-  })
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  [
+    output({
+      address: newOwnerAddress,
+      value: { [productNftUnit]: 1n, lovelace: 2_000_000n },
+    }),
+    metadata({
+      metadataLabel: 674n,
+      value: {
+        transfer: {
+          from: currentOwner,
+          to: newOwner,
+          timestamp: Date.now(),
+          location: 'Warehouse A'
+        }
+      }
+    }),
+  ],
+  { payer: { changeAddress, utxos } },
+);
 ```
 
 | Use case | Implementation |

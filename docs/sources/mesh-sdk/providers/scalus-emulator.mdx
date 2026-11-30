@@ -58,6 +58,7 @@ await provider.setSlot(
 Subsequently, transactions can be built and submitted to the emulator. For example, a simple send transaction.
 
 ```typescript
+import { output, TxBuilder } from "@meshsdk/core";
 import { MeshWallet } from "@meshsdk/wallet";
 
 const wallet = new MeshWallet({
@@ -65,24 +66,23 @@ const wallet = new MeshWallet({
   key: { type: "mnemonic", words: TEST_MNEMONIC },
 });
 await wallet.init();
-const address = (await wallet.getChangeAddress())[0]!;
+const address = await wallet.getChangeAddress();
 
-const newTxBuilder = () =>
-  new MeshTxBuilder({
-    fetcher: provider,
-    submitter: provider,
-    evaluator: provider,
-  });
+// One builder for every transaction: the emulator reads, evaluates and submits
+const builder = new TxBuilder({
+  network: "preview",
+  provider,
+  evaluator: provider,
+});
 
-const utxos = await provider.fetchAddressUTxOs(address);
-const txHex = await newTxBuilder()
-  .txOut(address, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(address)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  output({ address, value: { lovelace: 5_000_000n } }),
+  { payer: wallet }, // its UTxOs are read from the emulator
+);
 
-const signedTx = await wallet.signTx(txHex);
-const txHash = await provider.submitTx(signedTx);
+await built.sign();
+await built.submit();
+const { txHash } = built;
 
 expect(txHash).toBeDefined();
 expect(txHash.length).toBe(64);
@@ -91,6 +91,8 @@ expect(txHash.length).toBe(64);
 The emulator implements the IFetcher interface, allowing you to fetch UTxOs, the states will mutate based on successfully submitted transactions
 
 ```typescript
+import { output } from "@meshsdk/core";
+
 const utxosBefore = await provider.fetchAddressUTxOs(address);
 const totalBefore = utxosBefore.reduce(
   (sum, u) =>
@@ -98,14 +100,13 @@ const totalBefore = utxosBefore.reduce(
   0n,
 );
 
-const txHex = await newTxBuilder()
-  .txOut(address, [{ unit: "lovelace", quantity: "3000000" }])
-  .changeAddress(address)
-  .selectUtxosFrom(utxosBefore)
-  .complete();
+const built = await builder.build(
+  output({ address, value: { lovelace: 3_000_000n } }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(txHex);
-await provider.submitTx(signedTx);
+await built.sign();
+await built.submit();
 
 const utxosAfter = await provider.fetchAddressUTxOs(address);
 const totalAfter = utxosAfter.reduce(
@@ -123,33 +124,27 @@ expect(totalAfter).toBeGreaterThan(totalBefore - 1_000_000n);
 The emulator also implements IEvaluator, which allows plutus script evaluations, including calculation of execution units. The submission will also reject transactions with script errors.
 
 ```typescript
+import { mint, output, resolveScriptHash } from "@meshsdk/core";
+
 const policyId = resolveScriptHash(alwaysSucceedCbor, "V3");
 const tokenNameHex = Buffer.from("SpendTest").toString("hex");
 const unit = policyId + tokenNameHex;
 
-const utxos = await provider.fetchAddressUTxOs(address);
-
-// Step 1: Mint tokens using plutus script
-const mintTxHex = await newTxBuilder()
-  .mintPlutusScriptV3()
-  .mint("50", policyId, tokenNameHex)
-  .mintRedeemerValue("")
-  .mintingScript(alwaysSucceedCbor)
-  .txInCollateral(
-    utxos[0]!.input.txHash,
-    utxos[0]!.input.outputIndex,
-    utxos[0]!.output.amount,
-    utxos[0]!.output.address,
-  )
-  .txOut(address, [
-    { unit: "lovelace", quantity: "2000000" },
-    { unit, quantity: "50" },
-  ])
-  .changeAddress(address)
-  .selectUtxosFrom(utxos)
-  .complete();
-const signedMint = await wallet.signTx(mintTxHex);
-const mintHash = await provider.submitTx(signedMint);
+// Step 1: Mint tokens using plutus script; the builder picks the collateral
+const minted = await builder.build(
+  [
+    mint.plutus({
+      script: { code: alwaysSucceedCbor, version: "V3" },
+      redeemer: { data: "" },
+      assets: { [tokenNameHex]: 50n },
+    }),
+    output({ address, value: { lovelace: 2_000_000n, [unit]: 50n } }),
+  ],
+  { payer: wallet },
+);
+await minted.sign();
+await minted.submit();
+const mintHash = minted.txHash;
 expect(mintHash.length).toBe(64);
 
 // Step 2: Verify the minted tokens via fetchUTxOs
@@ -164,18 +159,19 @@ expect(tokenOutput).toBeDefined();
 With the correct slotConfig and time setup, we can also test that expired transactions get rejected.
 
 ```typescript
+import { output, unixTimeToEnclosingSlot, validity } from "@meshsdk/core";
+
 const currentSlot = unixTimeToEnclosingSlot(Date.now(), slotConfig);
 const expiredSlot = currentSlot - 100;
 
-const utxos = await provider.fetchAddressUTxOs(address);
+const built = await builder.build(
+  [
+    output({ address, value: { lovelace: 2_000_000n } }),
+    validity({ invalidHereafter: expiredSlot }),
+  ],
+  { payer: wallet },
+);
 
-const txHex = await newTxBuilder()
-  .txOut(address, [{ unit: "lovelace", quantity: "2000000" }])
-  .invalidHereafter(expiredSlot)
-  .changeAddress(address)
-  .selectUtxosFrom(utxos)
-  .complete();
-
-const signedTx = await wallet.signTx(txHex);
-await expect(provider.submitTx(signedTx)).rejects.toThrow();
+await built.sign();
+await expect(built.submit()).rejects.toThrow();
 ```

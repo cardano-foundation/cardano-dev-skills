@@ -19,7 +19,7 @@ All utilities return typed objects and validate inputs automatically.
 ## Quick Start
 
 ```tsx
-import { conStr0, byteString, integer, list } from "@meshsdk/core";
+import { conStr0, byteString, integer, list, output, TxBuilder } from "@meshsdk/core";
 
 // Build a simple datum
 const datum = conStr0([
@@ -27,12 +27,16 @@ const datum = conStr0([
   integer(1000000),
 ]);
 
-// Use in a transaction
-const txBuilder = new MeshTxBuilder();
-await txBuilder
-  .txOut(scriptAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .txOutInlineDatumValue(datum, "JSON")
-  .complete();
+// Use in a transaction: JSON data goes in as { type: "JSON", content }
+const builder = new TxBuilder({ network: "preprod", provider });
+const built = await builder.build(
+  output({
+    address: scriptAddress,
+    value: { lovelace: 5_000_000n },
+    datum: { type: "inline", data: { type: "JSON", content: datum } },
+  }),
+  { payer: wallet },
+);
 ```
 
 ---
@@ -557,7 +561,9 @@ import {
   assetClass,
   currencySymbol,
   tokenName,
-  MeshTxBuilder,
+  output,
+  spend,
+  TxBuilder,
 } from "@meshsdk/core";
 
 // Build the swap datum
@@ -582,26 +588,26 @@ const swapDatum = conStr0([
 const acceptRedeemer = conStr0([]);
 
 // Build the transaction
-const txBuilder = new MeshTxBuilder();
+const builder = new TxBuilder({ network: "preprod", provider });
 
-await txBuilder
-  .spendingPlutusScript("V2")
-  .txIn(utxo.txHash, utxo.outputIndex)
-  .txInScript(swapScriptCbor)
-  .txInDatumValue(swapDatum, "JSON")
-  .txInRedeemerValue(acceptRedeemer, "JSON")
-  .txOut(ownerAddress, [
-    { unit: "lovelace", quantity: "5000000" },
-  ])
-  .txOut(buyerAddress, [
-    {
-      unit: "426117329844ccb3b0ba877220ff06a5bdf21eab3fb33e2f3a3f8e694d657368546f6b656e",
-      quantity: "100",
-    },
-  ])
-  .changeAddress(buyerAddress)
-  .selectUtxosFrom(buyerUtxos)
-  .complete();
+const built = await builder.build(
+  [
+    spend.plutus({
+      utxo,
+      script: { code: swapScriptCbor, version: "V2" },
+      datum: { data: { type: "JSON", content: swapDatum } },
+      redeemer: { data: { type: "JSON", content: acceptRedeemer } },
+    }),
+    output({ address: ownerAddress, value: { lovelace: 5_000_000n } }),
+    output({
+      address: buyerAddress,
+      value: {
+        "426117329844ccb3b0ba877220ff06a5bdf21eab3fb33e2f3a3f8e694d657368546f6b656e": 100n,
+      },
+    }),
+  ],
+  { payer: { changeAddress: buyerAddress, utxos: buyerUtxos } },
+);
 ```
 
 ---

@@ -63,7 +63,7 @@ The nonce prevents replay attacks - each authentication attempt requires a fresh
 
 Connect the wallet and get the user's address on the client:
 
-```typescript
+```tsx
 // components/SignIn.tsx
 "use client";
 
@@ -76,7 +76,7 @@ export function SignIn() {
     if (!connected) return;
 
     // Get the user's first used address
-    const userAddress = (await wallet.getUsedAddresses())[0];
+    const userAddress = (await wallet.getUsedAddressesBech32())[0];
 
     // Send to server to get a nonce
     const response = await fetch("/api/auth/nonce", {
@@ -139,7 +139,7 @@ export { nonceStore };
 
 Update the client to sign the nonce:
 
-```typescript
+```tsx
 // components/SignIn.tsx
 "use client";
 
@@ -157,7 +157,7 @@ export function SignIn() {
       setStatus("signing");
 
       // Get user address
-      const userAddress = (await wallet.getUsedAddresses())[0];
+      const userAddress = (await wallet.getUsedAddressesBech32())[0];
 
       // Get nonce from server
       const nonceRes = await fetch("/api/auth/nonce", {
@@ -168,7 +168,7 @@ export function SignIn() {
       const { nonce } = await nonceRes.json();
 
       // Sign the nonce with the wallet
-      const signature = await wallet.signData(nonce, userAddress);
+      const signature = await wallet.signData(userAddress, nonce);
 
       // Verify signature on server
       setStatus("verifying");
@@ -283,7 +283,7 @@ Here is a complete implementation with all components:
 
 **components/AuthProvider.tsx:**
 
-```typescript
+```tsx
 "use client";
 
 import { createContext, useContext, useState, ReactNode } from "react";
@@ -306,7 +306,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   async function signIn() {
     if (!connected) return;
 
-    const userAddress = (await wallet.getUsedAddresses())[0];
+    const userAddress = (await wallet.getUsedAddressesBech32())[0];
 
     // Get nonce
     const nonceRes = await fetch("/api/auth/nonce", {
@@ -317,7 +317,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { nonce } = await nonceRes.json();
 
     // Sign nonce
-    const signature = await wallet.signData(nonce, userAddress);
+    const signature = await wallet.signData(userAddress, nonce);
 
     // Verify
     const verifyRes = await fetch("/api/auth/verify", {
@@ -354,7 +354,7 @@ export function useAuth() {
 
 **Usage in a page:**
 
-```typescript
+```tsx
 import { CardanoWallet, useWallet } from "@meshsdk/react";
 import { useAuth } from "@/components/AuthProvider";
 
@@ -400,8 +400,8 @@ export default function ProtectedPage() {
 
 ```typescript
 // Use the same address for signing and verification
-const address = (await wallet.getUsedAddresses())[0];
-const signature = await wallet.signData(nonce, address);
+const address = (await wallet.getUsedAddressesBech32())[0];
+const signature = await wallet.signData(address, nonce);
 // Send this exact address to the server
 ```
 
@@ -424,7 +424,7 @@ expires: Date.now() + 10 * 60 * 1000,
 
 ```typescript
 try {
-  const signature = await wallet.signData(nonce, address);
+  const signature = await wallet.signData(address, nonce);
 } catch (error) {
   if (error.message.includes("User rejected")) {
     // Show "Please sign to continue" message
@@ -440,7 +440,7 @@ try {
 
 ```typescript
 // Client
-const signature = await wallet.signData(nonce, address);
+const signature = await wallet.signData(address, nonce);
 // signature is { signature: string, key: string }
 
 // Server

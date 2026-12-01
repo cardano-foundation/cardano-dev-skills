@@ -435,11 +435,10 @@
   category: smart-contracts
   priority: high
   glob_patterns:
-    - README.md
-    - "tutorials/**/*.md"
+    - "**/*.md"
     - "standards/*.txt"
     - "aiken/**/*.ak"
-  description: BLS12-381 tutorials, the IETF BLS signature and pairing-curve drafts, HKDF/PBKDF2/VRF RFCs, and Aiken examples for Groth16, KDF, VRF, and signature aggregation
+  description: The Cardano Foundation's BLS12-381 repository - a Rust Groth16 prover with trusted-setup and proving CLIs, Circom circuits, Aiken verifiers and examples (Groth16, selective disclosure, KDF, VRF, signature aggregation), the IETF BLS signature and pairing-curve drafts, and the HKDF/PBKDF2/VRF RFCs
 
 - name: Aiken ZKP Verifiers
   repo: https://github.com/ADAOcommunity/zk.git

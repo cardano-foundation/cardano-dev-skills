@@ -158,7 +158,7 @@ below carry only facts (language, license) and a project's own stated caveats.
 
 | Name | Language | Notes |
 |---|---|---|
-| **cardano-foundation/bls** | Aiken | Apache-2.0. Generic Groth16 verifier plus BLS signature / VRF / KDF examples; proving steps cross-checked against an independent SageMath implementation. Bundled as a source: `../../docs/sources/bls12-381-examples-and-standards/`, including the IETF drafts and RFCs under `standards/`. |
+| **cardano-foundation/bls** | Aiken, Rust | Apache-2.0. A Groth16 toolchain: a Rust (arkworks) prover that reads Circom output, a trusted-setup CLI with a single-party ceremony for development and CI and a multi-party Phase 2 on a public Phase 1, verification-key export to Aiken, and a generic Aiken verifier; proving steps cross-checked against an independent SageMath implementation. The same repository holds BLS signature / VRF / KDF examples and a selective-disclosure pipeline. Bundled as a source: `../../docs/sources/bls12-381-examples-and-standards/`, including the IETF drafts and RFCs under `standards/`. |
 | **gnark-cardano** | Go | gnark circuit to a tested Aiken Groth16 verifier; the most automated path. |
 | **snarkjs-cardano** | TS/JS | Circom (Groth16 / PLONK) adapted to BLS12-381 output for Plutus verifiers. |
 | **plutus-halo2-verifier-gen** | Rust to Plinth/Aiken | Generates Halo2 / KZG verifiers; the path for verifying Midnight proofs. |
@@ -173,7 +173,8 @@ below carry only facts (language, license) and a project's own stated caveats.
 |---|---|---|
 | **ilap/bls** | Aiken | Apache-2.0. IETF BLS signatures with the three modes (basic / aug / pop). Bundled as a source: `../../docs/sources/aiken-bls-signatures/`. |
 | **lambdasistemi/cardano-bbs** | Aiken | BBS+ selective-disclosure / anonymous credentials. |
-| **ZK-from-zero-on-Cardano** | eBook + Aiken | Catalyst Fund 14; the README marks its status "in progress". A Circom-to-Aiken walkthrough ending in a password-locked UTxO. |
+| **ZK-from-zero-on-Cardano** | eBook + Aiken | Catalyst Fund 14; the README marks its status "in progress". A Circom-to-Aiken walkthrough ending in a password-locked UTxO. [github.com/elRaulito/ZK-from-zero-on-Cardano](https://github.com/elRaulito/ZK-from-zero-on-Cardano) |
+| **Zero Knowledge Proof from First Principles to Production** | Article | The first installment of a Cardano Foundation blog series: a Groth16 proof built by hand for a small Circom circuit and checked by the cardano-foundation/bls Aiken verifier. Not bundled; that repository's READMEs cover the same pipeline. [cardanofoundation.org/blog/zkp-principles-to-production](https://cardanofoundation.org/blog/zkp-principles-to-production) |
 
 ## Wallet Connectors
 

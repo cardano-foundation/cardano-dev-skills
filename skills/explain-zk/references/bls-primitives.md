@@ -142,6 +142,12 @@ grows with the attribute count.
 BBS+ has the fewest Aiken implementations of the family — treat it as the least settled of these
 primitives and confirm the current landscape before depending on it.
 
+Selective disclosure can also be built from a SNARK instead of BBS+: the holder proves a predicate over
+their credential with a Groth16 proof (or a Nova folding proof, which needs no trusted setup), and a
+gate script verifies only the proof.
+`../../docs/sources/bls12-381-examples-and-standards/aiken/selective-disclosure/README.md` builds that
+design step by step, adding encryption to an auditor, revocation, delegation, and batching.
+
 ## Where to go deeper
 
 Everything below is bundled, so check the source rather than relying on any summary, including this one.
@@ -154,10 +160,12 @@ Everything below is bundled, so check the source rather than relying on any summ
 - **A real implementation**: `../../docs/sources/aiken-bls-signatures/lib/bls/` — `g1/basic.ak`, `g1/aug.ak`,
   and `g1/pop.ak` are the three modes in Aiken.
 - **Worked examples**: `../../docs/sources/bls12-381-examples-and-standards/aiken/` — Groth16, KDF, VRF, a Nova
-  folding verifier, and both aggregation cases. Alongside them, `tutorials/zkp-from-first-principles.md`
-  builds a proof system up from scratch, and `tutorials/proving-cardano-address-ownership-via-zkp.md`
-  works one end to end. (`tutorials/bls12-381-basics.md` is upstream a stub pointing at a blog post —
-  the primitives it covered are the subject of this reference.)
+  folding verifier, and both aggregation cases, each with a README that explains its construction.
+  Alongside them, `tutorials/proving-cardano-address-ownership-via-zkp.md` works a Groth16 proof end to
+  end. Two tutorials in the same folder are upstream stubs that point at Cardano Foundation blog posts,
+  which are not bundled: `bls12-381-basics.md` covered the primitives this reference describes, and
+  `zkp-from-first-principles.md` covered the Groth16 pipeline, whose bundled walkthroughs are listed in
+  `proof-systems.md`.
 - **The stdlib API**: `../../docs/sources/aiken-stdlib/aiken/crypto/bls12_381/` for the current `g1` / `g2` /
   `scalar` / `pairing` functions.
 - **The walkthrough this reference condenses**:

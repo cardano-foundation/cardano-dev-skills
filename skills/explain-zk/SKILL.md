@@ -117,8 +117,10 @@ lightest tool; see `references/proof-systems.md`.
 - `../../docs/sources/aiken-stdlib/aiken/crypto/bls12_381/`
   — the actual `g1`, `g2`, `scalar`, and `pairing` module APIs
 - `../../docs/sources/bls12-381-examples-and-standards/`
-  — tutorials, worked Aiken examples, and `standards/` with the IETF BLS signature draft and the
-  HKDF / PBKDF2 / VRF RFCs. Prefer these specs over any summary for security-relevant claims.
+  — the Cardano Foundation's BLS12-381 repository: a Groth16 toolchain (Rust prover, ceremony and
+  proving CLIs, Circom circuits, a generic Aiken verifier) whose READMEs walk the full pipeline, worked
+  Aiken examples, and `standards/` with the IETF BLS signature draft and the HKDF / PBKDF2 / VRF RFCs.
+  Prefer these specs over any summary for security-relevant claims.
 - `../../docs/sources/aiken-bls-signatures/lib/bls/`
   — a working Aiken implementation of the three BLS signing modes
 - `../../docs/sources/aiken-zkp-verifiers/`

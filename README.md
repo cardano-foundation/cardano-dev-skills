@@ -45,6 +45,7 @@ End result: the agent answers from current, project-authoritative sources instea
 | `assess-constitutionality` | Assess a live, pre-submission, or draft governance action, fetching bounded public evidence when the host permits |
 | `explain-eutxo` | Cardano's UTxO model for newcomers |
 | `explain-cip` | Walk through a specific CIP |
+| `assess-cip-impact` | Assess what a CIP or hard fork changes for the ecosystem or your project, with a business and a technical view |
 | `explain-zk` | Zero-knowledge and the BLS12-381 primitive family (proofs, signatures, VRF, KDF, BBS+) |
 | `suggest-tooling` | Recommend an SDK / framework given the use case |
 | `suggest-scalability` | Decide if a project needs L2, which approach, and which Hydra topology |

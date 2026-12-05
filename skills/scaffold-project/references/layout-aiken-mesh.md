@@ -284,6 +284,10 @@ main().catch((err) => {
 
 A matching `redeem.ts` queries the script address for UTxOs and spends the locked one back to the wallet, providing the datum and an empty redeemer. The body follows the standard Mesh spend pattern; the developer fills it in by handing off to `build-transaction`.
 
+### Off-chain tests with Mesh
+
+For fast local tests, add `@meshsdk/tx-emulator` as a dev dependency. In `test/hello.test.ts`, create a fresh `TxEmulator` with `validator: "scalus"` and `network: "preview"`, fund a test wallet, and pass the emulator as the `TxBuilder` provider. Reuse the lock and spend builders to check that the lock creates the expected inline datum, the owner can spend it, and a different signer is rejected. Run `aiken check` for validator unit tests and use Yaci DevKit to verify the real provider and node integration.
+
 ## Network config patterns
 
 Three places to flip when switching networks:

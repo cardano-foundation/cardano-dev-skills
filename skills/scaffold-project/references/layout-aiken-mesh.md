@@ -225,7 +225,8 @@ export function getProvider() {
 
 import "dotenv/config";
 import {
-  MeshTxBuilder,
+  TxBuilder,
+  output,
   MeshWallet,
   applyParamsToScript,
   mConStr0,
@@ -260,15 +261,15 @@ async function main() {
   const senderAddr = await wallet.getChangeAddress();
   const ownerHash = resolvePaymentKeyHash(senderAddr);
 
-  const utxos = await wallet.getUtxos();
-
-  const txBuilder = new MeshTxBuilder({ fetcher: provider, submitter: provider });
-  const unsignedTx = await txBuilder
-    .txOut(scriptAddr, [{ unit: "lovelace", quantity: "5000000" }])
-    .txOutInlineDatumValue(mConStr0([ownerHash]))    // HelloDatum { owner }: constructor 0, one field
-    .changeAddress(senderAddr)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const builder = new TxBuilder({ network: "preview", provider });
+  const { tx: unsignedTx } = await builder.build(
+    output({
+      address: scriptAddr,
+      value: { lovelace: 5_000_000n },
+      datum: { type: "inline", data: mConStr0([ownerHash]) },
+    }),
+    { payer: wallet },
+  );
 
   const signedTx = await wallet.signTx(unsignedTx);
   const txHash = await wallet.submitTx(signedTx);

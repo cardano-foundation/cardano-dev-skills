@@ -99,6 +99,17 @@ import { YaciProvider } from "@meshsdk/core";
 const provider = new YaciProvider("http://localhost:8080/api/v1");
 ```
 
+For Admin operations such as funding test wallets, pass the Admin base URL as
+the second argument to `YaciProvider`. Keep the Store and Admin URLs separately
+configurable so integration tests can run on remapped ports.
+
+For time-based transactions on a custom Mesh network, read Shelley genesis
+from Admin at `/local-cluster/api/admin/devnet/genesis/shelley`. Build the Mesh
+`customNetwork` configuration from `systemStart`, `epochLength`, and
+`networkMagic` (passed as `magic`), and convert `slotLength` from seconds to
+milliseconds for `slotLengthMs`. Use the Store tip slot and this slot
+configuration to decide when a validity window opens or closes.
+
 ### Evolution SDK (TypeScript)
 
 If running Ogmios + Kupo (enable-kupomios), point the client at them via `.withKupmios(...)`. Evolution SDK also ships its own first-party local devnet (`@evolution-sdk/devnet`) as a code-first alternative to Yaci DevKit — see `evolution-sdk-devnet.md` in this directory.
@@ -146,6 +157,15 @@ devkit cli    # runs cardano-cli against the DevKit node
 ```
 
 ## Common Issues
+
+### A dependent transaction starts before its inputs are indexed
+
+Wait for a Store tip before starting the suite. After funding a disposable
+wallet, poll for its funding UTxOs, including a separate ADA-only collateral
+UTxO when the test spends a Plutus script. After each submission, poll for the
+expected regular output by transaction hash and output index before using it
+in the next transaction. Use a timeout that identifies the missing output.
+A submission response only confirms acceptance for processing.
 
 ### Port conflicts
 

@@ -105,10 +105,8 @@ func (n *Node) setEquivocationSelfPoolID(creds *forging.PoolCredentials) {
 // against: the node's current slot, or fallbackSlot when no ledger state is
 // wired or the slot clock cannot answer. Production block-producer startup
 // always has ledger state -- validateBlockProducerStartup requires it before
-// the agent path can run -- so the fallback exists for the same reason
-// blockProducerContext's does: a test driving
-// validateBlockProducerStartupAtSlot against a bare &Node{config} validates
-// against the slot it passed in.
+// the agent path can run. The caller's slot is also available if the
+// ledger clock cannot answer.
 func (n *Node) agentInstallSlot(fallbackSlot uint64) uint64 {
 	if n.ledgerState == nil {
 		return fallbackSlot
@@ -167,19 +165,6 @@ func agentMaterialFromPushedKey(
 			ColdVKey:    pk.OpCert.ColdVKey,
 		},
 	}
-}
-
-// blockProducerContext returns n.ctx, or context.Background() when it is
-// nil. Production nodes always have n.ctx set by Run() before block-producer
-// startup runs; the fallback exists only so a test that exercises
-// validateBlockProducerStartupAtSlot directly against a bare &Node{config}
-// (the established pattern in node_forging_test.go) does not have to
-// construct a full node lifecycle just to dial a KES agent.
-func (n *Node) blockProducerContext() context.Context {
-	if n.ctx != nil {
-		return n.ctx
-	}
-	return context.Background()
 }
 
 // ReloadBlockProducerCredentials re-reads the VRF, KES and operational
@@ -622,6 +607,7 @@ func (n *Node) initBlockForger(
 		creds,
 		n.poolMetricsRegistry(poolID),
 		n.slotArbiterFor(poolID),
+		n.primaryKeySource().keys.agentShared,
 	)
 	if err != nil {
 		return err
@@ -639,6 +625,14 @@ func (n *Node) initBlockForger(
 
 	return nil
 }
+
+// The election is what the forger reports slots to, and the forger and the
+// forged-block tracker are what the ledger reports settled slot battles to.
+var (
+	_ forging.SlotObserver             = (*leader.Election)(nil)
+	_ ledger.SlotBattleOutcomeRecorder = (*forging.BlockForger)(nil)
+	_ ledger.SlotBattleOutcomeRecorder = (*ownForgedBlocks)(nil)
+)
 
 // poolForging is one pool's running leader election and block forger.
 type poolForging struct {
@@ -658,6 +652,7 @@ func (n *Node) newPoolForger(
 	creds *forging.PoolCredentials,
 	reg prometheus.Registerer,
 	arbiter forging.SlotArbiter,
+	sharedKESSigner bool,
 ) (poolForging, error) {
 	if creds == nil {
 		return poolForging{}, errors.New("nil pool credentials")
@@ -703,9 +698,7 @@ func (n *Node) newPoolForger(
 
 	var scheduleStore leader.ScheduleStore
 	if n.db != nil {
-		if store := leader.NewSyncStateScheduleStore(
-			n.db.Metadata(),
-		); store != nil {
+		if store := leader.NewChainStateScheduleStore(n.db); store != nil {
 			scheduleStore = store
 		}
 	}
@@ -782,9 +775,10 @@ func (n *Node) newPoolForger(
 	if n.config.leiosForgingEnabled() &&
 		n.leiosPipelineManager != nil && n.ouroboros() != nil {
 		adapter := &leiosPipelineAdapter{
-			mgr:              n.leiosPipelineManager,
-			chain:            n.chainManager.PrimaryChain(),
-			endorserBlockTxs: n.ouroboros().EndorserBlockClosureTxsByHash,
+			mgr:                        n.leiosPipelineManager,
+			chain:                      n.chainManager.PrimaryChain(),
+			endorserBlockTxs:           n.ouroboros().EndorserBlockClosureTxsByHash,
+			endorserBlockQuorumRefusal: n.leiosEndorserBlockQuorumRefusalForSlot,
 		}
 		leiosChecker = adapter
 		leiosCerts = adapter
@@ -812,10 +806,7 @@ func (n *Node) newPoolForger(
 	// wiring, so refuse here rather than there.
 	var forgeFence forging.ForgeFenceStore
 	if n.db != nil {
-		forgeFence = forging.NewSyncStateForgeFenceStore(
-			n.db.Metadata(),
-			poolKeyHash,
-		)
+		forgeFence = forging.NewChainStateForgeFenceStore(n.db, poolKeyHash)
 	}
 	if forgeFence == nil {
 		_ = election.Stop()
@@ -833,17 +824,30 @@ func (n *Node) newPoolForger(
 		n.config.validateForgedBlock,
 	)
 
+	consensusRole, networkRole, ledgerRole, err := n.forgerChainRoles(
+		election,
+		blockValidator,
+		broadcaster,
+		n.ledgerState,
+	)
+	if err != nil {
+		_ = election.Stop()
+		return poolForging{}, fmt.Errorf("create forger chain roles: %w", err)
+	}
+
 	// Create the block forger with the real leader election
 	forgerCfg := forging.ForgerConfig{
-		Mode:             forging.ModeProduction,
-		Logger:           n.config.logger,
-		Credentials:      creds,
-		LeaderChecker:    election,
-		BlockBuilder:     builder,
-		BlockBroadcaster: broadcaster,
-		ConfirmedTxs:     mempoolAdapter,
-		BlockForged:      blockForged,
-		SlotClock:        slotClock,
+		Mode:            forging.ModeProduction,
+		Logger:          n.config.logger,
+		Credentials:     creds,
+		ConsensusRole:   consensusRole,
+		NetworkRole:     networkRole,
+		LedgerRole:      ledgerRole,
+		BlockBuilder:    builder,
+		ConfirmedTxs:    mempoolAdapter,
+		BlockForged:     blockForged,
+		SlotClock:       slotClock,
+		SharedKESSigner: sharedKESSigner,
 		// Equal-slot alternative forging. When a rival block already
 		// occupies the slot this node leads, the forger builds an
 		// alternative on the rival's predecessor and offers it to chain
@@ -858,7 +862,6 @@ func (n *Node) newPoolForger(
 		LeiosVerifiedEbSlot: func() uint64 {
 			return n.ouroboros().MaxVerifiedEndorserBlockSlot()
 		},
-		BlockValidator:      blockValidator,
 		ForgeFence:          forgeFence,
 		PromRegistry:        reg,
 		SlotArbiter:         arbiter,
@@ -898,6 +901,7 @@ func (n *Node) newPoolForger(
 		EraParams: n.ledgerState,
 	}
 	applyForgeTuning(&forgerCfg, &n.config)
+	n.applyLeiosAdaptiveTuning(&forgerCfg)
 	forger, err := forging.NewBlockForger(forgerCfg)
 	if err != nil {
 		// Stop election to prevent goroutine leak
@@ -943,8 +947,22 @@ type mempoolTransactionSource interface {
 	RemoveTxsByHash(hashes []string)
 }
 
+// blockCandidateSource is implemented by mempools that order transactions for
+// block production by a configured selection policy.
+type blockCandidateSource interface {
+	BlockCandidates() []mempool.MempoolTransaction
+}
+
+// mempoolTransactions returns the pending transactions in the order block
+// production should try them. Only forging reads this order; relay and the
+// query APIs keep admission order.
 func mempoolTransactions(source mempoolTransactionSource) []mempoolTxView {
-	txs := source.Transactions()
+	var txs []mempool.MempoolTransaction
+	if candidates, ok := source.(blockCandidateSource); ok {
+		txs = candidates.BlockCandidates()
+	} else {
+		txs = source.Transactions()
+	}
 	result := make([]mempoolTxView, len(txs))
 	for i, tx := range txs {
 		result[i] = mempoolTxView{
@@ -1049,9 +1067,6 @@ func (b *blockBroadcaster) AddBlock(ctx context.Context,
 // snapshot rotation semantics as other ledger queries.
 type stakeDistributionAdapter struct {
 	ledgerState *ledger.LedgerState
-	// afterPoolStakeReadFn is a test-only hook for coordinating a concurrent
-	// snapshot recapture after the transaction has read the numerator.
-	afterPoolStakeReadFn func()
 }
 
 func (a *stakeDistributionAdapter) getStakeDistribution(
@@ -1060,55 +1075,38 @@ func (a *stakeDistributionAdapter) getStakeDistribution(
 	if a.ledgerState == nil {
 		return nil, errors.New("ledger state unavailable")
 	}
-	db := a.ledgerState.Database()
-	if db == nil {
-		return nil, errors.New("database unavailable")
-	}
-	txn := db.MetadataTxn(context.Background(), false)
-	if txn == nil {
-		return nil, errors.New("metadata transaction unavailable")
+	view, release, err := a.ledgerState.NewPinnedView(context.Background())
+	if err != nil {
+		return nil, err
 	}
 	defer func() {
-		if rollbackErr := txn.Rollback(); rollbackErr != nil {
+		if releaseErr := release(); releaseErr != nil {
 			err = errors.Join(
 				err,
 				fmt.Errorf(
-					"release stake distribution transaction: %w",
-					rollbackErr,
+					"release stake distribution view: %w",
+					releaseErr,
 				),
 			)
 		}
 	}()
-	return a.ledgerState.NewView(txn).GetStakeDistribution(epoch)
+	return view.GetStakeDistribution(epoch)
 }
 
 // GetPoolAndTotalActiveStake reads the sigma numerator and denominator for
-// one pool inside a single metadata transaction.
-//
-// Two defects are fixed here, and both are load-bearing for consensus:
+// one pool from one pinned view of the ledger state.
 //
 // Denominator -- the denominator comes from LedgerView.GetTotalActiveStake,
-// a txn-scoped wrapper over Metadata().GetTotalActiveStake, which is the
-// same store accessor ledger/verify_header.go resolves the denominator
-// through when it checks an incoming header's leader eligibility.
-// Verification calls that store method directly rather than through a
-// LedgerView, with the snapshotType it resolved for the header under check;
-// the shared thing is the store accessor, not the call path. The previous
-// implementation returned
-// ledger.StakeDistribution.TotalStake, which LedgerView.GetStakeDistribution
-// accumulates by summing the mark rows itself, while verification reads
-// epoch_summary.total_active_stake. Those two agree only "by construction"
-// -- one rotation transaction writes both from one calculation
-// (ledger/pool_stake_distribution.go documents the exact conditions) -- so
-// the equality is a property of the writer, not of the readers, and nothing
-// stops the two paths from drifting. A node whose forge denominator differs
-// from its verify denominator can forge a block it would itself reject, or
-// decline a slot it is genuinely eligible for. Resolving both through one
-// accessor removes the second derivation entirely.
+// the LedgerDB accessor ledger/verify_header.go resolves the denominator
+// through when it checks an incoming header's leader eligibility. Summing
+// the mark rows instead agrees with it only because one rotation writes both
+// from one calculation, which is a property of the writer; a node whose forge
+// denominator differs from its verify denominator can forge a block it would
+// itself reject, or decline a slot it is genuinely eligible for.
 //
-// Atomicity -- both values are read through one db.MetadataTxn and one
-// LedgerView. Opening a transaction per value let a snapshot re-capture land
-// between them, yielding a sigma whose halves come from different writes.
+// Atomicity -- both values are read through one pinned LedgerView. Unpinned
+// reads let a snapshot re-capture land between them, yielding a sigma whose
+// halves come from different writes.
 func (a *stakeDistributionAdapter) GetPoolAndTotalActiveStake(
 	epoch uint64,
 	poolKeyHash []byte,
@@ -1116,26 +1114,21 @@ func (a *stakeDistributionAdapter) GetPoolAndTotalActiveStake(
 	if a.ledgerState == nil {
 		return 0, 0, errors.New("ledger state unavailable")
 	}
-	db := a.ledgerState.Database()
-	if db == nil {
-		return 0, 0, errors.New("database unavailable")
-	}
-	txn := db.MetadataTxn(context.Background(), false)
-	if txn == nil {
-		return 0, 0, errors.New("metadata transaction unavailable")
+	view, release, err := a.ledgerState.NewPinnedView(context.Background())
+	if err != nil {
+		return 0, 0, err
 	}
 	defer func() {
-		if rollbackErr := txn.Rollback(); rollbackErr != nil {
+		if releaseErr := release(); releaseErr != nil {
 			err = errors.Join(
 				err,
 				fmt.Errorf(
-					"release stake distribution transaction: %w",
-					rollbackErr,
+					"release stake distribution view: %w",
+					releaseErr,
 				),
 			)
 		}
 	}()
-	view := a.ledgerState.NewView(txn)
 	poolKey := hex.EncodeToString(poolKeyHash)
 	poolStake, err = view.GetPoolStake(epoch, poolKeyHash)
 	if err != nil {
@@ -1145,12 +1138,6 @@ func (a *stakeDistributionAdapter) GetPoolAndTotalActiveStake(
 			poolKey,
 			err,
 		)
-	}
-	// Test-only synchronization seam. The transaction has already observed
-	// the numerator, so a concurrent recapture can commit before the
-	// denominator query without changing this transaction's snapshot.
-	if a.afterPoolStakeReadFn != nil {
-		a.afterPoolStakeReadFn()
 	}
 	totalActiveStake, err = view.GetTotalActiveStake(epoch)
 	if err != nil {
@@ -1356,6 +1343,10 @@ func (a *slotClockAdapter) PrimaryChainTipRelationAndHeader(
 	return a.ledgerState.PrimaryChainTipRelationAndHeader(point)
 }
 
+func (a *slotClockAdapter) SlotToTime(slot uint64) (time.Time, error) {
+	return a.ledgerState.SlotToTime(slot)
+}
+
 func (a *slotClockAdapter) NextSlotTime() (time.Time, error) {
 	return a.ledgerState.NextSlotTime()
 }
@@ -1382,6 +1373,9 @@ type leiosPipelineAdapter struct {
 	mgr              *leios.PipelineManager
 	chain            leiosParentChain
 	endorserBlockTxs func(ebHash []byte, ebSlot uint64) ([]cbor.RawMessage, bool)
+	// endorserBlockQuorumRefusal, when set, returns why the committee rules
+	// out an endorser block for a slot, or "" when it does not.
+	endorserBlockQuorumRefusal func(slot uint64) string
 }
 
 type leiosParentChain interface {
@@ -1393,12 +1387,25 @@ type leiosParentChain interface {
 	) (models.Block, error)
 }
 
+func (a *leiosPipelineAdapter) MayPrepareEndorserBlock(slot uint64) (bool, string, error) {
+	if a.endorserBlockQuorumRefusal == nil {
+		return false, leiosEBSkipQuorumUnresolved, nil
+	}
+	reason := a.endorserBlockQuorumRefusal(slot)
+	return reason == "", reason, nil
+}
+
 func (a *leiosPipelineAdapter) MayProduceEndorserBlock(
 	slot uint64,
 ) (bool, string, error) {
 	dec, err := a.mgr.MayProduceEndorserBlock(slot)
 	if err != nil {
 		return false, "", err
+	}
+	if dec.Allowed && a.endorserBlockQuorumRefusal != nil {
+		if reason := a.endorserBlockQuorumRefusal(slot); reason != "" {
+			return false, reason, nil
+		}
 	}
 	return dec.Allowed, dec.Reason, nil
 }

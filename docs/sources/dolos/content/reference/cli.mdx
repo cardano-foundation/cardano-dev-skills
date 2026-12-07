@@ -9,8 +9,8 @@ import { Aside } from '@astrojs/starlight/components';
 
 Every `dolos` command and flag: what it does, which stores it opens and whether it writes them, whether it asks for confirmation, how it reports and how it exits. This page is the inventory of the supported command surface. The repository's `tests/fixtures/cli/` holds each command's `--help` as the default build prints it, and `tests/cli_tree.rs` checks this page names every one of them.
 
-<Aside type="caution">
-The `--format json` output of every command is documented here and marked **unstable**: its shape may change in any release until the Dolos v2 compatibility policy rules on it. Scripts that read it should pin the release they were written against.
+<Aside>
+The commands, their arguments, their exit codes and their `--format json` output are part of the compatibility contract: the [compatibility policy](compatibility) says what a newer release keeps. Before 2.0.0, a prerelease may change any of them.
 </Aside>
 
 ## The tree
@@ -23,6 +23,7 @@ dolos [--config PATH]
 │   └── write-genesis [--network NAME] [--dir PATH] [--force]
 ├── daemon
 ├── serve
+├── health --live | --ready [--check-ports]
 ├── bootstrap [--force | --skip-if-data]
 │   ├── mithril [--continue] [--stop-epoch N]
 │   ├── stelae [--continue]
@@ -68,13 +69,13 @@ A command's result goes to **stdout**: the report, the records of a dump, the en
 
 ### `--format`
 
-`--format text|json` (default `text`) is accepted by every command that prints a report or records: `config check`, `sync status`, `sync dump`, `sync recover`, `data stats`, `data inspect`, `data dump state|logs|blocks`, `data check`, `cache stats`, `cache verify`, `service install` and `service uninstall`.
+`--format text|json` (default `text`) is accepted by every command that prints a report or records: `config check`, `health`, `sync status`, `sync dump`, `sync recover`, `data stats`, `data inspect`, `data dump state|logs|blocks`, `data check`, `cache stats`, `cache verify`, `service install` and `service uninstall`.
 
 - A report is printed as **one JSON object on one line**.
 - A dump prints **one JSON object per record, one per line** (JSON Lines), so it can be streamed.
 - `data dump` and `data inspect` with `--format json` (or a dump with `--layout dbsync`) log only errors on stderr; otherwise commands log warnings as well.
 
-The text form is for people. The shapes of both forms are unstable (see above).
+The text form is for people and outside the [compatibility contract](compatibility); the JSON form is part of it.
 
 ### Exit codes
 
@@ -83,7 +84,7 @@ The text form is for people. The shapes of both forms are unstable (see above).
 | `0` | the command did what it was asked |
 | `1` | it failed: an error, a refusal of the data it found, a store held by another process |
 | `2` | usage: the command line is malformed (an unknown command or flag, a missing argument, conflicting flags), or asks for something the command won't do as given, such as a destructive command without `--yes` |
-| `3` | the command ran and found the node or its data unhealthy: `sync status`, `data check` and `cache verify` |
+| `3` | the command ran and found the node or its data unhealthy: `health`, `sync status`, `data check` and `cache verify` |
 
 ### Confirmation
 
@@ -177,6 +178,24 @@ Serves the configured APIs over the stores as they are, without syncing.
 - **Opens:** runs the node's open.
 - **Exits:** `0` when stopped; `1` on an error.
 
+### `dolos health`
+
+Whether the `dolos daemon` or `dolos serve` running over this configuration is live, or ready to serve, read from the status file it keeps (see [`health`](../configuration/schema#health)). It is what a supervisor's exec probe runs. The checks run in order, and the first that fails is the answer: a process holds the status lock; the file exists, parses and is in a format this release reads; it was written within `max_write_age_seconds`; then the mode's own rule.
+
+| flag | meaning |
+| ---- | ------- |
+| `--live` | pass unless the sync has a session open, the upstream's tip is ahead of the local one, and nothing advanced for `max_stall_seconds`. A node catching up, however far behind, or retrying a lost upstream is live |
+| `--ready` | pass when live, the sync follows its upstream and the local tip is within `max_lag_slots` of the upstream's, and, with `max_tip_age_seconds` set, the local tip is at most that old by the wall clock. A node level with a stalled upstream stays ready. A `serve` node, which does not sync, is ready while live |
+| `--check-ports` | also connect to each serving listener the configuration enables, the relay under `daemon` only; a wildcard address is reached on loopback |
+| `--max-write-age-seconds N`, `--max-stall-seconds N`, `--max-lag-slots N`, `--max-tip-age-seconds N` | override the configuration's bound of the same name. `--max-write-age-seconds` at or below `health.write_interval_seconds` is refused as usage |
+| `--format text\|json` | how to print the result |
+
+Exactly one of `--live` and `--ready` is required.
+
+- **Opens nothing:** it reads the configuration, the status file and its lock, and takes no lock. It runs beside the node.
+- **Prints:** on a pass, one line on stdout; on a failure, one line on stderr naming the failed check and the values behind it. With `--format json`, stdout gets the verdict either way: `mode`, `passed` and, on a failure, `failure`, whose `check` names the failed check and whose other fields carry the values behind it. These are in the [compatibility contract](compatibility). The verdict also embeds `status`, the status the node wrote. Its format is private to Dolos and outside the contract.
+- **Exits:** `0` when the check passes; `3` when it fails; `1` on an error, such as a configuration that doesn't load.
+
 ## Bootstrap
 
 ### `dolos bootstrap`
@@ -215,23 +234,25 @@ Downloads a Mithril-certified ImmutableDB and replays it. Needs the `mithril` fe
 
 ### `dolos bootstrap stelae`
 
-Restores a Stelae snapshot (a stele), then starts the WAL at the restored point.
+Restores a Stelae snapshot, then starts the WAL at the restored point.
 
 | flag | environment | meaning |
 | ---- | ----------- | ------- |
-| `--source URL` | | `file://DIR`, a stele directory, or `oci://HOST/PATH`, a registry repository; defaults to the network's official repository, required on a custom network |
-| `--point POINT` | | `latest` (default) or `epoch-N`; registry sources only |
+| `--source URL` | | a network root: `oci://HOST/PATH`, whose `PATH/dolos` and `PATH/blocks` repositories are read, or `file://DIR`, a directory holding `dolos/` and `blocks/`, each an OCI image layout; defaults to the network's official root, required on a custom network |
+| `--point POINT` | | `latest` (default) or `epoch-N`, the Stelae snapshot cut at the boundary that opens epoch `N`; registry sources only |
 | `--insecure` | | plaintext HTTP to the registry, for a loopback or in-cluster mirror only |
 | `--scratch-dir DIR` | | where pulled layers are staged, default `<storage.path>/scratch`; registry sources only |
 | `--skip-space-check` | | skip the disk-space preflight |
-| `--read-ahead N` | | layers read ahead of the one being written, default `8`; a registry restore stages each in the scratch directory until its turn, so the preflight sizes it for the `N + 1` largest layers left; `0` or `1` reads one layer at a time |
-| `--continue` | | resume an interrupted restore from the layers it recorded, reading the stele it started from again; with nothing recorded, restore into storage that holds no data |
+| `--read-ahead N` | | layers read ahead of the one being written; a registry restore stages each in the scratch directory until its turn, and a restore that also reads the blocks repository gives that stream a quarter of `N`, between 2 and 8, once `N` is 4 or more, and one layer at a time below that. The default is `64`, lowered to fit 4 GiB of staging but never below `8`. An explicit `N` is used as given, and the preflight sizes the scratch directory for the largest layers left that each stream holds at once: its share plus the one it drains, or one for a share of `0` or `1` (`N + 1` from one repository, `N + 2` from both once `N` is 4 or more); `0` or `1` reads one layer at a time, and so does `2` when it reads both |
+| `--continue` | | resume an interrupted restore from the layers it recorded, reading the snapshot it started from again; with nothing recorded, restore into storage that holds no data |
 | `--registry-user USER` | `DOLOS_STELAE_USER` | the registry user; defaults to the published read-only user on the official repository |
 | `--registry-credentials-file PATH` | | a TOML file naming `password` or `token`, instead of `DOLOS_STELAE_PASSWORD` / `DOLOS_STELAE_TOKEN` |
 
+The Dolos snapshot is read from the root's `dolos` repository and the blocks of its closed epochs from its `blocks` repository. A `file://` root missing either directory is refused, naming it, before `--force` clears anything, as is a `blocks` directory that does not hold the blocks snapshot the Dolos snapshot names. With `--force`, an `oci://` root is checked first too, pulling no layer: the snapshot at `--point` is resolved through its chain, with the blocks snapshot it names, and an absent repository or epoch, a registry that does not answer, a broken chain, a gone tip or missing blocks is refused, each with its own message, before anything is cleared. The restore then reads the snapshot that was checked, without resolving `--point` again.
+
 A registry read that drops partway, arrives short or fails its digest is made again: each read gets six attempts, waiting 2 s before the second and doubling each time. When the last one fails, the restore exits with an error naming the blob or manifest, the attempt count and the cause.
 
-With `--continue`, the recorded source and epoch are read again: `--source` and `--point` may be left out, a different one is refused (exit `2`), and `--point latest` always agrees. A stele no longer in its source, a progress file with no source record, recorded layers over an archive kept on disk whose index holds none or locates its newest block in a segment file that is missing or cut short, and a WAL with entries or a state cursor other than the stele's are refused, naming `--force`; older segments lost while the newest one stays are not. A secret is never a command-line argument.
+With `--continue`, the recorded source and epoch are read again: `--source` and `--point` may be left out, a different one is refused (exit `2`), and `--point latest` always agrees. A Stelae snapshot no longer in its source, a progress file with no source record, recorded layers over an archive kept on disk whose index holds none or locates its newest block in a segment file that is missing or cut short, and a WAL with entries or a state cursor other than the snapshot's are refused, naming `--force`; older segments lost while the newest one stays are not. A secret is never a command-line argument.
 
 ### `dolos bootstrap immutabledb`
 
@@ -421,7 +442,7 @@ Runs housekeeping rounds until there is nothing left to do, applying the configu
 
 ### `dolos data reset`
 
-Removes every store the node keeps under `storage.path`: the WAL, the state, the archive with its block segments, the mempool and the cache, with what a stele restore stages there. The configuration and anything else in the directory stay. There are no per-store selectors. Afterwards, [`bootstrap`](#dolos-bootstrap) or sync from genesis.
+Removes every store the node keeps under `storage.path`: the WAL, the state, the archive with its block segments, the mempool and the cache, with what a Stelae snapshot restore stages there. The configuration and anything else in the directory stay. There are no per-store selectors. Afterwards, [`bootstrap`](#dolos-bootstrap) or sync from genesis.
 
 | flag | meaning |
 | ---- | ------- |

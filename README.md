@@ -220,10 +220,11 @@ match a skill description reliably.
 ## Project scaffolding
 
 `scaffold-project` prefers an already installed Cardano Init when the release's
-actual help and catalog support the requested stack. It shows a nonwriting
-preview, asks before experimental or runtime-unverified selections, generates
-once, installs canonical Cardano context, and replaces stock example logic with
-the requested application before building and running meaningful non-E2E tests.
+actual help and catalog support the requested stack. It shows a preview that
+creates no project files, asks before experimental or runtime-unverified
+selections, generates once, installs canonical Cardano context, and replaces
+stock example logic with the requested application before building and running
+meaningful non-E2E tests.
 
 The workflow never downloads or upgrades Cardano Init, uses a force/dirty
 bypass, silently switches stacks or versions, or treats zero/skipped/stock-only

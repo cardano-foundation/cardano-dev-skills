@@ -41,9 +41,11 @@ per-item fallback when that capability is absent.
 
 **Recorded exceptions:** `give-feedback` (Decision 14) sends an approved issue to GitHub through
 `gh`. `assess-constitutionality` (Decision 15) retrieves bounded public, read-only evidence needed
-to assess a live action. Neither expands frontmatter grants or assumes the capability exists:
-feedback falls back to a draft and link; constitutional assessment preserves locally supported
-findings and marks only unavailable evidence Not-yet-verifiable.
+to assess a live action. `scaffold-project` (Decision 16) orchestrates an already installed
+Cardano Init release under normal host permissions. None expands frontmatter grants or assumes the
+capability exists: feedback falls back to a draft and link; constitutional assessment preserves
+locally supported findings and marks only unavailable evidence Not-yet-verifiable; scaffolding
+offers user-run setup or a best-effort manual path.
 
 **Why:**
 - Skills should produce useful guidance regardless of what other tools the user has connected.

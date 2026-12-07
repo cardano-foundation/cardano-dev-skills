@@ -102,8 +102,8 @@ Determine whether `cardano-init` is already executable. If it is, inspect:
 Use only flags shown by that installed release. Prefer unattended or JSON
 discovery with its update check disabled where supported; an update notice is
 information, never authority to upgrade. The compatibility reference records
-one observed Linux x86_64 v0.4.1 profile and older source-derived surfaces, but
-the installed interface controls the invocation.
+one observed Linux x86_64 profile and source-derived surfaces for the releases
+it names, but the installed interface controls the invocation.
 
 If the CLI is absent, unavailable, or denied, identify the exact limitation.
 Offer a user-run setup route or Step 9's manual path. Do not download it, invoke
@@ -116,12 +116,13 @@ Distinguish an integration from the underlying tool.
 
 - A supported but runtime-unverified release or selection gets a warning and a
   choice: proceed after explicit confirmation or use the manual path.
-- For an entry this release marks experimental, explain what is experimental,
-  suggest a suitable stable alternative when one exists, and ask explicitly.
-  Combine this with preview confirmation when practical; do not ask again for
-  the same unchanged approved selection.
-- A placeholder, role mismatch, actual incompatibility, or unsupported command
-  stops the generated path. Consent does not make it working support.
+- For an entry or option this release marks experimental or beta, explain what
+  is experimental, suggest a suitable stable alternative when one exists, and
+  ask explicitly. Combine this with preview confirmation when practical; do not
+  ask again for the same unchanged approved selection.
+- A placeholder, role mismatch, actual incompatibility (including a ledger-era
+  mismatch), or unsupported command stops the generated path. Consent does not
+  make it working support.
 - For an unsupported stack, offer manual setup preserving it or a clearly named
   supported alternative. Never switch silently.
 
@@ -142,7 +143,7 @@ partial-write recovery. Do not duplicate it. Exclude secrets, keys, environment
 files, dependencies, build output, Git metadata, and outside-project symlink
 targets from recovery material.
 
-Show one supported nonwriting preview. Summarize exact release, selection,
+Show one supported preview that creates no project files. Summarize exact release, selection,
 destination, affected roles/files, experimental or unverified boundaries,
 dependency/network effects, and normal initial Git behavior. The requested
 scaffold authorizes the ordinary plan; ask here only for the confirmations or

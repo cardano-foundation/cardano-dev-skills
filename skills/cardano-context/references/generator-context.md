@@ -30,8 +30,9 @@ upgrade, import, same-file, symlink, readback, or reporting rules.
    selection that will produce the new files. Record the corresponding old
    baseline and predicted new baseline, the current commit when one exists,
    the predicted write set, and whether the dirty-tree prerequisite is
-   satisfied. Preview where the supported interface has a nonwriting preview,
-   but do not treat preview output as a preservation guarantee. If the origin
+   satisfied. Preview where the supported interface has a preview that
+   creates no project files, but do not treat preview output as a
+   preservation guarantee. If the origin
    release or selection cannot be established from trustworthy provenance,
    ownership is ambiguous: ask before the generator writes. Never compare an
    old file only with today's template and call every difference custom.
@@ -49,10 +50,11 @@ section and the new generation changes that same region, it is a three-way
 conflict. Show the safe relevant old baseline, current edit, and new fact, then
 ask. Do not append the stale edited fact beside the new fact or silently drop
 the developer instruction. A requested stack switch is not approval to discard
-an existing pin or do-not-upgrade note. Where a supported nonwriting preview or
-other reliable prediction exposes the conflict, ask before the writer. If no
-reliable nonwriting comparison is available for an edited generated region,
-treat the merge as uncertain and ask before the writer. A clean appended team
+an existing pin or do-not-upgrade note. Where a supported preview that creates
+no project files, or another reliable prediction, exposes the conflict, ask
+before the writer. If no reliable comparison that leaves the project unchanged
+is available for an edited generated region, treat the merge as uncertain and
+ask before the writer. A clean appended team
 note that does not overlap a changed generated region and a routine replacement
 of a known unedited generator fact remain nonconflicting.
 
@@ -126,8 +128,8 @@ invent a pre-generation backup or copy the new repository wholesale.
    same-file, symlink, line-ending, and no-auto-create-`CLAUDE.md` rules still
    apply.
 
-For cardano-init 0.4.1, initial generation emits `AGENTS.md` and a
-`CLAUDE.md` containing the bare `@AGENTS.md` import. Reuse that import; do not
+In the observed cardano-init 0.6.0 release, initial generation emits
+`AGENTS.md` and a `CLAUDE.md` containing the bare `@AGENTS.md` import. Reuse that import; do not
 add a marked import region beside it. Its existence proves the file shape,
 not native loading. There is no universal Claude import syntax across hosts.
 

@@ -1,3 +1,7 @@
+---
+description: "What you can do with GovTool: view governance actions, vote as a Direct Voter or DRep, delegate your voting power to a DRep, and see past voting results."
+---
+
 # Using Govtool
 
 GovTool can be used in the following ways:

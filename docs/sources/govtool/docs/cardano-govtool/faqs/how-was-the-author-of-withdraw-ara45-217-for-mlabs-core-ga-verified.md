@@ -1,3 +1,7 @@
+---
+description: "Why the Withdraw ₳45,217 for MLabs Core treasury action shows as verified in GovTool, and how to check its author signature by hand."
+---
+
 # How was the author of Withdraw ₳45,217 for MLabs Core..." GA Verified?
 
 :::info

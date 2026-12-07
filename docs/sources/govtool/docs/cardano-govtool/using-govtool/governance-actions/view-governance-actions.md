@@ -12,7 +12,7 @@ Open "Governance Actions" in the top menu and choose "Live Voting". The same men
 
 ## The Governance Actions Page
 
-Clicking on the outlined menu item above will bring you to the Governance Actions page:
+Clicking on the outlined menu item above will bring you to the [Governance Actions page](https://gov.tools/actions):
 
 1. Search box, enter any Governance Action ID, title, keyword, etc.
 2. Filters for Governance Actions. You will be able to choose which categories of Actions you want to see.&#x20;

@@ -1,5 +1,5 @@
 ---
-description: What is the difference?
+description: "The difference between a Direct Voter and a DRep in GovTool: both vote with their own voting power, but only DReps campaign for and accept delegations."
 ---
 
 # Direct Voter vs DRep

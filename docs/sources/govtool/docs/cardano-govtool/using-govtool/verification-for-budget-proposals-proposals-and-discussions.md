@@ -1,3 +1,7 @@
+---
+description: "How GovTool identifies people in the proposal discussion forum: a Display Name bound to your wallet, with no personal information needed."
+---
+
 # Verification for Budget Proposals, Proposals, and discussions
 
 ## What's this all about?

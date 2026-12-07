@@ -287,8 +287,20 @@ contract from outside, in a proof suite, needs no clause: it is a statement of t
   compile (`import Spec.ensuring`). It is applied to the body's last expression, or to the whole
   body, `{ … }.ensuring(r => c)`. What it is applied to is then typed without the function's
   result type: a branch that is the literal `0` is written `BigInt(0)`.
-- **`Spec.total`** (open, overview §10 question 2) would make the contract total. Until then,
-  `.returnsWhen(_ => true)` on the contract says it.
+- **`Spec.returnsWhen(c)`, also at the top,** says where the function returns: where `c` holds
+  of the parameters, with the precondition, the function ends and does not fail. It is the
+  contract's `returnsWhen` (`c ==>: succeeds(f, parameters)`), stated in the code. A function that
+  fails on purpose where an input is wrong, as a lookup that fails where nothing is found, states
+  with it where it does not fail, which no precondition can: its callers owe nothing. It is not
+  evaluated off-chain. `Spec.returnsWhen(true)` makes a contract total; a contract written beside
+  the function says it with `.returnsWhen(_ => true)`.
+
+A contract stated around a loop is the loop's: the `ensuring` and the head clauses of an
+expression whose code is a walk, as an inline function's code is where it is inlined
+(`TxInfo.findInputOrFail`). Its clauses are no guarantees of the function it is inlined into, as
+those of a function it calls are not: `Verifier.guarantees` and `Verifier.specifications` leave
+them out (`Specifications.loopClauses`), and they are checked where the function itself is
+declared and its contract proved. The call rule assumes them of the loop's unknown.
 
 It means exactly the external contract `contract(clamp)(expects, ensures)` of §6.
 `FunctionContract.inSource(function)` reads it from the function's SIR (`Specifications.scala`), and
@@ -308,8 +320,14 @@ function's code, and declares for each the statement
 
 where `check` is the body cut along the path to the clause, as for a call-site obligation, with
 the clause's condition in its place. It says: where the function returns through the clause, the
-condition holds. The statements are named `function/ensures#n` (`Origin.Guarantee`). A clause
-inside a function value is reported as unsupported. For a validator the function is one that
+condition holds. The statements are named `function/ensures#n` (`Origin.Guarantee`). Over a
+set of values with a name, as `limitedData[ScriptContext](...).named("few_inputs")`, they are
+named after the function and the set, `function[few_inputs]/ensures#n`, so that one function's
+clauses can be stated over several sets of values in one verifier: a validator's of every script
+context under the plain names, and of a few inputs under the named ones. A call's obligations
+are named the same way, `caller[set]/contract#n`. Of the statements of one clause, its status is
+checked by a proof of every value before one within limits. A clause inside a function value is
+reported as unsupported. For a validator the function is one that
 builds the context of a transaction shape and validates it (see call-site obligations above).
 A call inside a clause is no call of the function, and owes nothing.
 

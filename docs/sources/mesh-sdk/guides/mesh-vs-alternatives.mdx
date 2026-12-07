@@ -73,11 +73,11 @@ Choosing the right Cardano SDK impacts your development speed, maintainability, 
 | Learning curve | Gentle | Steep |
 | Bundle size | Includes deps | Minimal WASM |
 
-**Note:** Mesh uses CSL internally for serialization. You get CSL's reliability with Mesh's usability.
+**Note:** Mesh 2.0 does not depend on CSL. `@meshsdk/core` serializes transactions through `@meshsdk/core-cst`, which is built on the Cardano JS SDK (`@cardano-sdk/core`) and Harmonic Labs' CBOR, Plutus data and UPLC libraries (dependencies of `@meshsdk/core-cst@2.0.0` on npm). The 1.x CSL wrapper, `@meshsdk/core-csl`, is not part of Mesh 2.0: the [v2.0.0 release notes](https://github.com/MeshJS/mesh/releases/tag/v2.0.0) say to replace its imports with `@meshsdk/core-cst`.
 
 ## Mesh vs Lucid
 
-**Lucid** is another TypeScript SDK for Cardano with similar goals to Mesh.
+**Lucid** is another TypeScript SDK for Cardano with similar goals to Mesh. For a side-by-side look at Mesh and the two actively maintained Lucid-style SDKs, see <Link href="/guides/mesh-vs-lucid-evolution-blaze">Mesh vs Lucid Evolution vs Blaze</Link>.
 
 ### Architectural differences
 
@@ -93,12 +93,12 @@ await lucid.selectWallet(walletApi);
 
 ```typescript
 // Mesh pattern
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 const provider = new BlockfrostProvider("key");
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+const wallet = await BrowserWallet.enable("eternl");
+const builder = new TxBuilder({ network: "preprod", provider }); // holds no wallet: each build names its payer
 ```
 
 This separation enables:
@@ -226,5 +226,6 @@ The Mesh SDK balances developer productivity with capability. Most Cardano dApps
 
 - <Link href="/guides/nextjs">Getting Started with Next.js</Link>
 - <Link href="/guides/migrate-from-lucid">Migrating from Lucid</Link>
+- <Link href="/guides/mesh-vs-lucid-evolution-blaze">Mesh vs Lucid Evolution vs Blaze</Link>
 - <Link href="/apis/txbuilder">Transaction Builder API</Link>
 - <Link href="/guides/aiken">Aiken Smart Contracts</Link>

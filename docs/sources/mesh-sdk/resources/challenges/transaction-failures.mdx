@@ -11,9 +11,9 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   description="Resolve common Cardano transaction failures using Mesh SDK for automatic UTXO selection and fee calculation."
   totalTime="PT10M"
   steps={[
-    { name: "Install Mesh SDK", text: "Run npm install @meshsdk/core @meshsdk/react to add the Cardano SDK." },
+    { name: "Install Mesh SDK", text: "Run npm install @meshsdk/core @meshsdk/wallet @meshsdk/react to add the Cardano SDK." },
     { name: "Configure a provider", text: "Set up a blockchain provider like Blockfrost to fetch UTXOs and submit transactions." },
-    { name: "Use MeshTxBuilder", text: "Replace manual transaction construction with MeshTxBuilder for automatic handling." }
+    { name: "Use TxBuilder", text: "Replace manual transaction construction with TxBuilder for automatic handling." }
   ]}
 />
 
@@ -21,19 +21,19 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   faqs={[
     {
       question: "Why does my transaction fail with 'insufficient funds' when I have enough ADA?",
-      answer: "Your ADA may be spread across UTXOs that cannot be efficiently combined, or some UTXOs may be used in pending transactions. Mesh's automatic UTXO selection handles this."
+      answer: "Part of your ADA may sit in UTXOs the builder may not select, such as UTXOs that a pending transaction given in after already spends. Or the tokens you do not send go to change, which needs more minimum ADA than is left. TxBuilder's INSUFFICIENT_FUNDS error says in error.details which unit is short, by how much, and why."
     },
     {
       question: "What causes 'UTXO already spent' errors?",
-      answer: "This occurs when a UTXO was consumed by another transaction. This is common when multiple transactions are built from stale wallet state. Fetch fresh UTXOs before building."
+      answer: "This occurs when a UTXO was consumed by another transaction. This is common when multiple transactions are built from stale wallet state. Fetch fresh UTXOs before building, and give a transaction that is not on chain yet to the next build as after."
     },
     {
       question: "How do I fix 'transaction too large' errors?",
-      answer: "Cardano has a 16KB transaction size limit. Large transactions with many inputs can exceed this. Mesh optimizes UTXO selection to minimize transaction size."
+      answer: "Cardano has a 16KB transaction size limit. Large transactions with many inputs can exceed this, and TxBuilder throws TX_TOO_LARGE. When error.details.cause is 'selection', give the same parts to builder.plan(), which merges small UTXOs in consolidation steps first. A plan needs a provider that returns block heights."
     },
     {
       question: "Can I prevent transaction failures?",
-      answer: "Yes. Use proper UTXO management, fetch fresh wallet state before building, implement retry logic, and use Mesh SDK's automatic handling."
+      answer: "Yes. Use proper UTXO management, fetch fresh wallet state before building, implement retry logic that repeats submit() on the same built transaction, and use Mesh SDK's automatic handling."
     }
   ]}
 />
@@ -82,45 +82,42 @@ Fees depend on transaction size, which depends on inputs, outputs, and witnesses
 
 ## The solution
 
-MeshTxBuilder handles all complexity automatically.
+TxBuilder handles all complexity automatically.
 
 ### Quick start
 
 ```bash
-npm install @meshsdk/core @meshsdk/react
+npm install @meshsdk/core @meshsdk/wallet @meshsdk/react
 ```
 
 ### Basic usage
 
 ```typescript
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 const provider = new BlockfrostProvider("<your-api-key>");
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
+const wallet = await BrowserWallet.enable("eternl");
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(await wallet.getChangeAddressBech32())
-  .selectUtxosFrom(await wallet.getUtxosMesh())
-  .complete();
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign(); // the wallet signs
+await built.submit({ submitter: wallet }); // the wallet submits
+const txHash = built.txHash;
 ```
 
 ### What Mesh handles automatically
 
 | Feature | What it does |
 |---------|--------------|
-| UTXO selection | Chooses optimal inputs minimizing size |
-| Fee calculation | Iteratively calculates exact fee |
-| Change handling | Creates valid change outputs |
+| UTXO selection | Takes each token from its largest holders, then lovelace from ADA-only UTXOs first |
+| Fee calculation | Prices the transaction again until the fee covers it |
+| Change handling | Returns the rest to the payer, with the minimum ADA the change needs |
 | Token routing | Routes tokens to change if not sent |
 | Validation | Catches errors before submission |
 
@@ -132,13 +129,18 @@ Even with Mesh, some failures require application-level handling.
 
 ### Implement retry logic
 
+Repeat `submit()` on the same built transaction. Never build again to retry: a new build may pick other inputs, and both transactions could land.
+
 ```typescript
-async function submitWithRetry(wallet, signedTx, maxRetries = 3) {
+import { TxError } from "@meshsdk/core";
+import type { BuiltTx } from "@meshsdk/core";
+
+async function submitWithRetry(built: BuiltTx, maxRetries = 3) {
   for (let attempt = 0; attempt < maxRetries; attempt++) {
     try {
-      return await wallet.submitTx(signedTx);
+      return await built.submit(); // the same bytes every time
     } catch (error) {
-      if (attempt === maxRetries - 1) throw error;
+      if (!TxError.is(error, "SUBMIT_FAILED") || attempt === maxRetries - 1) throw error;
       await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)));
     }
   }
@@ -147,18 +149,19 @@ async function submitWithRetry(wallet, signedTx, maxRetries = 3) {
 
 ### Fetch fresh UTXOs
 
-Always fetch UTXOs immediately before building:
+Always fetch UTXOs immediately before building. A wallet given as the payer is read at each build:
 
 ```typescript
 // Wrong: stale UTXOs
-const cachedUtxos = await wallet.getUtxosMesh();
+const cachedUtxos = await wallet.getUtxos();
 // ... time passes ...
-const tx = await txBuilder.selectUtxosFrom(cachedUtxos).complete(); // May fail
+const built = await builder.build(parts, {
+  payer: { changeAddress, utxos: cachedUtxos }, // May fail
+});
 
 // Correct: fresh UTXOs at transaction time
 async function buildTransaction() {
-  const freshUtxos = await wallet.getUtxosMesh();
-  return await txBuilder.selectUtxosFrom(freshUtxos).complete();
+  return await builder.build(parts, { payer: wallet });
 }
 ```
 
@@ -183,25 +186,28 @@ async function handleSubmit() {
 ### Handle errors gracefully
 
 ```typescript
-try {
-  const tx = await txBuilder
-    .txOut(recipientAddress, amount)
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+import { output, TxError } from "@meshsdk/core";
 
-  const signedTx = await wallet.signTx(tx);
-  const txHash = await wallet.submitTx(signedTx);
+try {
+  const built = await builder.build(
+    output({ address: recipientAddress, value: amount }),
+    { payer: wallet },
+  );
+
+  await built.sign();
+  await built.submit();
 } catch (error) {
-  if (error.message.includes("Insufficient")) {
+  if (TxError.is(error, "INSUFFICIENT_FUNDS")) {
     showError("Not enough ADA to complete this transaction");
-  } else if (error.message.includes("User")) {
+  } else if (TxError.is(error, "SIGN_DECLINED")) {
     showInfo("Transaction cancelled");
   } else {
     showError("Transaction failed. Please try again.");
   }
 }
 ```
+
+`TxError.is` checks the error's code, not its message. After `SUBMIT_FAILED` the transaction may still land: call `submit()` again on the same `built` instead of building a new one.
 
 ---
 
@@ -210,30 +216,34 @@ try {
 ### Multi-asset transactions
 
 ```typescript
-const tx = await txBuilder
-  .txOut(recipient, [
-    { unit: "lovelace", quantity: "2000000" },
-    { unit: policyId + assetName, quantity: "1" }
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output } from "@meshsdk/core";
+
+const built = await builder.build(
+  output({
+    address: recipient,
+    value: { lovelace: 2_000_000n, [policyId + assetName]: 1n },
+  }),
+  { payer: wallet },
+);
 ```
 
 ### Smart contract transactions
 
 ```typescript
-const tx = await txBuilder
-  .spendingPlutusScript(languageVersion)
-  .txIn(scriptUtxo.input.txHash, scriptUtxo.input.outputIndex)
-  .txInScript(scriptCbor)
-  .txInDatumValue(datum)
-  .txInRedeemerValue(redeemer)
-  .txOut(outputAddress, outputValue)
-  .txInCollateral(collateralUtxo.input.txHash, collateralUtxo.input.outputIndex)
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output, spend } from "@meshsdk/core";
+
+const built = await builder.build(
+  [
+    spend.plutus({
+      utxo: scriptUtxo,
+      script: { code: scriptCbor, version: languageVersion },
+      datum: { data: datum },
+      redeemer: { data: redeemer },
+    }),
+    output({ address: outputAddress, value: outputValue }),
+  ],
+  { payer: wallet }, // collateral is picked from the payer's UTXOs
+);
 ```
 
 ---

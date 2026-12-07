@@ -1,6 +1,6 @@
 ---
 title: "Build Your First Cardano dApp with Next.js"
-description: "Create a Cardano dApp using Next.js and Mesh SDK. Connect wallets, query assets, and build your first blockchain application."
+description: "Build a Cardano dApp with Next.js and Mesh: set up MeshProvider in the App Router, connect a CIP-30 wallet and display its assets."
 ---
 
 import Link from "fumadocs-core/link";
@@ -13,17 +13,19 @@ import { HowToSchema } from "@/components/seo";
   steps={[
     { name: "Create Next.js app", text: "Create a new Next.js application using npx create-next-app@latest." },
     { name: "Install Mesh SDK", text: "Install Mesh packages with npm install @meshsdk/core @meshsdk/react." },
-    { name: "Add MeshProvider", text: "Wrap your application with MeshProvider for wallet state management." },
+    { name: "Add MeshProvider", text: "Wrap your application with MeshProvider in a \"use client\" providers file used by app/layout.tsx." },
     { name: "Add wallet component", text: "Add the CardanoWallet component to enable wallet connection." },
     { name: "Display wallet assets", text: "Use the useWallet hook to fetch and display user assets." }
   ]}
 />
 
-## Overview
+To use Mesh with Next.js, install `@meshsdk/core` and `@meshsdk/react`, wrap your app in `MeshProvider`, and render the `CardanoWallet` component on a page. In the App Router, `MeshProvider` must live in a Client Component: put it in an `app/providers.tsx` file that starts with `"use client"` and use that file in `app/layout.tsx`.
+
+## What will you build?
 
 In this guide, you build a Next.js application that connects to Cardano wallets and displays user assets. This is the foundation for any Cardano dApp. Mesh SDK implements the [CIP-30](https://cips.cardano.org/cip/CIP-0030) dApp-wallet web bridge standard, providing a consistent interface across all compatible Cardano wallets.
 
-### What you will build
+### Features
 
 - A Next.js application with Mesh SDK integration
 - Wallet connection using the CardanoWallet component
@@ -32,14 +34,14 @@ In this guide, you build a Next.js application that connects to Cardano wallets 
 ### Prerequisites
 
 - Node.js 18+ installed
-- A Cardano wallet browser extension (Eternl, Nami, or Lace)
+- A Cardano wallet browser extension (Eternl, Lace, Vespr, Typhon, or Yoroi)
 - Basic React/Next.js knowledge
 
 ### Time to complete
 
 30 minutes
 
-## Quick Start
+## What is the fastest way to start?
 
 Use the Mesh CLI to scaffold a complete project instantly:
 
@@ -51,7 +53,7 @@ npm run dev
 
 Open http://localhost:3000 to see your dApp. Skip the rest of this guide if you use the CLI.
 
-## Step-by-Step Setup
+## How do I add Mesh to a Next.js app?
 
 ### Step 1: Create a Next.js project
 
@@ -69,7 +71,7 @@ When prompted, select these options:
 | ESLint | Yes |
 | Tailwind CSS | Yes |
 | `src/` directory | Yes |
-| App Router | No (use Pages Router) |
+| App Router | Yes |
 | Turbopack | No |
 | Import alias | No |
 
@@ -100,37 +102,57 @@ npm install @meshsdk/core @meshsdk/react
 
 ### Step 4: Add MeshProvider
 
-The `MeshProvider` context manages wallet state across your application.
+The `MeshProvider` context manages wallet state across your application. `@meshsdk/react` uses React context and does not mark its components as Client Components, so in the App Router you wrap it in a file of your own that starts with `"use client"`.
 
-Open `src/pages/_app.tsx` and replace its contents:
+Create `src/app/providers.tsx`:
 
 ```tsx
-import "@/styles/globals.css";
-import "@meshsdk/react/styles.css";
-import type { AppProps } from "next/app";
+"use client";
+
 import { MeshProvider } from "@meshsdk/react";
 
-export default function App({ Component, pageProps }: AppProps) {
+export function Providers({ children }: { children: React.ReactNode }) {
+  return <MeshProvider>{children}</MeshProvider>;
+}
+```
+
+Then open `src/app/layout.tsx`, import the Mesh styles and wrap `children` in `Providers`:
+
+```tsx
+import "./globals.css";
+import "@meshsdk/react/styles.css";
+import { Providers } from "./providers";
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
-    <MeshProvider>
-      <Component {...pageProps} />
-    </MeshProvider>
+    <html lang="en">
+      <body>
+        <Providers>{children}</Providers>
+      </body>
+    </html>
   );
 }
 ```
 
-**What to expect:** Your app now has access to wallet state through React context.
+Keep any fonts and `metadata` export that `create-next-app` generated; only the imports and the `<Providers>` wrapper are new.
+
+**What to expect:** Your app now has access to wallet state through React context. The layout stays a Server Component; only `Providers` and its children run on the client.
 
 ### Step 5: Create the wallet connection page
 
-Replace the contents of `src/pages/index.tsx`:
+Replace the contents of `src/app/page.tsx`. The page uses hooks, so it also starts with `"use client"`:
 
 ```tsx
+"use client";
+
 import { useState } from "react";
-import type { NextPage } from "next";
 import { CardanoWallet, useWallet } from "@meshsdk/react";
 
-const Home: NextPage = () => {
+export default function Home() {
   const { connected, wallet } = useWallet();
   const [assets, setAssets] = useState<null | any[]>(null);
   const [loading, setLoading] = useState(false);
@@ -171,9 +193,7 @@ const Home: NextPage = () => {
       )}
     </main>
   );
-};
-
-export default Home;
+}
 ```
 
 **What to expect:** A page with a wallet connection button. After connecting, a button appears to fetch and display wallet assets.
@@ -195,33 +215,51 @@ npm run dev
 
 ## Complete Example
 
-Here is the complete code for both files:
+Here is the complete code for the App Router files:
 
-**src/pages/_app.tsx**
+**src/app/providers.tsx**
 
 ```tsx
-import "@/styles/globals.css";
-import "@meshsdk/react/styles.css";
-import type { AppProps } from "next/app";
+"use client";
+
 import { MeshProvider } from "@meshsdk/react";
 
-export default function App({ Component, pageProps }: AppProps) {
+export function Providers({ children }: { children: React.ReactNode }) {
+  return <MeshProvider>{children}</MeshProvider>;
+}
+```
+
+**src/app/layout.tsx**
+
+```tsx
+import "./globals.css";
+import "@meshsdk/react/styles.css";
+import { Providers } from "./providers";
+
+export default function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
   return (
-    <MeshProvider>
-      <Component {...pageProps} />
-    </MeshProvider>
+    <html lang="en">
+      <body>
+        <Providers>{children}</Providers>
+      </body>
+    </html>
   );
 }
 ```
 
-**src/pages/index.tsx**
+**src/app/page.tsx**
 
 ```tsx
+"use client";
+
 import { useState } from "react";
-import type { NextPage } from "next";
 import { CardanoWallet, useWallet } from "@meshsdk/react";
 
-const Home: NextPage = () => {
+export default function Home() {
   const { connected, wallet } = useWallet();
   const [assets, setAssets] = useState<null | any[]>(null);
   const [loading, setLoading] = useState(false);
@@ -262,10 +300,31 @@ const Home: NextPage = () => {
       )}
     </main>
   );
-};
-
-export default Home;
+}
 ```
+
+## How do I use Mesh with the Pages Router?
+
+If your project uses the Pages Router (answer **No** to the App Router prompt), wrap the app in `MeshProvider` in `src/pages/_app.tsx`. Pages Router components run on the client, so no `"use client"` directive is needed:
+
+**src/pages/_app.tsx**
+
+```tsx
+import "@/styles/globals.css";
+import "@meshsdk/react/styles.css";
+import type { AppProps } from "next/app";
+import { MeshProvider } from "@meshsdk/react";
+
+export default function App({ Component, pageProps }: AppProps) {
+  return (
+    <MeshProvider>
+      <Component {...pageProps} />
+    </MeshProvider>
+  );
+}
+```
+
+Then put the same page component in `src/pages/index.tsx`, without the `"use client"` line.
 
 ## Next Steps
 
@@ -282,7 +341,7 @@ Now that you have a working dApp foundation:
 
 **Cause:** No Cardano wallet extension is installed.
 
-**Solution:** Install a Cardano wallet extension like [Eternl](https://eternl.io/), [Nami](https://namiwallet.io/), or [Lace](https://www.lace.io/).
+**Solution:** Install a Cardano wallet extension like [Eternl](https://eternl.io/), [Lace](https://www.lace.io/), or [Vespr](https://vespr.xyz/).
 
 ### Buffer is not defined error
 

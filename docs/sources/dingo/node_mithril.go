@@ -27,6 +27,7 @@ import (
 	"github.com/blinklabs-io/dingo/database"
 	internalconfig "github.com/blinklabs-io/dingo/internal/config"
 	"github.com/blinklabs-io/dingo/internal/promutil"
+	"github.com/blinklabs-io/dingo/ledgerstate"
 	"github.com/blinklabs-io/dingo/plugin"
 	gledger "github.com/blinklabs-io/gouroboros/ledger"
 	ochainsync "github.com/blinklabs-io/gouroboros/protocol/chainsync"
@@ -163,7 +164,50 @@ type MithrilCatchUpParams struct {
 	// PromRegistry is the node's metrics registry, nil when it has none.
 	// Collectors registered on it last for the node's lifetime.
 	PromRegistry prometheus.Registerer
+	// UtxoSet returns the live UTxO set a snapshot restore loads, nil only
+	// before the set is open. Snapshot mode requires it.
+	UtxoSet func() ledgerstate.UtxoSetLoader
 }
+
+// LedgerReimportParams is what a MithrilLedgerReimporter needs from the node.
+type LedgerReimportParams struct {
+	DB *database.Database
+	// UtxoSet receives the imported ledger state.
+	UtxoSet ledgerstate.CatchUpLoader
+	// Commit makes UtxoSet, a copy of the live set, the live set once the
+	// import is complete. Nil when UtxoSet is the live set.
+	Commit func(ctx context.Context, point ocommon.Point) error
+	// LocalTip is the ledger's tip; the imported state is at or below it.
+	LocalTip ocommon.Point
+	// OnChain reports whether a point is a block of the local primary chain.
+	OnChain func(context.Context, ocommon.Point) (bool, error)
+	// EpochOf returns the epoch of a slot.
+	EpochOf func(slot uint64) (uint64, error)
+}
+
+// MithrilLedgerReimporter loads the ledger state of a Mithril snapshot at or
+// below the local tip into the live UTxO set and the metadata store, without
+// downloading any block, and returns the point it loaded.
+type MithrilLedgerReimporter interface {
+	ReimportLedgerState(
+		ctx context.Context,
+		p LedgerReimportParams,
+	) (ocommon.Point, error)
+	// FinishLedgerReimport completes a re-import that loaded and swapped in
+	// the ledger state at point and stopped before recording the Mithril
+	// anchor and clearing its marks.
+	FinishLedgerReimport(
+		ctx context.Context,
+		db *database.Database,
+		point ocommon.Point,
+	) error
+}
+
+// MithrilLedgerReimportFactory builds the MithrilLedgerReimporter for a node.
+// It returns nil when the network has no Mithril aggregator to import from.
+type MithrilLedgerReimportFactory func(
+	MithrilCatchUpParams,
+) (MithrilLedgerReimporter, error)
 
 // MithrilCatchUpFactory builds the MithrilCatchUp for a node. It returns nil
 // when the configuration leaves Mithril to the manual `dingo mithril sync`.
@@ -174,7 +218,6 @@ type mithrilLedger interface {
 	Tip() ochainsync.Tip
 	HoldNetworkIngest() (release func())
 	PauseChainIngest() (resume func())
-	DrainTrustedPrune(ctx context.Context) error
 	ApplyTrustedBatch(
 		ctx context.Context,
 		expected ocommon.Point,
@@ -203,10 +246,8 @@ func (a ledgerTrustedApplier) ApplyTrustedBatch(
 // Truncate replaces both, so it is read under liveLifecycleMu and never
 // kept past the cycle or run that read it.
 type mithrilLive struct {
-	ledger mithrilLedger
-	db     *database.Database
-	// tuning is nil when nothing tunes the database for a run.
-	tuning       mithrilCatchUpTuning
+	ledger       mithrilLedger
+	db           *database.Database
 	peerTipSlot  uint64
 	peerTipKnown bool
 }
@@ -340,14 +381,7 @@ func (c *mithrilCoordinator) cycle(ctx context.Context) {
 	if !useMithril {
 		return
 	}
-	gap := d.TargetImmutable - min(d.LocalImmutable, d.TargetImmutable)
-	largeGap := gap >= mithrilTunedCatchUpMinChunks
-	c.catchUp(ctx, live.ledger, mithrilTuningScope{
-		largeGap: largeGap,
-		catchUpIndexes: largeGap && mithrilCatchUpIndexesWorthDropping(
-			gap, d.LocalImmutable, tip.BlockNumber,
-		),
-	})
+	c.catchUp(ctx, live.ledger)
 }
 
 // ouroborosRate returns the blocks per second the ledger tip moved since the
@@ -373,14 +407,13 @@ func (c *mithrilCoordinator) ouroborosRate(
 func (c *mithrilCoordinator) catchUp(
 	ctx context.Context,
 	expect mithrilLedger,
-	scope mithrilTuningScope,
 ) {
 	runCtx, live, finish, ok := c.beginRun(ctx, expect)
 	if !ok {
 		return
 	}
 	defer finish()
-	run, err := c.stream(runCtx, ctx, live, scope)
+	run, err := c.stream(runCtx, live)
 	applied := run.after.BlockNumber - min(
 		run.before.BlockNumber, run.after.BlockNumber,
 	)
@@ -423,39 +456,17 @@ func (c *mithrilCoordinator) catchUp(
 }
 
 // stream runs the catch-up, handing it the hold it takes once prepared: hold
-// network ingest, then pause chain ingest, then tune the database. The
-// release undoes the hold in reverse; it also runs when the catch-up returns
-// without calling it, a panic included.
-//
-// The release first rebuilds the catch-up droppable indexes, because the
-// rollback and chain selection Ouroboros resumes read them. It does so on
-// nodeCtx, not ctx, so a run that failed or stalled still rebuilds them, and
-// only a node shutdown cancels the rebuild, leaving it to startup repair. A
-// run a live Restore or Truncate aborted (errMithrilLifecycleAbort) skips
-// it, or stops it if the abort arrives mid-rebuild, and the operation's
-// reinitialization repairs them before chain ingest.
-//
-// Then, on the same context, it drains the consumed-UTxO cleanup the trusted
-// batches still owe (DrainTrustedPrune), which batches run only every few
-// batches, so Ouroboros resumes without that backlog. A lifecycle abort skips
-// or stops the drain as it does the rebuild: the operation replaces or
-// rewrites the database the drain would prune.
-//
-// The run's end is stamped before the rebuild, so the Mithril rate is the
-// rate of applying, not of rebuilding. The rest of the tuning is undone
-// after the release, so the lazy rebuild holds neither Ouroboros nor the
-// stream's no-progress timeout.
+// network ingest, then pause chain ingest. The release undoes the hold in
+// reverse; it also runs when the catch-up returns without calling it, a panic
+// included.
 func (c *mithrilCoordinator) stream(
 	ctx context.Context,
-	nodeCtx context.Context,
 	live mithrilLive,
-	scope mithrilTuningScope,
 ) (mithrilRun, error) {
 	var (
 		run     mithrilRun
 		held    bool
 		release = func() {}
-		tuned   mithrilTuned
 	)
 	hold := func() func() {
 		if held {
@@ -468,60 +479,13 @@ func (c *mithrilCoordinator) stream(
 			defer releaseIngest()
 			defer resume()
 			run.end = c.now()
-			if errors.Is(context.Cause(ctx), errMithrilLifecycleAbort) {
-				if tuned.restore != nil {
-					c.logger.Info(
-						"mithril: skipping the catch-up index rebuild for a "+
-							"database lifecycle operation; it repairs them "+
-							"before chain ingest",
-						"component", "mithril",
-					)
-				}
-				return
-			}
-			// A lifecycle abort that arrives during the rebuild or the
-			// drain stops it too, so abortRun never waits one out.
-			releaseCtx, stopRelease := context.WithCancelCause(nodeCtx)
-			defer stopRelease(nil)
-			stopWatch := context.AfterFunc(ctx, func() {
-				if cause := context.Cause(ctx); errors.Is(
-					cause, errMithrilLifecycleAbort,
-				) {
-					stopRelease(cause)
-				}
-			})
-			defer stopWatch()
-			if tuned.restore != nil {
-				tuned.restore(releaseCtx)
-			}
-			// Ouroboros resumes on a ledger with no consumed-UTxO cleanup
-			// still owed by the trusted batches, as when every batch ran
-			// it.
-			if err := live.ledger.DrainTrustedPrune(
-				releaseCtx,
-			); err != nil && releaseCtx.Err() == nil {
-				c.logger.Warn(
-					"mithril: consumed UTxO cleanup after catch-up failed; "+
-						"the periodic cleanup reclaims the rows",
-					"component", "mithril",
-					"error", err,
-				)
-			}
 		})
-		if live.tuning != nil {
-			tuned = live.tuning.begin(ctx, scope)
-		}
 		// Timed from here: preparing, and waiting for the hold and the
 		// pause, is not Mithril's throughput.
 		run.start, run.before = c.now(), live.ledger.Tip()
 		return release
 	}
-	defer func() {
-		release()
-		if tuned.end != nil {
-			tuned.end(ctx)
-		}
-	}()
+	defer func() { release() }()
 	err := c.source.CatchUp(
 		ctx, live.db, ledgerTrustedApplier{ls: live.ledger}, hold,
 	)
@@ -636,6 +600,12 @@ func (n *Node) newMithrilSource() MithrilCatchUp {
 		// The source outlives every live Restore or Truncate rebuild, so
 		// its metrics must not be in the set those rebuilds unregister.
 		PromRegistry: n.retainedComponentPromRegistry(),
+		UtxoSet: func() ledgerstate.UtxoSetLoader {
+			if n.utxoSet == nil {
+				return nil
+			}
+			return n.utxoSet
+		},
 	})
 	if err != nil {
 		n.mithrilMetrics.fallback(mithrilFallbackConfig)
@@ -751,7 +721,8 @@ var (
 func (st *mithrilRestoreStatus) retryDetail() string {
 	detail := "last: " + st.lastErr
 	if !st.nextAttempt.IsZero() {
-		detail += ", next attempt at " + st.nextAttempt.UTC().Format(time.RFC3339)
+		detail += ", next attempt at " + st.nextAttempt.UTC().
+			Format(time.RFC3339)
 	}
 	return detail
 }
@@ -864,6 +835,11 @@ func (n *Node) mithrilSnapshotStartup(ctx context.Context) error {
 	if n.mithrilSource == nil || !n.mithrilSource.SnapshotMode() {
 		return nil
 	}
+	// A restore loads the live UTxO set, so it opens here rather than with
+	// the ledger.
+	if err := n.openUtxoSet(); err != nil {
+		return err
+	}
 	s := &mithrilSnapshotStartup{
 		source:  n.mithrilSource,
 		db:      n.db,
@@ -883,6 +859,15 @@ func (n *Node) mithrilSnapshotStartup(ctx context.Context) error {
 	defer n.reportMithrilRestore(nil)
 	until, err := s.run(ctx)
 	n.mithrilSuppressedUntil = until
+	if err != nil {
+		// Start returns without registering the set's cleanup, so close it
+		// here rather than leave its Badger directory locked.
+		if closeErr := n.closeUtxoSet(); closeErr != nil {
+			err = errors.Join(
+				err, fmt.Errorf("live UTxO set close: %w", closeErr),
+			)
+		}
+	}
 	return err
 }
 
@@ -1100,11 +1085,6 @@ func (n *Node) mithrilLive() mithrilLive {
 	live := mithrilLive{
 		ledger: n.ledgerState,
 		db:     n.db,
-		tuning: nodeMithrilTuning{
-			db:      n.db,
-			planner: n.plannerStatsMgr,
-			logger:  n.config.logger,
-		},
 	}
 	if n.chainsyncState != nil {
 		live.peerTipSlot, live.peerTipKnown = n.chainsyncState.PeerTipSlot()

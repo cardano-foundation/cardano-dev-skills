@@ -1,3 +1,7 @@
+---
+description: "How to connect a compatible Cardano wallet to GovTool, allow access and pick a stake key, so you can vote, delegate or register as a DRep."
+---
+
 # Connect your wallet to GovTool
 
 

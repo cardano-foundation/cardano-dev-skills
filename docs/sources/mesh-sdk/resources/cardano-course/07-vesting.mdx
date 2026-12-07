@@ -231,17 +231,19 @@ Create a transaction that locks funds in the vesting contract.
 ```ts
 import {
   BlockfrostProvider,
-  MeshTxBuilder,
+  TxBuilder,
   deserializeAddress,
-  serializePlutusScript,
+  guard,
   mConStr0,
-  integer,
-  byteString,
+  output,
+  spend,
+  validity,
 } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 import blueprint from "./plutus.json";
 
 const provider = new BlockfrostProvider("YOUR_BLOCKFROST_API_KEY");
+const builder = new TxBuilder({ network: "preprod", provider });
 
 // Load the vesting script
 const vestingValidator = blueprint.validators.find(
@@ -249,11 +251,9 @@ const vestingValidator = blueprint.validators.find(
 );
 const scriptCbor = vestingValidator.compiledCode;
 
-const script = serializePlutusScript(
-  { code: scriptCbor, version: "V3" },
-  undefined,
-  "preprod"
-);
+// The blueprint's compiledCode as it is, and the script's address on the builder's network
+const script = { code: scriptCbor, version: "V3" as const };
+const scriptAddress = builder.scriptAddress(script);
 ```
 
 ### Define Vesting Parameters
@@ -274,46 +274,42 @@ const assets = [
 
 ```ts
 // Initialize wallet
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+const wallet = new MeshWallet({
   networkId: 0,
-  walletAddressType: AddressType.Base,
   fetcher: provider,
   submitter: provider,
-  mnemonic: ["your", "mnemonic", "here"],
+  key: { type: "mnemonic", words: ["your", "mnemonic", "here"] },
 });
+await wallet.init();
 
-const utxos = await wallet.getUtxosMesh();
-const changeAddress = await wallet.getChangeAddressBech32();
+const changeAddress = await wallet.getChangeAddress();
 
 // Get public key hashes
 const { pubKeyHash: ownerPubKeyHash } = deserializeAddress(changeAddress);
 const { pubKeyHash: beneficiaryPubKeyHash } = deserializeAddress(beneficiaryAddress);
 
-// Build datum
+// Build datum: a number is an integer, a hex string is bytes
 const datum = mConStr0([
-  integer(lockUntilMs),
-  byteString(ownerPubKeyHash),
-  byteString(beneficiaryPubKeyHash),
+  lockUntilMs,
+  ownerPubKeyHash,
+  beneficiaryPubKeyHash,
 ]);
 
-// Build transaction
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  verbose: true,
-});
-
-const unsignedTx = await txBuilder
-  .txOut(script.address, assets)
-  .txOutInlineDatumValue(datum)
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+// Build transaction: the wallet pays the fee and gets the change
+const built = await builder.build(
+  output({
+    address: scriptAddress,
+    value: assets,
+    datum: { type: "inline", data: datum },
+  }),
+  { payer: wallet },
+);
 
 // Sign and submit
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign();
+await built.submit();
 
-console.log("Deposit transaction hash:", txHash);
+console.log("Deposit transaction hash:", built.txHash);
 ```
 
 View the transaction on <Link href="https://preprod.cardanoscan.io/">CardanoScan Preprod</Link>.
@@ -339,7 +335,7 @@ import { deserializeDatum, SLOT_CONFIG_NETWORK, unixTimeToEnclosingSlot } from "
 // Define datum type for parsing
 type VestingDatum = {
   fields: [
-    { int: number },      // lock_until
+    { int: bigint },      // lock_until
     { bytes: string },    // owner
     { bytes: string },    // beneficiary
   ];
@@ -354,7 +350,7 @@ const lockUntil = datum.fields[0].int;
 ```ts
 // Transaction must be valid after the lock time
 const invalidBefore = unixTimeToEnclosingSlot(
-  Math.min(lockUntil, Date.now() - 15000),  // Use current time if already past lock
+  Math.min(Number(lockUntil), Date.now() - 15000),  // Use current time if already past lock
   SLOT_CONFIG_NETWORK.preprod
 ) + 1;
 ```
@@ -362,56 +358,33 @@ const invalidBefore = unixTimeToEnclosingSlot(
 ### Build Withdrawal Transaction
 
 ```ts
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  verbose: true,
-});
-
 // Get beneficiary wallet info
 const walletAddress = await beneficiaryWallet.getChangeAddress();
-const { pubKeyHash } = deserializeAddress(walletAddress);
-const inputUtxos = await beneficiaryWallet.getUtxos();
-const collateral = (await beneficiaryWallet.getCollateral())[0];
 
-const unsignedTx = await txBuilder
-  // Spend from vesting script
-  .spendingPlutusScriptV3()
-  .txIn(
-    vestingUtxo.input.txHash,
-    vestingUtxo.input.outputIndex,
-    vestingUtxo.output.amount,
-    script.address
-  )
-  .spendingReferenceTxInInlineDatumPresent()
-  .spendingReferenceTxInRedeemerValue("")  // Empty redeemer
-  .txInScript(scriptCbor)
+const built = await builder.build(
+  [
+    // Spend from vesting script: the inline datum is read from the output
+    spend.plutus({
+      utxo: vestingUtxo,
+      script,
+      redeemer: { data: "" }, // Empty redeemer
+    }),
 
-  // Output to beneficiary
-  .txOut(walletAddress, [])
+    // Time constraint
+    validity({ invalidBefore }),
 
-  // Collateral for script execution
-  .txInCollateral(
-    collateral.input.txHash,
-    collateral.input.outputIndex,
-    collateral.output.amount,
-    collateral.output.address
-  )
+    // Required signature
+    guard.pubKey({ address: walletAddress }),
+  ],
+  // The unlocked funds and the change go to the beneficiary,
+  // and the builder picks collateral from its UTXOs
+  { payer: beneficiaryWallet },
+);
 
-  // Time constraint
-  .invalidBefore(invalidBefore)
+await built.sign(); // the beneficiary signs
+await built.submit();
 
-  // Required signature
-  .requiredSignerHash(pubKeyHash)
-
-  // Standard transaction components
-  .changeAddress(walletAddress)
-  .selectUtxosFrom(inputUtxos)
-  .complete();
-
-const signedTx = await beneficiaryWallet.signTx(unsignedTx);
-const txHash = await beneficiaryWallet.submitTx(signedTx);
-
-console.log("Withdrawal transaction hash:", txHash);
+console.log("Withdrawal transaction hash:", built.txHash);
 ```
 
 ## Complete Working Example
@@ -434,17 +407,13 @@ vesting-contract/
 
 ### Key Transaction Methods
 
-| Method | Purpose |
-|--------|---------|
-| `txOut(address, assets)` | Send funds to script address |
-| `txOutInlineDatumValue(datum)` | Attach datum to output |
-| `spendingPlutusScriptV3()` | Start building script input |
-| `txIn(hash, index, amount, address)` | Reference the script UTXO |
-| `spendingReferenceTxInInlineDatumPresent()` | Indicate inline datum |
-| `spendingReferenceTxInRedeemerValue(redeemer)` | Provide redeemer |
-| `txInScript(cbor)` | Attach script for validation |
-| `invalidBefore(slot)` | Set validity lower bound |
-| `requiredSignerHash(hash)` | Declare required signer |
+| Part | Purpose |
+|------|---------|
+| `output({ address, value, datum })` | Send funds to script address |
+| `datum: { type: "inline", data }` | Attach datum to output |
+| `spend.plutus({ utxo, script, redeemer })` | Spend the script UTXO: attach the script and provide the redeemer. The inline datum is read from the output |
+| `validity({ invalidBefore })` | Set validity lower bound (a slot) |
+| `guard.pubKey({ address })` | Declare required signer |
 
 ## Key Concepts Explained
 
@@ -494,4 +463,4 @@ In the next lesson, you build a <Link href="/resources/cardano-course/08-plutus-
 - <Link href="https://github.com/cardanobuilders/cardanobuilders.github.io/tree/main/codes/course-hello-cardano/03-vesting">Source Code on GitHub</Link>
 - <Link href="https://preprod.cardanoscan.io/transaction/556f2bfcd447e146509996343178c046b1b9ad4ac091a7a32f85ae206345e925">Example Deposit Transaction</Link>
 - <Link href="https://preprod.cardanoscan.io/transaction/13d6b2258680bbdf08f50a3bbc03e7ed674f5614844ce773fc191c9582282b04">Example Withdrawal Transaction</Link>
-- <Link href="/apis/txbuilder">MeshTxBuilder API Reference</Link>
+- <Link href="/apis/txbuilder">TxBuilder API Reference</Link>

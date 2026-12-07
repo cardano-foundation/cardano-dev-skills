@@ -18,7 +18,9 @@ import { HowToSchema } from "@/components/seo";
   ]}
 />
 
-## Overview
+To fix `Buffer is not defined` and similar errors when using Mesh in a browser app, install browser polyfills for the Node.js modules Mesh uses (`buffer`, `process`, `stream`, `crypto`) and configure your bundler to use them, for example with `node-polyfill-webpack-plugin` in Next.js or `rollup-plugin-polyfill-node` in Vite. The sections below give the configuration for each framework.
+
+## Why do these errors happen?
 
 When building Cardano dApps for the browser, you may encounter errors like `Buffer is not defined`. This happens because Mesh SDK uses Node.js APIs that are not available in browsers by default.
 
@@ -56,7 +58,7 @@ Install the common polyfills:
 npm install buffer process stream-browserify crypto-browserify --save
 ```
 
-## Framework-Specific Solutions
+## How do I configure polyfills for my framework?
 
 ### Next.js
 

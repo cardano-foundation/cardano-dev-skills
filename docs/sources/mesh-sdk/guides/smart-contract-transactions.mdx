@@ -107,7 +107,7 @@ function createListingDatum(
 Send the NFT to the script address with the listing datum:
 
 ```typescript
-import { MeshTxBuilder, KoiosProvider, resolvePaymentKeyHash } from "@meshsdk/core";
+import { TxBuilder, KoiosProvider, output, resolvePaymentKeyHash } from "@meshsdk/core";
 import { useWallet } from "@meshsdk/react";
 
 async function listNFT(
@@ -118,8 +118,6 @@ async function listNFT(
   const provider = new KoiosProvider("preprod");
   const { wallet } = useWallet();
 
-  const utxos = await wallet.getUtxos();
-  const changeAddress = await wallet.getChangeAddress();
   const sellerAddress = (await wallet.getUsedAddresses())[0];
 
   // Create the listing datum
@@ -132,21 +130,23 @@ async function listNFT(
 
   const assetUnit = policyId + assetName;
 
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  const unsignedTx = await txBuilder
+  const built = await builder.build(
     // Send NFT to script with datum
-    .txOut(scriptAddress, [{ unit: assetUnit, quantity: "1" }])
-    .txOutDatumHashValue(datum)
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+    output({
+      address: scriptAddress,
+      value: { [assetUnit]: 1n },
+      datum: { type: "hash", data: datum },
+    }),
+    { payer: wallet }, // the wallet pays and gets the change
+  );
 
-  const signedTx = await wallet.signTx(unsignedTx);
-  const txHash = await wallet.submitTx(signedTx);
+  await built.sign();
+  await built.submit({ submitter: wallet });
 
-  console.log("Listed NFT:", txHash);
-  return txHash;
+  console.log("Listed NFT:", built.txHash);
+  return built.txHash;
 }
 ```
 
@@ -192,6 +192,8 @@ async function findListingUtxo(
 Only the seller can cancel. Use redeemer alternative 1:
 
 ```typescript
+import { guard, spend } from "@meshsdk/core";
+
 async function cancelListing(
   policyId: string,
   assetName: string,
@@ -200,10 +202,7 @@ async function cancelListing(
   const provider = new KoiosProvider("preprod");
   const { wallet } = useWallet();
 
-  const utxos = await wallet.getUtxos();
-  const changeAddress = await wallet.getChangeAddress();
   const sellerAddress = (await wallet.getUsedAddresses())[0];
-  const collateral = await wallet.getCollateral();
 
   // Recreate the original datum
   const datum = createListingDatum(
@@ -219,33 +218,29 @@ async function cancelListing(
   // Cancel redeemer (alternative 1)
   const redeemer: Data = { alternative: 1, fields: [] };
 
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  const unsignedTx = await txBuilder
-    .spendingPlutusScriptV2()
-    .txIn(listingUtxo.input.txHash, listingUtxo.input.outputIndex)
-    .txInDatumValue(datum)
-    .txInRedeemerValue(redeemer)
-    .txInScript(script.code)
-    // Return NFT to seller
-    .txOut(sellerAddress, listingUtxo.output.amount)
-    // Seller must sign
-    .requiredSignerHash(resolvePaymentKeyHash(sellerAddress))
-    .txInCollateral(
-      collateral[0].input.txHash,
-      collateral[0].input.outputIndex,
-      collateral[0].output.amount,
-      collateral[0].output.address
-    )
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    [
+      spend.plutus({
+        utxo: listingUtxo,
+        script,
+        datum: { data: datum }, // the listing holds only the datum's hash
+        redeemer: { data: redeemer },
+      }),
+      // Return NFT to seller
+      output({ address: sellerAddress, value: listingUtxo.output.amount }),
+      // Seller must sign
+      guard.pubKey({ keyHash: resolvePaymentKeyHash(sellerAddress) }),
+    ],
+    { payer: wallet }, // collateral comes from the wallet's UTxOs
+  );
 
-  const signedTx = await wallet.signTx(unsignedTx, true);
-  const txHash = await wallet.submitTx(signedTx);
+  await built.sign(); // partial signing is the default
+  await built.submit({ submitter: wallet });
 
-  console.log("Cancelled listing:", txHash);
-  return txHash;
+  console.log("Cancelled listing:", built.txHash);
+  return built.txHash;
 }
 ```
 
@@ -265,10 +260,7 @@ async function purchaseNFT(
   const provider = new KoiosProvider("preprod");
   const { wallet } = useWallet();
 
-  const utxos = await wallet.getUtxos();
-  const changeAddress = await wallet.getChangeAddress();
   const buyerAddress = (await wallet.getUsedAddresses())[0];
-  const collateral = await wallet.getCollateral();
 
   // Reconstruct the listing datum
   const datum = createListingDatum(
@@ -284,35 +276,31 @@ async function purchaseNFT(
   // Buy redeemer (alternative 0)
   const redeemer: Data = { alternative: 0, fields: [] };
 
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  const unsignedTx = await txBuilder
-    .spendingPlutusScriptV2()
-    .txIn(listingUtxo.input.txHash, listingUtxo.input.outputIndex)
-    .txInDatumValue(datum)
-    .txInRedeemerValue(redeemer)
-    .txInScript(script.code)
-    // Send NFT to buyer
-    .txOut(buyerAddress, [{ unit: assetUnit, quantity: "1" }])
-    // Pay seller
-    .txOut(sellerAddress, [{ unit: "lovelace", quantity: priceLovelace }])
-    // Buyer must sign
-    .requiredSignerHash(resolvePaymentKeyHash(buyerAddress))
-    .txInCollateral(
-      collateral[0].input.txHash,
-      collateral[0].input.outputIndex,
-      collateral[0].output.amount,
-      collateral[0].output.address
-    )
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    [
+      spend.plutus({
+        utxo: listingUtxo,
+        script,
+        datum: { data: datum },
+        redeemer: { data: redeemer },
+      }),
+      // Send NFT to buyer
+      output({ address: buyerAddress, value: { [assetUnit]: 1n } }),
+      // Pay seller
+      output({ address: sellerAddress, value: { lovelace: BigInt(priceLovelace) } }),
+      // Buyer must sign
+      guard.pubKey({ keyHash: resolvePaymentKeyHash(buyerAddress) }),
+    ],
+    { payer: wallet }, // the buyer's wallet pays the price and the fee, and puts up the collateral
+  );
 
-  const signedTx = await wallet.signTx(unsignedTx, true);
-  const txHash = await wallet.submitTx(signedTx);
+  await built.sign();
+  await built.submit({ submitter: wallet });
 
-  console.log("Purchased NFT:", txHash);
-  return txHash;
+  console.log("Purchased NFT:", built.txHash);
+  return built.txHash;
 }
 ```
 
@@ -332,10 +320,7 @@ async function updateListingPrice(
   const provider = new KoiosProvider("preprod");
   const { wallet } = useWallet();
 
-  const utxos = await wallet.getUtxos();
-  const changeAddress = await wallet.getChangeAddress();
   const sellerAddress = (await wallet.getUsedAddresses())[0];
-  const collateral = await wallet.getCollateral();
 
   // Current listing datum
   const currentDatum = createListingDatum(
@@ -359,33 +344,32 @@ async function updateListingPrice(
   // Update uses cancel redeemer (alternative 1)
   const redeemer: Data = { alternative: 1, fields: [] };
 
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  const unsignedTx = await txBuilder
-    .spendingPlutusScriptV2()
-    .txIn(listingUtxo.input.txHash, listingUtxo.input.outputIndex)
-    .txInDatumValue(currentDatum)
-    .txInRedeemerValue(redeemer)
-    .txInScript(script.code)
-    // Re-list at script with new datum
-    .txOut(scriptAddress, [{ unit: assetUnit, quantity: "1" }])
-    .txOutDatumHashValue(newDatum)
-    .requiredSignerHash(resolvePaymentKeyHash(sellerAddress))
-    .txInCollateral(
-      collateral[0].input.txHash,
-      collateral[0].input.outputIndex,
-      collateral[0].output.amount,
-      collateral[0].output.address
-    )
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    [
+      spend.plutus({
+        utxo: listingUtxo,
+        script,
+        datum: { data: currentDatum },
+        redeemer: { data: redeemer },
+      }),
+      // Re-list at script with new datum
+      output({
+        address: scriptAddress,
+        value: { [assetUnit]: 1n },
+        datum: { type: "hash", data: newDatum },
+      }),
+      guard.pubKey({ keyHash: resolvePaymentKeyHash(sellerAddress) }),
+    ],
+    { payer: wallet },
+  );
 
-  const signedTx = await wallet.signTx(unsignedTx, true);
-  const txHash = await wallet.submitTx(signedTx);
+  await built.sign();
+  await built.submit({ submitter: wallet });
 
-  console.log("Updated listing price:", txHash);
-  return txHash;
+  console.log("Updated listing price:", built.txHash);
+  return built.txHash;
 }
 ```
 
@@ -395,11 +379,11 @@ async function updateListingPrice(
 
 Here is a complete React component with all marketplace actions:
 
-```typescript
+```tsx
 import { useState } from "react";
 import { CardanoWallet, useWallet } from "@meshsdk/react";
 import {
-  MeshTxBuilder,
+  TxBuilder,
   KoiosProvider,
   resolvePaymentKeyHash,
   resolveDataHash,
@@ -466,14 +450,20 @@ export default function Marketplace() {
 
 ### Collateral required error
 
-**Cause:** No collateral set in the wallet.
+**Cause:** The wallet holds no UTxO that can be put up as collateral, so `build()` throws `INSUFFICIENT_COLLATERAL`.
 
-**Solution:** Enable collateral in wallet settings. Most wallets require at least 5 ADA:
+**Solution:** The builder picks collateral from the wallet's UTxOs, ADA-only ones first, and asks the wallet for its collateral when they do not cover it. Keep an ADA-only UTxO of at least 5 ADA in the wallet, or enable collateral in wallet settings:
 
 ```typescript
-const collateral = await wallet.getCollateral();
-if (collateral.length === 0) {
-  throw new Error("Please set collateral in your wallet");
+import { TxError } from "@meshsdk/core";
+
+try {
+  await builder.build(parts, { payer: wallet });
+} catch (error) {
+  if (TxError.is(error, "INSUFFICIENT_COLLATERAL")) {
+    throw new Error("Please add 5 ADA to your wallet, or set collateral in it");
+  }
+  throw error;
 }
 ```
 
@@ -481,7 +471,7 @@ if (collateral.length === 0) {
 
 **Cause:** The signer does not match the datum's seller address.
 
-**Solution:** Ensure `requiredSignerHash` matches the original seller for cancel/update operations.
+**Solution:** Ensure `guard.pubKey` names the original seller's key for cancel/update operations.
 
 ## References
 

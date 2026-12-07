@@ -7,7 +7,8 @@ hand ([overview §6.4](../verification-overview.md#64-lean-manual)).
 
 Status: the types are built. `LeanTypes` is in `scalus.verify.lean`; the linear vesting example
 has its types in `scalus-examples/jvm/src/test/lean/LinearVesting/LinearVesting/Generated/Types.lean`.
-"What comes next" is proposed.
+"What comes next" is proposed, but for the ledger's validity in a check, which is built, and a
+check over a library's type, which is built for a script context.
 
 ## Why
 
@@ -137,6 +138,15 @@ The vesting example writes its types from a test without Lean,
 the file is not what the Scala types give, the test writes it and fails once, and the file is
 committed with the change. There is no sbt task for it yet ("What comes next").
 
+Scalus's Lean library has the ledger's types too, `ScalusProofs.Generated.Types`, the script
+context of version 3 and what it is made of, written so by `LedgerTypesTest` (2026-12-02). With
+what is proved of them (`ScalusProofs.Proofs.Encoding`, below) they are of the library's second
+library, `ScalusProofsProofs`, as a workspace's generated modules and proofs by hand are of
+`<Package>Proofs`: no check imports them, so the default target and the hash every kept result
+rests on leave them out, and a change of the ledger's Scala types breaks no check. A workspace that
+requires the library imports them by name, and `leanBuild` and the Lean-Proofs workflow build
+them.
+
 ## The ledger's types: Scalus's own, or a library's
 
 IOG's CardanoLedgerApiBlaster has the ledger's types in Lean: a script context of each Plutus
@@ -183,14 +193,35 @@ What it costs, and why it is not the default:
   pinned here is not tried. A new package in the manifest makes every kept result of the
   workspace stale once.
 - **That the encodings agree is to be checked**, as `LeanTypesTest` checks the written types: for
-  the `Data` of sample contexts, and better as a lemma. `of` takes the codec as said.
+  the `Data` of sample contexts, and better as a lemma. `of` takes the codec as said. The lemma is
+  proved for the types of a transaction's inputs (`ScalusProofs.Proofs.Encoding`, 2026-12-02).
+  Of each:
+  - `toClab` maps Scalus's value to the library's, and the two encode it alike
+    (`T.toData_toClab : IsData.toData x.toClab = T.toData x`);
+  - Scalus reads exactly the encodings of the values `toClab` gives
+    (`T.fromData_clab_iff : T.fromData (IsData.toData c) = some x ↔ c = x.toClab`);
+  - Scalus reads a `Data` only as the value it encodes
+    (`T.fromData_eq_some : T.fromData d = some x ↔ d = x.toData`), so a `Data` Scalus's code reads
+    as `x` is the library's encoding of `x.toClab`, with no premise of the ledger's.
+
+  The list of inputs has its own shapes, as Scalus encodes a list as the list of its items'
+  `Data`: `List_TxInInfo.toData_toClab : IsData.toData (xs.map TxInInfo.toClab) =
+  Data.List (List_TxInInfo.toData xs)`, and `List_TxInInfo.fromData_clab_iff` is of
+  `cs.map IsData.toData`, which the library's encoding of a list of inputs is
+  (`inputsToListData`). The library keeps a `Value` as its `Data` pairs, so Scalus reads fewer of
+  its values: those whose pairs are a map of maps of bytes to integers. The converse is narrower
+  than the lemma: a fact proved of Scalus's values, as of those that meet `wellFormed`, is of the
+  library's values that Scalus reads, and says nothing of the others.
 - **A selection in a statement needs the library's names.** A statement written in Scala selects
   `ctx.txInfo.inputs`; rendered over the library's type it has to select
   `ctx.scriptContextTxInfo.txInfoInputs`, by a table of names that someone keeps.
 
-The binding is built and tested with a stand-in type; CardanoLedgerApiBlaster is not required by
-any workspace of `scalus.verify` yet. It belongs with the export to the Universal Annotation
-Language ("What comes next"), whose consumers have that library.
+The binding is built and tested with a stand-in type. CardanoLedgerApiBlaster is required by
+Scalus's Lean library now, for the ledger's validity in a check ("What comes next", item 3), and
+`LeanPredicateTest` checks that it reads the `Data` Scalus gives a script context as the same
+context, and encodes it back the same, of sample contexts. Binding the generated types to its
+types belongs with the export to the Universal Annotation Language, whose consumers have that
+library.
 
 ## Tests
 
@@ -216,26 +247,40 @@ Language ("What comes next"), whose consumers have that library.
    predicate and one over the typed variable are the same statement. Proposed.
 2. **Statements over the types.** A statement is written into the workspace as a Lean module
    ([statements as Lean modules](lean-export.md)), over the variables the tactic quantifies:
-   fields and `Data`, not yet the types here. A statement over a typed variable passes `toData x`
-   to its programs, with `wellFormed x` as a premise. Proposed.
-3. **The ledger's validity in a check.** `UplcBlaster`'s check restricts a context variable `x0`
-   to the encodings of its type only. A statement of valid contexts would add the library's
-   predicate as a premise of the check, `match IsData.fromData x0 with | some c =>
-   validSpendingContext c | none => false` (`validMintingContext` and the others alike), so that
-   Lean's counterexamples are transactions the ledger accepts and a statement may rest on what
-   only a valid context has, as the balance of the transaction. It needs:
-   - CardanoLedgerApiBlaster in the workspace the check runs in. It builds against the revisions
-     of Blaster and PlutusCore pinned there (2026-11-11), and Blaster translates all of
-     `validSpendingContext` as a premise of such a check: the one pinned before, 6c27ff9, did not
-     translate its `isBalanced`, whose `merge` recurses on two lists. A check that holds took 35 s
-     with it; one Lean refutes without it did not finish in 15 minutes with it, as the solver has
-     to build a balanced transaction;
-   - a quantifier, or an option of `forAllData`, that says the contexts are valid. Its premise is
-     a Lean predicate beside the type's, not a program Lean runs, so no budget cuts it;
-   - the replay of a counterexample to check validity too, so that a context the premise
-     excludes is not reported as a refutation: by Lean's predicate evaluated on the values, as
-     Lean evaluates a closed statement, or by one written in Scala, which is then a second
-     reading of the ledger's rules to keep in agreement.
+   fields and `Data`, and a Lean type where the tactic's mapping prefers one that exists. A
+   statement over a typed variable passes `toData x` to its programs. Built for a type a library
+   has, a script context as CardanoLedgerApi's (`VariableMapping.Choice.LeanType`,
+   [A mapping the tactic prefers](uplc-blaster.md#a-mapping-the-tactic-prefers)), without a
+   premise, as the Lean type says the values; HTLC's suite is so. The types written here are not
+   yet types a check has: a check would import the workspace's generated module, and pass
+   `T.toData x` with `T.wellFormed x` as a premise. Proposed.
+3. **The ledger's validity in a check.** Built, as `Props.isValid(ctx)`, a premise of a statement
+   rather than a quantifier: `Prop.Satisfies` of `ScalusProofs.Ledger.validScriptContextV3`, which
+   is `match IsData.fromData d with | some c => validScriptContext c | none => false` over
+   CardanoLedgerApi's V3 context ([Lean predicates](uplc-blaster.md#lean-predicates-the-ledgers-validity)).
+   Lean's counterexamples are then transactions the ledger accepts, and a statement may rest on
+   what only a valid context has, as the balance of the transaction.
+   - CardanoLedgerApiBlaster is in the library's workspace, at `3dd048e`, built against the
+     revisions of Blaster and PlutusCore pinned there. Blaster translates all of
+     `validScriptContext` as a premise: the one pinned before, 6c27ff9, did not translate its
+     `isBalanced`, whose `merge` recurses on two lists.
+   - The premise is a Lean predicate beside the type's, not a program Lean runs, so no budget
+     cuts it.
+   - The replay of a counterexample has Lean evaluate it on the values, as Lean evaluates a
+     closed statement, so that a context the premise excludes is not reported as a refutation.
+     No second reading of the ledger's rules in Scala is kept.
+   - `validScriptContext` is of any purpose; the purpose is the statement's other premise, as
+     `isSpending(ctx)`. The predicates of one purpose (`validSpendingContext`, …) and those of
+     Plutus V1 and V2, over a datum and a redeemer apart, are not bound yet.
 
    Validity bounds no list: the signatories are ascending, of any number. A statement that walks
-   a list still needs its limits (`forAllDataLimited`). Proposed.
+   a list still needs its limits (`forAllDataLimited`).
+4. **The encodings agree, of the whole script context.** `ScalusProofs.Proofs.Encoding` proves it
+   of the types of a transaction's inputs, the path of `findOwnInput`. The rest of `TxInfo`'s
+   fields (certificates, withdrawals, the validity range, redeemers, votes and proposals) and
+   `ScriptInfo` come next, and then the context itself: what CardanoLedgerApi proves of a valid
+   context holds of the `Data` Scalus's code reads. Proposed.
+5. **A workspace's ledger types are the library's.** A workspace still writes its own copy of the
+   ledger's types (vesting's `Types.lean` has a `ScriptContext` of its own), over which the
+   library's lemmas do not apply. Bound to the library's (`LeanTypes.of(types, bound)`, with a
+   codec for each ledger type), it writes its contract's types alone. Proposed.

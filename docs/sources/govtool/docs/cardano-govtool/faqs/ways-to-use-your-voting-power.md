@@ -1,3 +1,7 @@
+---
+description: "Every ada holder has voting power in Cardano governance: delegate it to a DRep, abstain, signal no confidence, or vote yourself as a DRep or Direct Voter."
+---
+
 # Ways to use your Voting Power
 
 Using your voting power allows you to participate in Cardano Governance.

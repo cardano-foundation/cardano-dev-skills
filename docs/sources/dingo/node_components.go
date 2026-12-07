@@ -23,6 +23,8 @@ import (
 	"github.com/blinklabs-io/dingo/config/cardano"
 	"github.com/blinklabs-io/dingo/connmanager"
 	"github.com/blinklabs-io/dingo/database"
+	"github.com/blinklabs-io/dingo/database/ledgerdb"
+	"github.com/blinklabs-io/dingo/database/ledgerdb/dbadapter"
 	"github.com/blinklabs-io/dingo/database/models"
 	"github.com/blinklabs-io/dingo/event"
 	"github.com/blinklabs-io/dingo/internal/dblifecycle"
@@ -42,6 +44,7 @@ func (n *Node) databaseConfig() *database.Config {
 		Logger:               n.config.logger,
 		PromRegistry:         n.config.promRegistry,
 		StorageMode:          string(n.config.storageMode),
+		IndexerLayout:        n.indexerLayout(),
 		Network:              n.config.network,
 		NetworkMagic:         n.config.networkMagic,
 		StartEra:             string(n.config.startEra),
@@ -59,6 +62,7 @@ func (n *Node) databaseConfig() *database.Config {
 		AlonzoLovelacePerUtxoWord: cardano.AlonzoLovelacePerUtxoWord(
 			n.config.cardanoNodeConfig, "", n.config.network,
 		),
+		Immutable: n.immutableConfig(),
 	}
 }
 
@@ -129,20 +133,147 @@ func (n *Node) newPeerGovernor() *peergov.PeerGovernor {
 }
 
 func (n *Node) newHistoryExpiryPruner() *historyexpiry.Pruner {
+	return historyexpiry.NewPruner(n.newHistoryExpiryPrunerConfig(
+		n.storageFeatureBackfill.Load(),
+	))
+}
+
+func (n *Node) newHistoryExpiryPrunerConfig(
+	backfill *storageFeatureBackfill,
+) historyexpiry.PrunerConfig {
 	prunerFreq := n.config.historyExpiry.Frequency
 	if prunerFreq <= 0 {
 		prunerFreq = time.Hour
 	}
-	return historyexpiry.NewPruner(historyexpiry.PrunerConfig{
+	return historyexpiry.PrunerConfig{
 		LedgerState: n.ledgerState,
 		DB:          n.db,
 		Logger:      n.config.logger,
 		Frequency:   prunerFreq,
-	})
+		Ceiling: func(ctx context.Context) (uint64, bool, error) {
+			return n.historyExpiryCeilingWithManager(ctx, backfill)
+		},
+		Held: n.historyExpiryHeld,
+		ExpireGuard: func(
+			ctx context.Context, slot uint64, hash []byte,
+		) (func(), error) {
+			return n.storageFeatureExpiryGuardWithManager(
+				ctx, slot, hash, backfill,
+			)
+		},
+		BeforeExpire: func(
+			ctx context.Context, slot uint64, hash []byte,
+		) error {
+			return n.prepareIndexerBlockExpiryWithManager(
+				ctx, slot, hash, backfill,
+			)
+		},
+	}
+}
+
+// prepareIndexerBlockExpiryWithManager prepares every derived store before the
+// retained block it depends on is removed. The IndexerDB relocates live
+// payloads; plugin SDK feature indexes reset and rebuild from the new retained
+// history floor.
+func (n *Node) prepareIndexerBlockExpiryWithManager(
+	ctx context.Context,
+	slot uint64,
+	hash []byte,
+	backfill *storageFeatureBackfill,
+) error {
+	if n.indexerDB != nil {
+		return n.indexerDB.PrepareBlockExpiry(ctx, slot, hash)
+	}
+	if backfill != nil {
+		return backfill.prepareBlockExpiry(ctx, slot, hash)
+	}
+	if n.storageFeatureEnabled(plugin.StorageFeatureDatumIndex) ||
+		n.storageFeatureEnabled(plugin.StorageFeatureTxHistoryBackfill) {
+		return errors.New("storage feature backfill is not running")
+	}
+	return nil
+}
+
+// storageFeatureExpiryGuardWithManager keeps the feature worker from reading
+// or committing a block between its synchronous reset and physical expiry.
+func (n *Node) storageFeatureExpiryGuardWithManager(
+	_ context.Context,
+	_ uint64,
+	_ []byte,
+	backfill *storageFeatureBackfill,
+) (func(), error) {
+	if n.indexerDB != nil {
+		return nil, nil
+	}
+	m := backfill
+	if m == nil {
+		if n.storageFeatureEnabled(plugin.StorageFeatureDatumIndex) ||
+			n.storageFeatureEnabled(plugin.StorageFeatureTxHistoryBackfill) {
+			return nil, errors.New("storage feature backfill is not running")
+		}
+		return nil, nil
+	}
+	m.expiryMu.Lock()
+	return m.expiryMu.Unlock, nil
+}
+
+// historyExpiryHeld keeps a block while a payload column of the IndexerDB that
+// is still in use names its bytes, or that a Midnight rollback could still
+// read; see Database.BlockHoldsActivePayloads. Without an IndexerDB no column
+// names a block.
+func (n *Node) historyExpiryHeld(
+	ctx context.Context,
+	slot uint64,
+	hash []byte,
+) (bool, error) {
+	if n.indexerDB == nil || n.ledgerState == nil {
+		return false, nil
+	}
+	return n.indexerDB.BlockHoldsActivePayloads(
+		ctx, slot, hash, n.ledgerState.CurrentEpoch(),
+	)
+}
+
+// historyExpiryCeilingWithManager keeps history expiry behind every
+// derived-store writer that reads block bodies from the consensus store. It
+// expires nothing an IndexerDB or plugin SDK feature backfill has not durably
+// indexed.
+func (n *Node) historyExpiryCeilingWithManager(
+	_ context.Context,
+	backfill *storageFeatureBackfill,
+) (uint64, bool, error) {
+	ceiling := ^uint64(0)
+	store := n.indexerStore
+	if store != nil {
+		tip, err := store.Tip(nil)
+		if err != nil {
+			return 0, false, err
+		}
+		if tip.IsZero() || tip.Slot == 0 {
+			return 0, false, nil
+		}
+		ceiling = min(ceiling, tip.Slot-1)
+	}
+	if n.indexerDB != nil {
+		return ceiling, true, nil
+	}
+	m := backfill
+	if m == nil {
+		if n.storageFeatureEnabled(plugin.StorageFeatureDatumIndex) ||
+			n.storageFeatureEnabled(plugin.StorageFeatureTxHistoryBackfill) {
+			return 0, false, nil
+		}
+		return ceiling, true, nil
+	}
+	featureCeiling, ok, err := m.expiryCeiling()
+	if err != nil || !ok {
+		return 0, ok, err
+	}
+	return min(ceiling, featureCeiling), true, nil
 }
 
 func (n *Node) newDatabaseLifecycleManager() *dblifecycle.Manager {
-	return dblifecycle.NewManager(
+	mgr := dblifecycle.NewManager(
 		n.db,
 		n.eventBus,
 		n.config.databaseLifecycle,
@@ -151,14 +282,28 @@ func (n *Node) newDatabaseLifecycleManager() *dblifecycle.Manager {
 		n.destinationRegistry,
 		n.config.logger,
 	)
+	mgr.SetUtxoSetSource(n.utxoSetBackuper)
+	mgr.SetIndexerPayloadSource(n.indexerPayloadSource())
+	return mgr
 }
 
 func (n *Node) midnightServerConfig() midnightserver.Config {
+	store := n.indexerStore
+	midnightDB := midnightserver.NewBoundedDatabase(
+		midnightserver.NewDatabase(n.indexerDB),
+		func(context.Context) (uint64, uint64, bool, error) {
+			tip, err := store.Tip(nil)
+			if err != nil {
+				return 0, 0, false, err
+			}
+			return tip.Slot, tip.BlockNumber, !tip.IsZero(), nil
+		},
+	)
 	return midnightserver.Config{
 		Logger:   n.config.logger,
-		Metadata: n.db.Metadata(),
+		Metadata: n.indexerDB.Metadata(),
 		BlockNumberByHash: func(ctx context.Context, hash []byte) (uint64, bool, error) {
-			block, err := database.BlockByHash(ctx, n.db, hash)
+			block, err := midnightDB.BlockByHash(ctx, hash)
 			if err != nil {
 				if errors.Is(err, models.ErrBlockNotFound) {
 					return 0, false, nil
@@ -174,7 +319,7 @@ func (n *Node) midnightServerConfig() midnightserver.Config {
 		TLSKeyFilePath:    n.config.tlsKeyFilePath,
 		ReflectionEnabled: n.config.midnight.ReflectionEnabled,
 		ShutdownTimeout:   n.config.shutdownTimeout,
-		Database:          midnightserver.NewDatabase(n.db),
+		Database:          midnightDB,
 		SlotTimer:         n.ledgerState,
 		PromRegistry:      n.config.promRegistry,
 	}
@@ -183,7 +328,7 @@ func (n *Node) midnightServerConfig() midnightserver.Config {
 func (n *Node) offchainMetadataConfig() offchainmetadata.Config {
 	return offchainmetadata.Config{
 		Logger:                n.config.logger,
-		Store:                 n.db.Metadata(),
+		Store:                 n.apiDatabase().Metadata(),
 		HTTPClient:            n.config.offchainMetadata.HTTPClient,
 		Interval:              n.config.offchainMetadata.Interval,
 		RequestTimeout:        n.config.offchainMetadata.RequestTimeout,
@@ -196,8 +341,14 @@ func (n *Node) offchainMetadataConfig() offchainmetadata.Config {
 }
 
 func (n *Node) configureSnapshotManager() error {
+	// The snapshot manager writes through the ledger's LedgerDB, so a live
+	// UTxO set that keeps epoch state gets its snapshot rows too.
+	var ldb ledgerdb.LedgerDB = dbadapter.New(n.db)
+	if n.ledgerState != nil {
+		ldb = n.ledgerState.LedgerDB()
+	}
 	n.snapshotMgr = snapshot.NewManager(
-		n.db,
+		ldb,
 		n.eventBus,
 		n.config.logger,
 	)
@@ -210,16 +361,6 @@ func (n *Node) configureSnapshotManager() error {
 		return fmt.Errorf("configuring snapshot manager: %w", err)
 	}
 	n.snapshotMgr.SetPromRegistry(n.config.promRegistry)
-	// When the Koios parity observer is enabled, retain reward_account_output
-	// without bound in CORE storage mode too: the observer only
-	// validates a closed epoch after fetching and comparing against Koios over
-	// the network, which can fall arbitrarily far behind chain progression
-	// during a from-genesis or catch-up sync, well past the fixed 4-epoch
-	// window cleanupOldSnapshots otherwise prunes reward_account_output to.
-	// Configure this before capture or startup locks the settings.
-	n.snapshotMgr.SetRewardAccountOutputRetentionUnbounded(
-		n.config.koiosParity.Enabled,
-	)
 	// Prune pool snapshots through the deferred-header retention guard, so a
 	// snapshot a queued/deferred header still needs for leader validation is
 	// never pruned out from under it and misread as pool absence, and the
@@ -230,18 +371,18 @@ func (n *Node) configureSnapshotManager() error {
 	)
 	// Wire the authoritative epoch-boundary capture before block sync begins so
 	// each epoch rollover stages its mark snapshot atomically at the SNAP point.
-	// Set before CaptureGenesisSnapshot/sync; a nil hook (never set) would leave
-	// only the event-driven fallback capture.
+	// Set before CaptureGenesisSnapshot/sync; with a nil hook (never set) no
+	// mark snapshot is captured.
 	// The stake read runs at the SNAP point (after MIR and before POOLREAP/
 	// enactment) and the row write at the end of the rollover, both inside the
 	// same transaction.
 	n.ledgerState.SetEpochBoundarySnapshotStakeHook(
-		func(txn *database.Txn, evt event.EpochTransitionEvent) error {
+		func(txn ledgerdb.Txn, evt event.EpochTransitionEvent) error {
 			return n.snapshotMgr.ComputeEpochBoundarySnapshot(n.ctx, txn, evt)
 		},
 	)
 	n.ledgerState.SetEpochBoundarySnapshotHook(
-		func(txn *database.Txn, evt event.EpochTransitionEvent) error {
+		func(txn ledgerdb.Txn, evt event.EpochTransitionEvent) error {
 			return n.snapshotMgr.CaptureEpochBoundarySnapshot(n.ctx, txn, evt)
 		},
 	)
@@ -253,11 +394,25 @@ func (n *Node) configureSnapshotManager() error {
 	// SPO stake for every SPO-gated action at every boundary.
 	n.ledgerState.SetCurrentBoundarySPOStakeHook(
 		func(
-			txn *database.Txn,
+			txn ledgerdb.Txn,
 			evt event.EpochTransitionEvent,
 			incomingEraID uint,
 		) ([]*models.PoolStakeSnapshot, error) {
 			return n.snapshotMgr.CurrentBoundarySPOStakeRows(
+				n.ctx, txn, evt, incomingEraID,
+			)
+		},
+	)
+	// A fork candidate's validation ratifies in its own rolled-back
+	// transaction, which must not touch the snapshot manager's shared
+	// pending boundary.
+	n.ledgerState.SetValidationBoundarySPOStakeHook(
+		func(
+			txn ledgerdb.Txn,
+			evt event.EpochTransitionEvent,
+			incomingEraID uint,
+		) ([]*models.PoolStakeSnapshot, error) {
+			return n.snapshotMgr.ValidationBoundarySPOStakeRows(
 				n.ctx, txn, evt, incomingEraID,
 			)
 		},

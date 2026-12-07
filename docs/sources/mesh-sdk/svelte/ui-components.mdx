@@ -107,7 +107,7 @@ A global state object that tracks wallet connection status. All properties are S
 |----------|------|-------------|
 | `wallet` | `BrowserWallet \| null` | The connected <Link href="/apis/wallets/browserwallet">BrowserWallet</Link> instance |
 | `connected` | `boolean` | `true` when a wallet is connected |
-| `name` | `string` | Name of the connected wallet (e.g., "Nami", "Eternl") |
+| `name` | `string` | Name of the connected wallet (e.g., "Eternl", "Lace") |
 | `connecting` | `boolean` | `true` while connection is in progress |
 
 ### Usage Example
@@ -169,7 +169,12 @@ A full implementation showing conditional rendering based on wallet state.
 ```svelte
 <script lang="ts">
   import { CardanoWallet, BrowserWalletState } from "@meshsdk/svelte";
-  import { MeshTxBuilder } from "@meshsdk/core";
+  import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
+
+  const builder = new TxBuilder({
+    network: "preprod",
+    provider: new BlockfrostProvider("<YOUR_API_KEY>"),
+  });
 
   let address = $state("");
   let balance = $state("0");
@@ -206,21 +211,16 @@ A full implementation showing conditional rendering based on wallet state.
     const wallet = BrowserWalletState.wallet;
     if (!wallet) return;
 
-    // Build and sign a transaction
-    const utxos = await wallet.getUtxos();
-    const changeAddress = await wallet.getChangeAddress();
+    // Build and sign a transaction: the wallet pays and gets the change
+    const built = await builder.build(
+      output({ address: "addr_test1...", value: { lovelace: 5_000_000n } }),
+      { payer: wallet },
+    );
 
-    const txBuilder = new MeshTxBuilder();
-    const unsignedTx = await txBuilder
-      .txOut("addr_test1...", [{ unit: "lovelace", quantity: "5000000" }])
-      .changeAddress(changeAddress)
-      .selectUtxosFrom(utxos)
-      .complete();
+    await built.sign();
+    await built.submit({ submitter: wallet });
 
-    const signedTx = await wallet.signTx(unsignedTx);
-    const txHash = await wallet.submitTx(signedTx);
-
-    console.log("Transaction submitted:", txHash);
+    console.log("Transaction submitted:", built.txHash);
   }
 </script>
 
@@ -306,7 +306,7 @@ For advanced customization, reference the <Link href="https://github.com/MeshJS/
 
 ## Related Links
 
-- <Link href="/docs/svelte/getting-started">Getting Started</Link> - Installation and setup guide
+- <Link href="/svelte/getting-started">Getting Started</Link> - Installation and setup guide
 - <Link href="/apis/wallets/browserwallet">Browser Wallet API</Link> - Full CIP-30 method reference
-- <Link href="/apis/transaction">Transaction Builder</Link> - Build and submit transactions
+- <Link href="/apis/txbuilder">Transaction Builder</Link> - Build and submit transactions
 - <Link href="https://github.com/MeshJS/mesh/tree/main/packages/mesh-svelte">GitHub Repository</Link> - Source code and examples

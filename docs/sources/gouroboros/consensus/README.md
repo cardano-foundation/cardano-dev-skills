@@ -108,9 +108,24 @@ exclusive upper interval boundaries require no rational rounding or modulo.
 
 ### Chain Selection (`selection.go`)
 
+Set `PraosChainSelector.ProtocolMajor` from the active protocol parameters.
+Use `PreferCandidate(current, candidate)` to decide whether to switch chains.
+From Conway (protocol version 9), equal-height tips can win by VRF only when
+they are at most five slots apart. Earlier versions are unrestricted. The
+zero value retains the earlier behavior.
+
+Use `PreferredCandidate(current, candidates)` to choose from several tips.
+Every candidate is checked against the original current tip before ranking.
+The density-aware equivalents follow the same rule when density ties or the
+fork is shallow. `Compare` and `CompareWithDensity` remain ordering functions.
+The older `Preferred` methods only rank candidates and are deprecated for
+chain selection because they do not know the current tip.
+
 - `PraosChainSelector` - Implements Praos chain selection rules:
   1. Ordinary comparison (`Compare`): prefer longer chains (higher block
-     number); for equal length, prefer lower VRF output (tiebreaker)
+     number). At equal height and with the same issuer and slot, prefer the
+     higher opcert issue number. Otherwise break ties with the lower VRF
+     output.
   2. `IsDeepFork(fork, tipBlockNumber)` routes between the two regimes: a
      fork is deep when adopting it would roll back more than k *blocks*
      (k counts blocks, not slots)
@@ -120,21 +135,37 @@ exclusive upper interval boundaries require no rational rounding or modulo.
      window (3k/f slots after the fork point) regardless of total length;
      equal density falls through to the ordinary comparison
 
+  `ChainTip` implementations must provide `IssuerVkey()` and
+  `OpCertSequenceNumber()` from the tip header. The issuer is the cold
+  verification key. The sequence number is the opcert issue number, not
+  its KES start period or the ledger's recorded counter.
+
   Tips that implement the optional `WindowBlockCounter` interface get the
   canonical integer window metric; others fall back to `ChainTip.Density`.
 
 ### Block Validation (`validate.go`)
 
 - `HeaderValidator` - Validates block headers for consensus correctness
-- Validation checks:
-  1. Slot strictly increases from previous block
-  2. Block number is previous + 1
-  3. Previous hash matches
-  4. VRF proof is valid for the claimed slot
-  5. Issuer authorization satisfies either the finite E34 Praos predicate or
-     a configured Tachys schedule
-  6. KES period is within valid range
-  7. KES signature is valid
+- Validation checks, in the reference validator's order so that the first
+  error is the one it reports:
+  0. Required inputs: `Envelope` always, `Overlay` for TPraos; a missing
+     input is the only error returned
+  1. The envelope: block number is previous + 1, slot strictly increases,
+     previous hash matches, protocol version, header size and body size
+     within their limits; the first header (`PrevIsOrigin`) has block
+     number 0, any slot, and the genesis as its previous hash
+  2. CPraos: the KES side, then the VRF side; TPraos: the VRF side, then the
+     KES side
+  - KES side: KES period within the operational certificate's range,
+    operational certificate signature, KES signature, counter
+  - VRF side: VRF key matches the leader snapshot, TPraos nonce VRF proof,
+    leader VRF proof, then issuer authorization (the finite E34 Praos
+    predicate or a configured Tachys schedule), skipped when the VRF key or
+    leader proof failed
+  - TPraos overlay (decentralisation above 0): a non-active overlay slot
+    fails with `ErrNotActiveSlot` and skips the VRF side; an active overlay
+    slot checks the scheduled genesis delegate's cold key and VRF key and
+    both VRF proofs, with no issuer authorization
 - `ValidationError` - Detailed error types with context for debugging
 
 ### Network Configurations (`consensus.go`)

@@ -270,11 +270,12 @@ await provider.evaluateTx(tx: string, additionalUtxos?: UTxO[], additionalTxs?: 
 **Example:**
 
 ```tsx
-import { MeshTxBuilder } from "@meshsdk/core";
+import { TxBuilder } from "@meshsdk/core";
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  evaluator: provider,
+const builder = new TxBuilder({
+  network: "mainnet",
+  provider,
+  evaluator: provider, // scripts are evaluated on the Iagon Insight API, not locally
 });
 ```
 
@@ -313,7 +314,7 @@ provider.onTxConfirmed(txHash: string, callback: () => void, limit?: number): vo
 ## Complete Example
 
 ```tsx
-import { IagonInsightProvider, MeshTxBuilder, MeshWallet } from "@meshsdk/core";
+import { IagonInsightProvider, MeshWallet, output, TxBuilder } from "@meshsdk/core";
 
 const provider = new IagonInsightProvider("<YOUR_API_KEY>");
 
@@ -325,21 +326,21 @@ const wallet = new MeshWallet({
 });
 await wallet.init();
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
+const builder = new TxBuilder({
+  network: "mainnet",
+  provider,
   evaluator: provider,
 });
 
-const unsignedTx = await txBuilder
-  .txOut("addr1...", [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(await wallet.getChangeAddress())
-  .selectUtxosFrom(await wallet.getUtxos())
-  .complete();
+const built = await builder.build(
+  output({ address: "addr1...", value: { lovelace: 5_000_000n } }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx);
-const txHash = await provider.submitTx(signedTx);
+await built.sign();
+await built.submit();
 
-provider.onTxConfirmed(txHash, () => {
+provider.onTxConfirmed(built.txHash, () => {
   console.log("Transaction confirmed");
 });
 ```

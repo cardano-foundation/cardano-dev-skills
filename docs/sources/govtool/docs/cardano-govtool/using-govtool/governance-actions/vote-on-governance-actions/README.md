@@ -1,5 +1,5 @@
 ---
-description: Review and vote on active Governance Actions
+description: "How to vote on Cardano governance actions with GovTool as a DRep or Direct Voter: find live actions, review them, and vote Yes, No or Abstain."
 ---
 
 # Vote on Governance Actions

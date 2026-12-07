@@ -1,167 +1,139 @@
 ---
 title: "MCP Server"
-description: "Access Mesh documentation and get coding assistance directly in your editor"
+description: "Search and read the Mesh documentation from Claude Code, Cursor, VS Code, Claude Desktop and other AI tools through a remote MCP server. No API key."
 ---
-import Link from "fumadocs-core/link";
 
-The Mesh MCP (Model Context Protocol) server provides real-time access to Mesh documentation and AI-powered coding assistance directly in VS Code, Cursor, or Claude Desktop.
+The Mesh MCP (Model Context Protocol) server lets your AI assistant search and read the Mesh documentation while it writes code. It is a remote server at `https://meshjs.dev/mcp`: there is nothing to install, no API key and no model to choose.
 
 ## Overview
 
-MCP is an open protocol that connects AI assistants to external data sources. The Mesh MCP server gives your AI assistant:
+MCP is an open protocol that connects AI assistants to external tools and data. The Mesh server uses the Streamable HTTP transport and answers from the same pages you read on this site, so your assistant works from the current API instead of its training data.
 
-- Full access to Mesh SDK documentation
-- Context-aware code generation for Cardano transactions
-- Debugging assistance with Mesh-specific error handling
-- Up-to-date API reference without relying on training data
+It provides three tools:
 
-## Use Cases
-
-- **Code completion** - Get accurate Mesh method suggestions as you type
-- **Transaction building** - Generate complete transaction code from natural language
-- **Error debugging** - Paste errors and receive Mesh-specific solutions
-- **API exploration** - Ask about available methods and their parameters
+| Tool | What it does |
+|------|--------------|
+| `search_docs` | Full-text search over the docs. Takes a `query`, returns the best matching pages with their paths and matching sections |
+| `get_page` | Returns one page as markdown. Takes a `path` such as `/apis/txbuilder/basics`, or a full meshjs.dev URL |
+| `list_pages` | Lists every page with its path, title and description, optionally for one `section` such as `apis` or `react` |
 
 ## Quick Start
 
-### Cursor (One-Click Install)
-
-Click the button below to install Mesh MCP in Cursor:
-
-<a href="https://cursor.com/en-US/install-mcp?name=mesh-mcp&config=eyJuYW1lIjoibWVzaC1tY3Atc2VydmVyIiwiZW52Ijp7IkFQSV9LRVkiOiJ5b3VyLWFwaS1rZXkiLCJNT0RFTCI6InlvdXItcHJlZmVycmVkLW1vZGVsIn0sImNvbW1hbmQiOiJucHggLXkgbWVzaGpzLW1jcCJ9" className="dark:hidden inline-block" style={{ margin: 0, padding: 0, lineHeight: 0 }}>
-  <img src="https://cursor.com/deeplink/mcp-install-light.svg" alt="Add mesh-mcp MCP server to Cursor" style={{ height: '36px', margin: 0, padding: 0, display: 'block' }} />
-</a>
-<a href="https://cursor.com/en-US/install-mcp?name=mesh-mcp&config=eyJuYW1lIjoibWVzaC1tY3Atc2VydmVyIiwiZW52Ijp7IkFQSV9LRVkiOiJ5b3VyLWFwaS1rZXkiLCJNT0RFTCI6InlvdXItcHJlZmVycmVkLW1vZGVsIn0sImNvbW1hbmQiOiJucHggLXkgbWVzaGpzLW1jcCJ9" className="hidden dark:inline-block" style={{ margin: 0, padding: 0, lineHeight: 0 }}>
-  <img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Add mesh-mcp MCP server to Cursor" style={{ height: '36px', margin: 0, padding: 0, display: 'block' }} />
-</a>
-
-After clicking, configure your `API_KEY` and `MODEL` in Cursor's MCP settings.
-
-### Claude Desktop (CLI)
-
-If you have the `claude` CLI installed:
+### Claude Code
 
 ```bash
-claude mcp add-json mesh-mcp '{
-  "command": "npx",
-  "args": ["-y", "meshjs-mcp"],
-  "env": {
-    "API_KEY": "your-api-key",
-    "MODEL": "your-preferred-model"
-  }
-}'
+claude mcp add --transport http mesh https://meshjs.dev/mcp
 ```
 
-### VS Code / Manual Setup
+Add `--scope project` to share it with your team through `.mcp.json`, or `--scope user` to use it in every project. Run `/mcp` in Claude Code to check that it is connected.
 
-Add this configuration to your MCP server settings file:
+### Cursor
+
+Click the button to add the server to Cursor:
+
+<a href="https://cursor.com/en-US/install-mcp?name=mesh&config=eyJ1cmwiOiJodHRwczovL21lc2hqcy5kZXYvbWNwIn0=" className="dark:hidden inline-block" style={{ margin: 0, padding: 0, lineHeight: 0 }}>
+  <img src="https://cursor.com/deeplink/mcp-install-light.svg" alt="Add the Mesh MCP server to Cursor" style={{ height: '36px', margin: 0, padding: 0, display: 'block' }} />
+</a>
+<a href="https://cursor.com/en-US/install-mcp?name=mesh&config=eyJ1cmwiOiJodHRwczovL21lc2hqcy5kZXYvbWNwIn0=" className="hidden dark:inline-block" style={{ margin: 0, padding: 0, lineHeight: 0 }}>
+  <img src="https://cursor.com/deeplink/mcp-install-dark.svg" alt="Add the Mesh MCP server to Cursor" style={{ height: '36px', margin: 0, padding: 0, display: 'block' }} />
+</a>
+
+Or add it by hand to `.cursor/mcp.json` in your project, or `~/.cursor/mcp.json` for every project:
 
 ```json
 {
-  "servers": {
-    "mesh-mcp": {
-      "name": "mesh-mcp-server",
-      "command": "npx",
-      "args": ["-y", "meshjs-mcp"],
-      "env": {
-        "API_KEY": "your-api-key",
-        "MODEL": "your-preferred-model"
-      }
+  "mcpServers": {
+    "mesh": {
+      "url": "https://meshjs.dev/mcp"
     }
   }
 }
 ```
 
-## Configuration
-
-### Required Environment Variables
-
-| Variable | Description | Example |
-|----------|-------------|---------|
-| `API_KEY` | Your API key from OpenAI, Anthropic, or Google | `sk-...` or `your-key` |
-| `MODEL` | The model to use for responses | `gpt-4o`, `claude-sonnet-4-20250514`, `gemini-pro` |
-
-### Supported Providers
-
-The MCP server works with any of these AI providers:
-
-- **OpenAI** - Use models like `gpt-4o`, `gpt-4-turbo`
-- **Anthropic** - Use models like `claude-sonnet-4-20250514`, `claude-3-haiku`
-- **Google** - Use models like `gemini-pro`, `gemini-1.5-pro`
-
-## Starting the Server
-
-After saving your configuration, you must start the server manually:
-
 ### VS Code
 
-1. Open Command Palette (`Cmd+Shift+P` on macOS, `Ctrl+Shift+P` on Windows/Linux)
-2. Search for "MCP: List Servers"
-3. Select "mesh-mcp"
-4. Choose "Run Server"
+Add this to `.vscode/mcp.json` in your project:
 
-### Cursor
+```json
+{
+  "servers": {
+    "mesh": {
+      "type": "http",
+      "url": "https://meshjs.dev/mcp"
+    }
+  }
+}
+```
 
-1. Open Command Palette
-2. Search for "MCP: List Servers"
-3. Select "mesh-mcp" and run it
+Or run **MCP: Add Server** from the Command Palette, choose **HTTP**, and enter `https://meshjs.dev/mcp`.
 
 ### Claude Desktop
 
-The server starts automatically on launch if configured correctly. Check MCP logs if issues arise.
+Open **Settings** > **Connectors**, choose **Add custom connector**, name it `Mesh` and enter `https://meshjs.dev/mcp`.
+
+### Codex
+
+Add this to `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.mesh]
+url = "https://meshjs.dev/mcp"
+```
+
+### Other Tools
+
+Any client that supports Streamable HTTP can connect to `https://meshjs.dev/mcp` directly. For a client that only runs local (stdio) servers, bridge it with [mcp-remote](https://www.npmjs.com/package/mcp-remote):
+
+```json
+{
+  "mcpServers": {
+    "mesh": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://meshjs.dev/mcp"]
+    }
+  }
+}
+```
 
 ## Usage Examples
 
-Once the server is running, ask your AI assistant Mesh-related questions:
+Once connected, ask your assistant Mesh questions. It searches the docs and reads the pages it needs.
 
 **Build a transaction:**
 ```
-Create a transaction that sends 10 ADA to addr1qy...
+Using the Mesh docs, write a TxBuilder transaction that sends 10 ADA to addr1qy...
 ```
 
 **Debug an error:**
 ```
-I'm getting "missing required signer" - what does this mean?
+My Mesh build throws INSUFFICIENT_FUNDS. What does it mean and how do I fix it?
 ```
 
 **Explore the API:**
 ```
-What methods does MeshTxBuilder have for Plutus scripts?
+Which TxBuilder parts work with Plutus scripts?
 ```
 
-## Complete Example
+## The `meshjs-mcp` npm Package Is Deprecated
 
-<img src="ai/mcp-example.png" alt="MCP server example showing code generation in Cursor" />
-
-In this example, the AI generates a complete transaction with proper imports, UTxO selection, and signing flow.
+Earlier versions of this page set up the `meshjs-mcp` npm package with an `API_KEY` and a `MODEL`. That package no longer returns results. Remove it from your MCP configuration and add the remote server above. The remote server needs no key.
 
 ## Troubleshooting
 
-### Server not starting
+### The server does not connect
 
-- Verify Node.js is installed: `node --version`
-- Check that npx works: `npx --version`
-- Ensure your API key is valid
+- Check that the URL is exactly `https://meshjs.dev/mcp`, with no trailing slash.
+- Check that your client supports remote (HTTP) servers. If it only supports local servers, use `mcp-remote` as shown in [Other Tools](#other-tools).
+- In Claude Code, run `claude mcp list` to see the server's status.
 
-### "Connection refused" error
+### The assistant does not use the docs
 
-- The server may not be running. Follow the [Starting the Server](#starting-the-server) steps.
-- Check for port conflicts with other services
-
-### Responses are slow or incomplete
-
-- Try a faster model (e.g., `gpt-4o-mini` instead of `gpt-4o`)
-- Check your API provider's rate limits
-- Ensure stable internet connection
-
-### API key errors
-
-- Verify your key is correct and has available credits
-- Check the key matches your chosen provider (OpenAI key for OpenAI models, etc.)
+Ask for them by name, for example "search the Mesh docs for minting". Some clients only call a tool when the request clearly needs it.
 
 ## Related Resources
 
-- [Agent Skills](/docs/ai/skills) - Deep Mesh knowledge for AI coding assistants
-- [llms.txt](/docs/ai/llms-txt) - AI-friendly documentation for any tool
-- [MeshAI Chatbot](/docs/ai/chatbot) - Browser-based AI assistant
+- [Mesh for AI Coding Agents](/ai/agents) - What an agent needs to write correct Mesh code
+- [Agent Skills](/ai/skills) - Deep Mesh knowledge for AI coding assistants
+- [llms.txt](/ai/llms-txt) - AI-friendly documentation for any tool
+- [MeshAI Chatbot](/ai/chatbot) - Browser-based AI assistant
 - [MCP Protocol Specification](https://modelcontextprotocol.io/) - Learn more about MCP

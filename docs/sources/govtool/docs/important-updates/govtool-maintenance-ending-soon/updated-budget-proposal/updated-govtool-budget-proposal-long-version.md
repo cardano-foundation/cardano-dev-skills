@@ -488,7 +488,7 @@ Level 3 cost breakdown:
 * [GovTool Outcomes Pillar API docs](https://be.outcomes.gov.tools/)
 * [GovTool Voting and Delegation Pillar API docs](https://be.gov.tools/swagger-ui/#/)
 * [Cardano Govtool X Account](https://x.com/cardano_govtool)
-* [GovTool - a breakdown of the costs so far](https://docs.gov.tools/important-updates/govtool-maintenance-ending-soon/govtool-a-breakdown-of-the-costs-so-far)
+* [GovTool - a breakdown of the costs so far](https://docs.gov.tools/important-updates/govtool-maintenance-ending-soon/govtool-a-breakdown-of-the-costs-so-far/)
 
 \
 

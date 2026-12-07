@@ -30,7 +30,7 @@ Before using HydraInstance, ensure you have:
 ```typescript
 import { HydraInstance, HydraProvider } from "@meshsdk/hydra";
 import { BlockfrostProvider } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 
 // Set up providers
 const blockfrost = new BlockfrostProvider("<YOUR_BLOCKFROST_KEY>");
@@ -55,7 +55,7 @@ await hydraProvider.connect();
 ### Installation
 
 ```bash
-npm install @meshsdk/hydra @meshsdk/core
+npm install @meshsdk/hydra @meshsdk/core @meshsdk/wallet
 ```
 
 ### Configuration
@@ -95,7 +95,7 @@ Request an empty commit transaction to open the Head without committing funds. U
 
 ```typescript
 import { HydraInstance, HydraProvider } from "@meshsdk/hydra";
-import { MeshCardanoHeadlessWallet } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 
 const commit = await instance.commitEmpty();
 const signedTx = await wallet.signTx(commit, false);
@@ -119,7 +119,7 @@ Commit a specific UTxO to the Hydra Head. The committed funds become available o
 
 ```typescript
 import { HydraInstance, HydraProvider } from "@meshsdk/hydra";
-import { MeshCardanoHeadlessWallet } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 
 const txHash = "abc123...";
 const outputIndex = 0;
@@ -153,21 +153,22 @@ Commit a Cardano transaction blueprint to the Hydra Head. Use this for advanced 
 
 ```typescript
 import { HydraInstance, HydraProvider } from "@meshsdk/hydra";
-import { MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet } from "@meshsdk/wallet";
+import { assembleTxPrototype, cst, output, spend, toUtxo } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/wallet";
 
-// Build the blueprint transaction
-const txBuilder = new MeshTxBuilder({
-  fetcher: blockfrost,
-  verbose: true,
-});
+// Build the blueprint transaction: it spends the UTxO and pays no fee,
+// so it is assembled without balancing
+const [utxo] = await blockfrost.fetchUTxOs(txHash, outputIndex);
+const input = toUtxo(utxo);
 
-const unsignedTx = await txBuilder
-  .txIn(txHash, outputIndex)
-  .setFee("0")
-  .changeAddress(address)
-  .selectUtxosFrom(utxos)
-  .complete();
+const { prototype } = assembleTxPrototype(
+  [
+    spend.pubKey({ utxo: input }),
+    output({ address, value: input.value }),
+  ],
+  { fee: 0n },
+);
+const unsignedTx = new cst.CardanoSDKSerializer().serializeTxPrototype(prototype);
 
 // Commit the blueprint
 const commitTx = await instance.commitBlueprint(txHash, outputIndex, {
@@ -246,7 +247,7 @@ This example demonstrates the full workflow of connecting to a Hydra node and co
 ```typescript
 import { HydraInstance, HydraProvider } from "@meshsdk/hydra";
 import { BlockfrostProvider } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 
 // Initialize providers
 const blockfrost = new BlockfrostProvider("<YOUR_BLOCKFROST_KEY>");
@@ -262,13 +263,13 @@ const instance = new HydraInstance({
 });
 
 // Set up wallet
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+const wallet = new MeshWallet({
   networkId: 0,
-  walletAddressType: AddressType.Base,
   fetcher: blockfrost,
   submitter: blockfrost,
-  mnemonic: ["your", "mnemonic", "words", "..."],
+  key: { type: "mnemonic", words: ["your", "mnemonic", "words", "..."] },
 });
+await wallet.init();
 
 // Connect to Hydra
 await hydraProvider.connect();
@@ -286,7 +287,7 @@ hydraProvider.onMessage(async (message) => {
     status.headStatus === "Initializing"
   ) {
     // Get a UTxO to commit
-    const utxos = await wallet.getUtxosMesh();
+    const utxos = await wallet.getUtxos();
     const utxoToCommit = utxos[0];
 
     // Commit funds to the Head
@@ -346,7 +347,7 @@ const signedTx = await wallet.signTx(commitTx, true); // Enable partial signing
 
 ## Related resources
 
-- [End-to-end Tutorial](/docs/hydra/tutorial) - Complete walkthrough of Hydra Head lifecycle
-- [Hydra Overview](/docs/hydra) - Introduction to Hydra and its benefits
+- [End-to-end Tutorial](/hydra/tutorial) - Complete walkthrough of Hydra Head lifecycle
+- [Hydra Overview](/hydra) - Introduction to Hydra and its benefits
 - [Hydra Protocol Docs](https://hydra.family/head-protocol/docs/how-to/incremental-commit) - Official incremental commit documentation
 - [Cardano Providers](/providers) - Configure blockchain providers

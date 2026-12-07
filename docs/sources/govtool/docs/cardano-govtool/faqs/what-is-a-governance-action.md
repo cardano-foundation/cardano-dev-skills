@@ -1,3 +1,7 @@
+---
+description: "A governance action is an on-chain proposal with a deadline, ratified or expired by the votes it gathers. The seven types of governance action, from CIP-1694."
+---
+
 # What is a Governance Action?
 
 #### Note: This content is taken directly from [CIP-1694](https://www.1694.io/)

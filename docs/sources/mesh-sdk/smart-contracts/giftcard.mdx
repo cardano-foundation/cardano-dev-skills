@@ -20,27 +20,22 @@ The Giftcard contract lets you create gift cards that hold assets. When you crea
 ### Install the Package
 
 ```bash
-npm install @meshsdk/contract @meshsdk/core
+npm install @meshsdk/contract @meshsdk/core @meshsdk/wallet
 ```
 
 ### Initialize the Contract
 
 ```typescript
 import { MeshGiftCardContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshGiftCardContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: wallet,
-  networkId: 0,
 });
 ```
 
@@ -88,21 +83,16 @@ contract.createGiftCard(tokenName: string, giftValue: Asset[]): Promise<string>
 
 ```typescript
 import { MeshGiftCardContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder, Asset } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder, Asset } from "@meshsdk/core";
 
 // Initialize provider and contract
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshGiftCardContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: wallet,
-  networkId: 0,
 });
 
 // Define gift card value (10 ADA)
@@ -148,21 +138,16 @@ contract.redeemGiftCard(giftCardUtxo: UTxO): Promise<string>
 
 ```typescript
 import { MeshGiftCardContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshGiftCardContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: wallet,
-  networkId: 0,
 });
 
 // Get the gift card UTxO from the creation transaction
@@ -186,27 +171,22 @@ console.log("Gift card redeemed. Transaction hash:", txHash);
 
 ```typescript
 import { MeshGiftCardContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder, Asset } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BlockfrostProvider, TxBuilder, Asset } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 async function giftcardDemo() {
   // Connect wallet (gift card creator)
-  const creatorWallet = await MeshCardanoBrowserWallet.enable("eternl");
+  const creatorWallet = await BrowserWallet.enable("eternl");
 
   // Initialize provider
   const provider = new BlockfrostProvider("<Your-API-Key>");
 
-  const meshTxBuilder = new MeshTxBuilder({
-    fetcher: provider,
-    submitter: provider,
-  });
+  const builder = new TxBuilder({ network: "preprod", provider });
 
   // Initialize contract
   const contract = new MeshGiftCardContract({
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: creatorWallet,
-    networkId: 0,
   });
 
   // Step 1: Create a gift card with 5 ADA
@@ -227,13 +207,11 @@ async function giftcardDemo() {
   await new Promise((resolve) => setTimeout(resolve, 60000));
 
   // Step 2: Recipient redeems (switch wallet in production)
-  const recipientWallet = await MeshCardanoBrowserWallet.enable("nami");
+  const recipientWallet = await BrowserWallet.enable("lace");
 
   const recipientContract = new MeshGiftCardContract({
-    mesh: new MeshTxBuilder({ fetcher: provider, submitter: provider }),
-    fetcher: provider,
+    builder, // the same builder serves the recipient
     wallet: recipientWallet,
-    networkId: 0,
   });
 
   const giftCardUtxo = await recipientContract.getUtxoByTxHash(createTxHash);
@@ -330,5 +308,5 @@ const giftCardUtxo = await findGiftCardByName(contract, "Birthday_Gift_2024");
 
 - [Source Code on GitHub](https://github.com/MeshJS/mesh/tree/main/packages/mesh-contract/src/giftcard)
 - [Successful Redemption Example](https://preprod.cardanoscan.io/transaction/2bc1c39337de3ebcb2650aa41c73b1a873288282b8c7e1ed130d31f5c34090b7)
-- [MeshTxBuilder Documentation](/apis/transaction)
-- [Wallet Integration Guide](/wallets)
+- [TxBuilder Documentation](/apis/txbuilder)
+- [Wallet Integration Guide](/apis/wallets)

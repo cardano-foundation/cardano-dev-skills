@@ -1,6 +1,6 @@
 ---
 title: "FAQ"
-description: "Answers to common questions about Mesh SDK for Cardano development."
+description: "Answers to common Mesh SDK questions: license, requirements, Next.js setup, supported wallets, transactions, smart contracts and production use."
 ---
 
 import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
@@ -9,25 +9,24 @@ import { Accordion, Accordions } from 'fumadocs-ui/components/accordion';
 
 ### What is Mesh?
 
-Mesh is an open-source TypeScript SDK for building Cardano applications. It provides wallet integrations, transaction builders, React components, and smart contract tools to help you ship dApps faster.
+Mesh is an open-source TypeScript SDK for building Cardano applications. It provides wallet integrations, transaction builders, React components, and smart contract tools to help you ship dApps faster. See [What is Mesh?](/about/what-is-mesh) for its packages, current version and supported standards.
 
 ### Why use Mesh?
 
 | Benefit | Details |
 |---------|---------|
-| Lightweight | Less than 60kB bundle size |
-| Production-ready | 1M+ downloads, battle-tested |
+| Production-ready | 34,874 npm downloads of `@meshsdk/core` in the 30 days to 1 December 2026 ([npm](https://api.npmjs.org/downloads/point/last-month/@meshsdk/core)) |
 | Developer-friendly | Intuitive APIs with TypeScript support |
 | Comprehensive | Wallet integration, transactions, smart contracts |
 | Always current | Updated with Cardano network changes |
 
 ### Is Mesh free?
 
-Yes. Mesh is open-source under Apache 2.0 and MIT licenses. Use it for personal or commercial projects without licensing fees. View the source on [GitHub](https://github.com/MeshJS/mesh).
+Yes. Mesh is open-source under the Apache License 2.0. Use it for personal or commercial projects without licensing fees. View the source on [GitHub](https://github.com/MeshJS/mesh).
 
 ### What are the requirements?
 
-- Node.js 16+
+- Node.js 18+
 - npm, yarn, or bun
 - TypeScript 4.5+ (recommended)
 - React 18+ (for React components)
@@ -50,7 +49,7 @@ npm install @meshsdk/react
 
 ### Does Mesh work with Next.js?
 
-Yes. Mesh supports both App Router and Pages Router. See the [Next.js integration guide](/guides/nextjs) for setup instructions.
+Yes. Mesh works with both the App Router and the Pages Router. In the App Router, wrap `MeshProvider` in a Client Component (a `providers.tsx` file marked `"use client"`). See the [Next.js integration guide](/guides/nextjs) for setup instructions.
 
 ### What frameworks are supported?
 
@@ -75,8 +74,7 @@ Mesh supports all CIP-30 compliant wallets:
 - Lace
 - Yoroi
 - Typhon
-- Nami
-- Flint
+- Vespr
 - And any other CIP-30 wallet
 
 New CIP-30 wallets work automatically.
@@ -102,7 +100,7 @@ See [wallet hooks documentation](/react/wallet-hooks) for advanced patterns.
 
 ### Can I build a wallet app?
 
-Yes. The `MeshCardanoHeadlessWallet` class supports:
+Yes. The `MeshWallet` class supports:
 
 - Mnemonic phrase generation
 - Private key import
@@ -118,27 +116,24 @@ See the [Wallet documentation](/apis/wallets).
 
 ### How do I build transactions?
 
-Use `MeshTxBuilder` for intuitive transaction construction:
+Use `TxBuilder` for intuitive transaction construction:
 
 ```typescript
-import { MeshTxBuilder } from '@meshsdk/core';
+import { output, TxBuilder } from '@meshsdk/core';
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  verbose: true,
-});
+const builder = new TxBuilder({ network: 'mainnet', provider });
 
-const unsignedTx = await txBuilder
-  .txOut('addr1...', [{ unit: 'lovelace', quantity: '1000000' }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  output({ address: 'addr1...', value: { lovelace: 1_000_000n } }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign();
+await built.submit();
+const txHash = built.txHash;
 ```
 
-See the [MeshTxBuilder documentation](/apis/txbuilder).
+See the [TxBuilder documentation](/apis/txbuilder).
 
 ### Does Mesh support smart contracts?
 
@@ -170,13 +165,13 @@ See the [Minting guide](/guides/nft-collection).
 
 | Environment | Use case |
 |-------------|----------|
-| Preprod/Preview | Free test ADA, real network conditions |
+| Preprod/Preview | Free test ADA, real network conditions ([testnet setup](/guides/testnet-setup)) |
 | [Yaci DevNet](/yaci) | Local development, fast iteration |
 | Mainnet | Production deployment |
 
 ### Where can I find examples?
 
-- [Documentation](/docs) - Guides with code samples
+- [Documentation](/guides) - Guides with code samples
 - [GitHub examples](https://github.com/MeshJS/examples) - Working projects
 - [API pages](/apis) - Interactive demos
 
@@ -197,10 +192,9 @@ See the [Minting guide](/guides/nft-collection).
 
 Yes. Mesh powers live Cardano applications with:
 
-- 1M+ downloads
+- 34,874 npm downloads of `@meshsdk/core` in the 30 days to 1 December 2026
 - Comprehensive error handling
 - TypeScript type safety
-- Less than 60kB bundle size
 - Regular updates for network changes
 
 ### How do I optimize bundle size?
@@ -229,7 +223,7 @@ Mesh supports tree-shaking. To minimize bundle size:
 
 ### Can I use Mesh commercially?
 
-Yes. Mesh is dual-licensed under Apache 2.0 and MIT. Build and sell applications without licensing fees.
+Yes. Mesh is licensed under the Apache License 2.0. Build and sell applications without licensing fees.
 
 ### How can I contribute?
 
@@ -247,7 +241,7 @@ See the [contributing guide](https://github.com/MeshJS/mesh/blob/main/CONTRIBUTI
 
 - [Discord community](https://discord.gg/dH48jH3BKa)
 - [GitHub Discussions](https://github.com/MeshJS/mesh/discussions)
-- [Documentation](/docs)
+- [Documentation](/)
 
 <script type="application/ld+json">
 {JSON.stringify({
@@ -267,7 +261,7 @@ See the [contributing guide](https://github.com/MeshJS/mesh/blob/main/CONTRIBUTI
       "name": "Is Mesh free to use?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Yes! Mesh is completely open-source and free to use for both personal and commercial projects under Apache 2.0 and MIT licenses."
+        "text": "Yes! Mesh is completely open-source and free to use for both personal and commercial projects under the Apache License 2.0."
       }
     },
     {
@@ -291,7 +285,7 @@ See the [contributing guide](https://github.com/MeshJS/mesh/blob/main/CONTRIBUTI
       "name": "Is Mesh suitable for production applications?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Absolutely! Mesh is production-ready with 1M+ downloads, comprehensive error handling, TypeScript support, small bundle size, and regular updates aligned with Cardano network changes."
+        "text": "Absolutely! Mesh is production-ready with comprehensive error handling, TypeScript support, and regular updates aligned with Cardano network changes."
       }
     }
   ]

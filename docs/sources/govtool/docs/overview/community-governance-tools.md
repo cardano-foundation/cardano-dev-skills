@@ -1,3 +1,7 @@
+---
+description: "Community-built Cardano governance tools beyond GovTool: the DRep Campaign Platform (1694.io), Reach Your People (ryp.io) and Tempo.vote."
+---
+
 # Community Governance Tools
 
 ### DRep Campaign Platform - [1694.io/dreps](https://www.1694.io/en/dreps)

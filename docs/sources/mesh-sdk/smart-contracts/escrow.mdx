@@ -20,27 +20,22 @@ The Escrow contract enables two parties to securely exchange assets. One party i
 ### Install the Package
 
 ```bash
-npm install @meshsdk/contract @meshsdk/core
+npm install @meshsdk/contract @meshsdk/core @meshsdk/wallet
 ```
 
 ### Initialize the Contract
 
 ```typescript
 import { MeshEscrowContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshEscrowContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: wallet,
-  networkId: 0,
 });
 ```
 
@@ -88,21 +83,16 @@ contract.initiateEscrow(escrowAmount: Asset[]): Promise<string>
 
 ```typescript
 import { MeshEscrowContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder, Asset } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder, Asset } from "@meshsdk/core";
 
 // Initialize provider and contract
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshEscrowContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: wallet,
-  networkId: 0,
 });
 
 // Define assets to deposit (Party A offers 10 ADA)
@@ -149,21 +139,16 @@ contract.recipientDeposit(escrowUtxo: UTxO, depositAmount: Asset[]): Promise<str
 
 ```typescript
 import { MeshEscrowContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder, Asset } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder, Asset } from "@meshsdk/core";
 
 // Initialize provider and contract (Party B's wallet)
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshEscrowContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: partyBWallet, // Party B's wallet
-  networkId: 0,
 });
 
 // Get the escrow UTxO from Party A's transaction
@@ -213,21 +198,16 @@ contract.completeEscrow(escrowUtxo: UTxO): Promise<string>
 
 ```typescript
 import { MeshEscrowContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Party A initiates completion
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshEscrowContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: partyAWallet,
-  networkId: 0,
 });
 
 // Get the escrow UTxO (after Party B deposited)
@@ -280,21 +260,16 @@ contract.cancelEscrow(escrowUtxo: UTxO): Promise<string>
 
 ```typescript
 import { MeshEscrowContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshEscrowContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: wallet, // Either party can cancel
-  networkId: 0,
 });
 
 // Get the escrow UTxO
@@ -318,20 +293,19 @@ console.log("Escrow cancelled. Transaction hash:", txHash);
 
 ```typescript
 import { MeshEscrowContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder, Asset } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BlockfrostProvider, TxBuilder, Asset } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 async function escrowDemo() {
   const provider = new BlockfrostProvider("<Your-API-Key>");
+  const builder = new TxBuilder({ network: "preprod", provider }); // one builder for both parties
 
   // Party A: Wants to trade 10 ADA for an NFT
-  const partyAWallet = await MeshCardanoBrowserWallet.enable("eternl");
+  const partyAWallet = await BrowserWallet.enable("eternl");
 
   const contractA = new MeshEscrowContract({
-    mesh: new MeshTxBuilder({ fetcher: provider, submitter: provider }),
-    fetcher: provider,
+    builder,
     wallet: partyAWallet,
-    networkId: 0,
   });
 
   // Step 1: Party A initiates with 10 ADA
@@ -347,13 +321,11 @@ async function escrowDemo() {
   await new Promise((r) => setTimeout(r, 60000));
 
   // Step 2: Party B deposits their NFT
-  const partyBWallet = await MeshCardanoBrowserWallet.enable("nami");
+  const partyBWallet = await BrowserWallet.enable("lace");
 
   const contractB = new MeshEscrowContract({
-    mesh: new MeshTxBuilder({ fetcher: provider, submitter: provider }),
-    fetcher: provider,
+    builder,
     wallet: partyBWallet,
-    networkId: 0,
   });
 
   const escrowUtxo = await contractB.getUtxoByTxHash(initTxHash);
@@ -377,10 +349,10 @@ async function escrowDemo() {
 
   // Party A signs first
   const completeTx = await contractA.completeEscrow(finalUtxo);
-  const signedByA = await partyAWallet.signTx(completeTx, true, false);
+  const signedByA = await partyAWallet.signTx(completeTx, true);
 
   // Party B signs and submits
-  const signedByBoth = await partyBWallet.signTx(signedByA, true, false);
+  const signedByBoth = await partyBWallet.signTx(signedByA, true);
   const completeTxHash = await partyBWallet.submitTx(signedByBoth);
 
   console.log("Escrow completed:", completeTxHash);
@@ -429,5 +401,5 @@ Party A                    Contract                    Party B
 
 - [Source Code on GitHub](https://github.com/MeshJS/mesh/tree/main/packages/mesh-contract/src/escrow)
 - [Successful Completion Example](https://preprod.cardanoscan.io/transaction/019b6ba41ee0a9de90068fe5c1eb1fd81489be5d2402bd560b548e1cd7f22056)
-- [MeshTxBuilder Documentation](/apis/transaction)
-- [Wallet Integration Guide](/wallets)
+- [TxBuilder Documentation](/apis/txbuilder)
+- [Wallet Integration Guide](/apis/wallets)

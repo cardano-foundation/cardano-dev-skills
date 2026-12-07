@@ -11,9 +11,9 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   description="Configure a fully typed Cardano development environment using Mesh SDK's TypeScript-first architecture."
   totalTime="PT10M"
   steps={[
-    { name: "Install Mesh packages", text: "Run npm install @meshsdk/core to add the fully-typed Cardano SDK to your project." },
+    { name: "Install Mesh packages", text: "Run npm install @meshsdk/core @meshsdk/wallet to add the fully-typed Cardano SDK to your project." },
     { name: "Configure TypeScript", text: "Ensure tsconfig.json has strict mode enabled for maximum type safety benefits." },
-    { name: "Import typed modules", text: "Import MeshTxBuilder from @meshsdk/core and MeshCardanoBrowserWallet from @meshsdk/wallet." },
+    { name: "Import typed modules", text: "Import TxBuilder from @meshsdk/core and BrowserWallet from @meshsdk/wallet." },
     { name: "Use IDE autocompletion", text: "Leverage IntelliSense to explore available methods and required parameters with full type hints." }
   ]}
 />
@@ -44,7 +44,7 @@ Mesh SDK provides complete TypeScript definitions for all Cardano APIs. Catch er
 ## Quick start
 
 ```bash
-npm install @meshsdk/core @meshsdk/react
+npm install @meshsdk/core @meshsdk/wallet @meshsdk/react
 ```
 
 ### Configure TypeScript
@@ -63,22 +63,23 @@ npm install @meshsdk/core @meshsdk/react
 ### Build with types
 
 ```typescript
-import { MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
-import type { UTxO, Asset } from "@meshsdk/core";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
+import type { BuiltTx, UTxO } from "@meshsdk/core";
 
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
-const utxos: UTxO[] = await wallet.getUtxosMesh();
-const changeAddress: string = await wallet.getChangeAddressBech32();
+const wallet = await BrowserWallet.enable("eternl");
+const utxos: UTxO[] = await wallet.getUtxos();
+const changeAddress: string = await wallet.getChangeAddress();
 
-const txBuilder = new MeshTxBuilder();
-const unsignedTx = await txBuilder
-  .txOut("addr_test1...", [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const provider = new BlockfrostProvider("<your-api-key>");
+const builder = new TxBuilder({ network: "preprod", provider });
+const built: BuiltTx = await builder.build(
+  output({ address: "addr_test1...", value: { lovelace: 5_000_000n } }),
+  { payer: { changeAddress, utxos } },
+);
 
-const signedTx = await wallet.signTx(unsignedTx);
+await built.sign({ signers: wallet });
+const signedTx: string | undefined = built.signedTx; // set once every key has signed
 ```
 
 ---
@@ -101,49 +102,47 @@ const signedTx = await wallet.signTx(unsignedTx);
 ### Transaction building
 
 ```typescript
-import { MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
-import type { UTxO, Asset } from "@meshsdk/core";
+import { output, TxBuilder } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
+import type { UTxO } from "@meshsdk/core";
 
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
-const utxos: UTxO[] = await wallet.getUtxosMesh();
-const changeAddress: string = await wallet.getChangeAddressBech32();
+const wallet = await BrowserWallet.enable("eternl");
+const utxos: UTxO[] = await wallet.getUtxos();
+const changeAddress: string = await wallet.getChangeAddress();
 
-const txBuilder = new MeshTxBuilder();
+const builder = new TxBuilder({ network: "preprod", provider });
 
-// TypeScript enforces string for address, Asset[] for amount
-txBuilder.txOut(
-  "addr_test1qz...",
-  [{ unit: "lovelace", quantity: "5000000" }]
-);
+// TypeScript enforces string for address, bigint for amounts
+const payment = output({
+  address: "addr_test1qz...",
+  value: { lovelace: 5_000_000n },
+});
 
 // Send native tokens
-txBuilder.txOut("addr_test1qz...", [
-  {
-    unit: "policy_id_hex" + "asset_name_hex",
-    quantity: "100"
-  }
-]);
+const tokens = output({
+  address: "addr_test1qz...",
+  value: { ["policy_id_hex" + "asset_name_hex"]: 100n },
+});
 
-const unsignedTx: string = await txBuilder
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build([payment, tokens], {
+  payer: { changeAddress, utxos },
+});
+const unsignedTx: string = built.tx;
 ```
 
 ### Wallet APIs
 
 ```typescript
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BrowserWallet } from "@meshsdk/wallet";
 import type { UTxO, Asset } from "@meshsdk/core";
 
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
+const wallet = await BrowserWallet.enable("eternl");
 
 // Typed return values
-const address: string = await wallet.getChangeAddressBech32();
+const address: string = await wallet.getChangeAddress();
 const networkId: number = await wallet.getNetworkId();
-const utxos: UTxO[] = await wallet.getUtxosMesh();
-const balance: Asset[] = await wallet.getBalanceMesh();
+const utxos: UTxO[] = await wallet.getUtxos();
+const balance: Asset[] = await wallet.getBalance();
 
 // UTxO type includes all fields
 utxos.forEach(utxo => {
@@ -197,7 +196,7 @@ const script: PlutusScript = {
 ### Smart contracts
 
 ```typescript
-import { MeshTxBuilder, mConStr0, mConStr1 } from "@meshsdk/core";
+import { mConStr0, mConStr1, output } from "@meshsdk/core";
 import type { Data } from "@meshsdk/core";
 
 // Type-safe datum construction
@@ -211,10 +210,14 @@ const datum: Data = mConStr0([
 const redeemer: Data = mConStr0([]);
 
 // Transaction with typed contract interaction
-const txBuilder = new MeshTxBuilder();
-txBuilder
-  .txOut(scriptAddress, [{ unit: "lovelace", quantity: "10000000" }])
-  .txOutInlineDatumValue(datum);
+const built = await builder.build(
+  output({
+    address: scriptAddress,
+    value: { lovelace: 10_000_000n },
+    datum: { type: "inline", data: datum },
+  }),
+  { payer: wallet },
+);
 ```
 
 ---
@@ -224,15 +227,13 @@ txBuilder
 TypeScript catches mistakes before you run code:
 
 ```typescript
-import { MeshTxBuilder } from "@meshsdk/core";
+import { output } from "@meshsdk/core";
 
-const txBuilder = new MeshTxBuilder();
+// Error: Type 'number' is not assignable to type 'bigint'
+output({ address: "addr_test1...", value: { lovelace: 5000000 } });
 
-// Error: Argument of type 'number' is not assignable to parameter of type 'string'
-txBuilder.txOut("addr_test1...", [{ unit: "lovelace", quantity: 5000000 }]);
-
-// Correct: quantity must be a string
-txBuilder.txOut("addr_test1...", [{ unit: "lovelace", quantity: "5000000" }]);
+// Correct: amounts are bigint
+output({ address: "addr_test1...", value: { lovelace: 5_000_000n } });
 ```
 
 ---
@@ -270,12 +271,14 @@ txBuilder.txOut("addr_test1...", [{ unit: "lovelace", quantity: "5000000" }]);
 ### Working with BigInt
 
 ```typescript
+import { output } from "@meshsdk/core";
+
 // BigInt for large values
 const lovelace = 5000000n;
 const quantity = BigInt("1000000000000");
 
-// Convert to string for transaction methods
-txBuilder.txOut(address, [{ unit: "lovelace", quantity: lovelace.toString() }]);
+// TxBuilder parts take bigint amounts as they are
+output({ address, value: { lovelace } });
 ```
 
 ---
@@ -299,4 +302,4 @@ txBuilder.txOut(address, [{ unit: "lovelace", quantity: lovelace.toString() }]);
 | React components | [/resources/solutions/react-components](/resources/solutions/react-components) |
 | Wallet integration | [/resources/solutions/wallet-integration](/resources/solutions/wallet-integration) |
 | Learning curve | [/resources/challenges/learning-curve](/resources/challenges/learning-curve) |
-| Getting started | [/getting-started](/getting-started) |
+| Getting started | [/guides](/guides) |

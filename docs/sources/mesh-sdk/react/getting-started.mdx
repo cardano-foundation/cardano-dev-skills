@@ -1,11 +1,13 @@
 ---
 title: "Getting Started with React"
-description: "Install Mesh React, configure the provider, and connect your first Cardano wallet in minutes."
+description: "Install @meshsdk/react, wrap your app in MeshProvider (Next.js App Router or Pages Router) and connect a Cardano wallet with CardanoWallet."
 ---
 
 import Link from "next/link";
 
-## Overview
+To use Mesh in a React app, install `@meshsdk/react`, import `@meshsdk/react/styles.css`, wrap your app in `MeshProvider`, and render the `CardanoWallet` button. In the Next.js App Router, `MeshProvider` must sit inside a Client Component, so you put it in an `app/providers.tsx` file marked `"use client"`.
+
+## What will you set up?
 
 This guide walks you through setting up Mesh React in your application. By the end, you will have a working wallet connection button that lets users connect their Cardano wallets.
 
@@ -16,27 +18,45 @@ This guide walks you through setting up Mesh React in your application. By the e
 - Add a wallet connection button
 - Access connected wallet data
 
-## Quick Start
+## How do I connect a Cardano wallet in React?
 
-Get a wallet connection working in under 2 minutes:
+Get a wallet connection working in under 2 minutes. With the Next.js App Router, wrap `MeshProvider` in a Client Component, use it in the root layout, and render `CardanoWallet` from a Client Component page:
 
 ```tsx
-// pages/_app.tsx (Next.js Pages Router)
-import "@meshsdk/react/styles.css";
-import { MeshProvider } from "@meshsdk/react";
-import type { AppProps } from "next/app";
+// app/providers.tsx
+"use client";
 
-export default function App({ Component, pageProps }: AppProps) {
+import { MeshProvider } from "@meshsdk/react";
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  return <MeshProvider>{children}</MeshProvider>;
+}
+```
+
+```tsx
+// app/layout.tsx
+import "@meshsdk/react/styles.css";
+import { Providers } from "./providers";
+
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
-    <MeshProvider>
-      <Component {...pageProps} />
-    </MeshProvider>
+    <html lang="en">
+      <body>
+        <Providers>{children}</Providers>
+      </body>
+    </html>
   );
 }
 ```
 
 ```tsx
-// pages/index.tsx
+// app/page.tsx
+"use client";
+
 import { CardanoWallet, useWallet } from "@meshsdk/react";
 
 export default function Home() {
@@ -50,6 +70,8 @@ export default function Home() {
   );
 }
 ```
+
+Using the Pages Router? Wrap `<Component {...pageProps} />` in `MeshProvider` in `pages/_app.tsx`, as shown in [Step 2](#step-2-add-the-meshprovider). Pages Router components run on the client, so they need no `"use client"` directive.
 
 ## Installation
 
@@ -85,13 +107,13 @@ pnpm add @meshsdk/react
 
 Import the Mesh styles in your application root. This applies default styling to all Mesh components.
 
-**Next.js Pages Router** (`pages/_app.tsx`):
+**Next.js App Router** (`app/layout.tsx`):
 
 ```tsx
 import "@meshsdk/react/styles.css";
 ```
 
-**Next.js App Router** (`app/layout.tsx`):
+**Next.js Pages Router** (`pages/_app.tsx`):
 
 ```tsx
 import "@meshsdk/react/styles.css";
@@ -100,6 +122,45 @@ import "@meshsdk/react/styles.css";
 ### Step 2: Add the MeshProvider
 
 Wrap your application with `MeshProvider` to enable wallet context throughout your app.
+
+**Next.js App Router:**
+
+`@meshsdk/react` uses React context and its build does not include a `"use client"` directive, so rendering `MeshProvider` directly in `app/layout.tsx` (a Server Component) fails. Create a providers file that starts with `"use client"`:
+
+```tsx
+// app/providers.tsx
+"use client";
+
+import { MeshProvider } from "@meshsdk/react";
+
+export function Providers({ children }: { children: React.ReactNode }) {
+  return <MeshProvider>{children}</MeshProvider>;
+}
+```
+
+Then use it in the root layout, which stays a Server Component:
+
+```tsx
+// app/layout.tsx
+import "@meshsdk/react/styles.css";
+import { Providers } from "./providers";
+
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  return (
+    <html lang="en">
+      <body>
+        <Providers>{children}</Providers>
+      </body>
+    </html>
+  );
+}
+```
+
+Any component that calls a Mesh hook such as `useWallet` must also be a Client Component.
 
 **Next.js Pages Router:**
 
@@ -114,28 +175,6 @@ export default function App({ Component, pageProps }: AppProps) {
     <MeshProvider>
       <Component {...pageProps} />
     </MeshProvider>
-  );
-}
-```
-
-**Next.js App Router:**
-
-```tsx
-// app/layout.tsx
-import "@meshsdk/react/styles.css";
-import { MeshProvider } from "@meshsdk/react";
-
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  return (
-    <html lang="en">
-      <body>
-        <MeshProvider>{children}</MeshProvider>
-      </body>
-    </html>
   );
 }
 ```
@@ -260,7 +299,7 @@ Access wallet state and connection functions from any component.
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `wallet` | `MeshCardanoBrowserWallet` | Wallet instance with CIP-30 methods |
+| `wallet` | `BrowserWallet` | Wallet instance with CIP-30 methods |
 | `connected` | `boolean` | Whether a wallet is connected |
 | `connecting` | `boolean` | Whether connection is in progress |
 | `name` | `string` | Name of the connected wallet |
@@ -404,25 +443,12 @@ export default function Page() {
 
 ## Complete Example
 
-A full example combining multiple features:
+A full example combining multiple features, using the App Router. Add `app/providers.tsx` and `app/layout.tsx` from [Step 2](#step-2-add-the-meshprovider), then:
 
 ```tsx
-// pages/_app.tsx
-import "@meshsdk/react/styles.css";
-import { MeshProvider } from "@meshsdk/react";
-import type { AppProps } from "next/app";
+// app/page.tsx
+"use client";
 
-export default function App({ Component, pageProps }: AppProps) {
-  return (
-    <MeshProvider>
-      <Component {...pageProps} />
-    </MeshProvider>
-  );
-}
-```
-
-```tsx
-// pages/index.tsx
 import { CardanoWallet, useWallet, useLovelace } from "@meshsdk/react";
 
 export default function Home() {
@@ -471,20 +497,26 @@ export default function Home() {
 
 **Problem:** Hooks throw an error about missing provider.
 
-**Solution:** Wrap your app with `MeshProvider` at the root level:
+**Solution:** Wrap your app with `MeshProvider` at the root level. In the App Router, render it from a `"use client"` providers file used by `app/layout.tsx`:
 
 ```tsx
-// pages/_app.tsx
+// app/providers.tsx
+"use client";
+
 import { MeshProvider } from "@meshsdk/react";
 
-export default function App({ Component, pageProps }) {
-  return (
-    <MeshProvider>
-      <Component {...pageProps} />
-    </MeshProvider>
-  );
+export function Providers({ children }: { children: React.ReactNode }) {
+  return <MeshProvider>{children}</MeshProvider>;
 }
 ```
+
+In the Pages Router, wrap `<Component {...pageProps} />` in `pages/_app.tsx` as shown in [Step 2](#step-2-add-the-meshprovider).
+
+### "createContext only works in Client Components"
+
+**Problem:** Next.js fails to render a page that imports `MeshProvider` or a Mesh hook.
+
+**Solution:** The file renders as a Server Component. Move `MeshProvider` into a providers file that starts with `"use client"` (see [Step 2](#step-2-add-the-meshprovider)), and add `"use client"` to the top of any page or component that calls `useWallet` or another Mesh hook.
 
 ### Styles not loading
 
@@ -510,16 +542,16 @@ import "@meshsdk/react/styles.css";
 
 **Problem:** TypeScript doesn't recognize wallet methods.
 
-**Solution:** The `wallet` object from `useWallet()` is a `MeshCardanoBrowserWallet` instance. Import types from `@meshsdk/wallet`:
+**Solution:** The `wallet` object from `useWallet()` is a `BrowserWallet` instance. Import types from `@meshsdk/wallet`:
 
 ```tsx
-import type { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import type { BrowserWallet } from "@meshsdk/wallet";
 ```
 
 ## Related Links
 
-- [UI Components](/docs/react/ui-components) - Pre-built wallet and badge components
-- [Wallet Hooks](/docs/react/wallet-hooks) - All available React hooks
+- [UI Components](/react/ui-components) - Pre-built wallet and badge components
+- [Wallet Hooks](/react/wallet-hooks) - All available React hooks
 - [Browser Wallet API](/apis/wallets/browserwallet) - Full CIP-30 wallet interface
 - [Providers](/providers) - Blockchain data providers
 - [GitHub Repository](https://github.com/MeshJS/mesh) - Source code and examples

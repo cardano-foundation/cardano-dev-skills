@@ -10,7 +10,7 @@ This page covers installing the binary, running it as a systemd service under it
 ## 1. Installing Amaru as a systemd service
 
 :::info version reference
-Amaru releases follow a calendar-based scheme (e.g. `10.11.20261112`). Always check the [releases page](https://github.com/pragma-org/amaru/releases) for the latest version before installing. Amaru is still in an exploratory phase, so expect frequent releases and occasional breaking changes.
+Amaru releases follow a calendar-based scheme (e.g. `10.11.20261204`). Always check the [releases page](https://github.com/pragma-org/amaru/releases) for the latest version before installing. Amaru is still in an exploratory phase, so expect frequent releases and occasional breaking changes.
 :::
 
 For production use, run amaru under systemd so it restarts automatically on failure or reboot.
@@ -21,14 +21,14 @@ The **Debian / RPM package** is the recommended path as it installs a dedicated 
 
 **Debian/Ubuntu:**
 ```bash
-VERSION=10.11.20261112 ARCH=x86_64  # check releases page for latest; also available for aarch64
+VERSION=10.11.20261204 ARCH=x86_64  # check releases page for latest; also available for aarch64
 curl -fsSL -o amaru-$VERSION-linux-$ARCH.deb "https://github.com/pragma-org/amaru/releases/download/v$VERSION/amaru-$VERSION-linux-$ARCH.deb"
 sudo apt install ./amaru-$VERSION-linux-$ARCH.deb
 ```
 
 **Fedora/RHEL/CentOS:**
 ```bash
-VERSION=10.11.20261112 ARCH=x86_64  # check releases page for latest; also available for aarch64
+VERSION=10.11.20261204 ARCH=x86_64  # check releases page for latest; also available for aarch64
 curl -fsSL -o amaru-$VERSION-linux-$ARCH.rpm "https://github.com/pragma-org/amaru/releases/download/v$VERSION/amaru-$VERSION-linux-$ARCH.rpm"
 sudo dnf install ./amaru-$VERSION-linux-$ARCH.rpm
 ```
@@ -89,7 +89,7 @@ AMARU_LOG_JSON=true
 # <mainnet|preprod|preview|testnet_<U32>> Target Cardano network.
 AMARU_NETWORK="mainnet"
 
-# <FILEPATH> Operational certificate, as an unencrypted cardano-cli `node.cert` text envelope.
+# <FILEPATH> Operational certificate, as binary CBOR or a legacy cardano-cli `node.cert` text envelope.
 # AMARU_OPERATOR_CERT=
 
 # <FILEPATH> KES signing key, as raw bytes (legacy cardano-cli `kes.skey` text envelopes are also accepted).
@@ -115,6 +115,9 @@ AMARU_PEERS_MIX="static!2@15m, inbound~6, shared~6, snapshot~3@1h, ledger~3@24h"
 
 # <UINT[ms|s|min|h]> After removing a misbehaving upstream peer, wait this long before allowing it to be re-added.
 AMARU_PEERS_REMOVAL_COOLDOWN="10min"
+
+# <BOOL> Share peer addresses with peers, and ask peers for theirs.
+AMARU_PEERS_SHARING=true
 
 # <FILEPATH> Path to a Cardano ledger peer snapshot JSON file (`bigLedgerPools`).
 # AMARU_PEERS_SNAPSHOT=
@@ -146,8 +149,8 @@ AMARU_S3_REGION="auto"
 # <BYTE_SIZE> Maximum in-memory log retention for the TUI.
 AMARU_TUI_LOG_RETENTION="100MiB"
 
-# <BOOL> Disable the embedded terminal dashboard, even in an interactive terminal.
-AMARU_TUI_OFF=false
+# <BOOL> Show the embedded terminal dashboard in an interactive terminal.
+AMARU_TUI=true
 
 # <MILLISECONDS> Interval between two OTLP metrics exports.
 OTEL_METRIC_EXPORT_INTERVAL=1000
@@ -251,7 +254,7 @@ You can get the full config list with the TUI under the config menu (press `ESC`
 │└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘│prices                        {mem=577/10000, cpu=721/10000000}                              ││
 │┌─ TUI options ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐│collateral percentage         150                                                            ││
 ││Option              Env                     Value                                                                                               ││ref script fee per byte       15/1                                                           ││
-││--tui-off           AMARU_TUI_OFF           false                                                                                               ││max ref script size per tx    204800                                                         ││
+││--tui               AMARU_TUI               true                                                                                                ││max ref script size per tx    204800                                                         ││
 ││--tui-log-retention AMARU_TUI_LOG_RETENTION 104857600 B                                                                                         ││max ref script size per block 1048576                                                        ││
 │└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘│ref script stride             25600                                                          ││
 │┌─ Advanced options ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐│ref script multiplier         6/5                                                            ││
@@ -449,3 +452,5 @@ Best practice is to back up `--db-chain`/`--db-ledger` before upgrading across a
 :::warning
 When using the CLI directly, `AMARU_DB_CHAIN_AUTOMATIC_MIGRATION` defaults to `false`, so if a db migration is needed, Amaru won't start and will ask to use `--db-chain-automatic-migration` in order to perform the upgrade.
 :::
+
+To forge blocks with this node, continue to [Block Producer](06-amaru-block-producer.md).

@@ -1,6 +1,6 @@
 ---
 title: "Wallet Integration"
-description: "Connect any Cardano wallet to your dApp with Mesh SDK's unified API."
+description: "Why Cardano wallet integration is hard and how Mesh handles it: one CIP-30 API for every browser wallet, React components and headless wallets."
 ---
 
 import Link from "next/link";
@@ -11,7 +11,7 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   description="Connect any Cardano wallet to your dApp using Mesh SDK's unified wallet API and pre-built React components."
   totalTime="PT10M"
   steps={[
-    { name: "Install Mesh packages", text: "Run npm install @meshsdk/core @meshsdk/react to add wallet support." },
+    { name: "Install Mesh packages", text: "Run npm install @meshsdk/core @meshsdk/wallet @meshsdk/react to add wallet support." },
     { name: "Add CardanoWallet component", text: "Use the pre-built CardanoWallet React component for instant multi-wallet support." },
     { name: "Access wallet methods", text: "Use the useWallet hook to access connected wallet methods like getUtxosMesh, signTx, and submitTx." }
   ]}
@@ -29,7 +29,7 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
     },
     {
       question: "How do I detect installed Cardano wallets?",
-      answer: "Mesh provides MeshCardanoBrowserWallet.getInstalledWallets() to automatically detect all installed CIP-30 compatible wallets without manual detection code."
+      answer: "Mesh provides BrowserWallet.getInstalledWallets() to automatically detect all installed CIP-30 compatible wallets without manual detection code."
     },
     {
       question: "Can I support all Cardano wallets with one integration?",
@@ -73,7 +73,7 @@ Mesh normalizes wallet differences with a unified API.
 ### Quick start
 
 ```bash
-npm install @meshsdk/core @meshsdk/react
+npm install @meshsdk/core @meshsdk/wallet @meshsdk/react
 ```
 
 ### Option 1: CardanoWallet component
@@ -123,23 +123,23 @@ function WalletButton() {
 }
 ```
 
-### Option 3: MeshCardanoBrowserWallet class
+### Option 3: BrowserWallet class
 
 For full control:
 
 ```typescript
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 // Detect installed wallets
-const wallets = MeshCardanoBrowserWallet.getInstalledWallets();
+const wallets = BrowserWallet.getInstalledWallets();
 
 // Connect to specific wallet
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
+const wallet = await BrowserWallet.enable("eternl");
 
 // Unified API regardless of wallet
-const utxos = await wallet.getUtxosMesh();
-const address = await wallet.getChangeAddressBech32();
-const balance = await wallet.getBalanceMesh();
+const utxos = await wallet.getUtxos();
+const address = await wallet.getChangeAddress();
+const balance = await wallet.getBalance();
 ```
 
 ---
@@ -218,12 +218,12 @@ async function connectWallet(walletId) {
 Build a branded wallet selector:
 
 ```tsx
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BrowserWallet } from "@meshsdk/wallet";
 import { useWallet } from "@meshsdk/react";
 
 function CustomWalletSelector() {
   const { connect, connected, wallet, disconnect } = useWallet();
-  const installedWallets = MeshCardanoBrowserWallet.getInstalledWallets();
+  const installedWallets = BrowserWallet.getInstalledWallets();
 
   if (connected) {
     return (
@@ -254,22 +254,22 @@ function CustomWalletSelector() {
 For backend operations:
 
 ```typescript
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 import { BlockfrostProvider } from "@meshsdk/core";
 
 const provider = new BlockfrostProvider("<api-key>");
 
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+const wallet = new MeshWallet({
   networkId: 0,
-  walletAddressType: AddressType.Base,
   fetcher: provider,
   submitter: provider,
-  mnemonic: ["your", "mnemonic", "words", "..."],
+  key: { type: "mnemonic", words: ["your", "mnemonic", "words", "..."] },
 });
+await wallet.init();
 
-// Same API as MeshCardanoBrowserWallet
-const address = await wallet.getChangeAddressBech32();
-const utxos = await wallet.getUtxosMesh();
+// Same API as BrowserWallet
+const address = await wallet.getChangeAddress();
+const utxos = await wallet.getUtxos();
 ```
 
 ---

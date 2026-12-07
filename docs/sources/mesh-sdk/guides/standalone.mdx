@@ -91,7 +91,7 @@ Update `package.json` with ES module settings:
 Install the required packages:
 
 ```bash
-npm install tsx @meshsdk/core
+npm install tsx @meshsdk/core @meshsdk/wallet
 ```
 
 - `tsx` - Runs TypeScript files directly without compilation
@@ -106,48 +106,50 @@ Create `index.ts`:
 ```typescript
 import {
   BlockfrostProvider,
-  MeshTxBuilder,
+  output,
+  TxBuilder,
 } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 
 // Configure the blockchain provider
 const provider = new BlockfrostProvider("YOUR_BLOCKFROST_KEY");
 
 // Initialize wallet with mnemonic
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+const wallet = new MeshWallet({
   networkId: 0, // 0 = testnet, 1 = mainnet
-  walletAddressType: AddressType.Base,
   fetcher: provider,
   submitter: provider,
-  mnemonic: [
-    "your", "twelve", "word", "mnemonic",
-    "phrase", "goes", "here", "replace",
-    "with", "actual", "words", "now",
-  ],
+  key: {
+    type: "mnemonic",
+    words: [
+      "your", "twelve", "word", "mnemonic",
+      "phrase", "goes", "here", "replace",
+      "with", "actual", "words", "now",
+    ],
+  },
 });
+await wallet.init();
 
 // Get wallet info
-const utxos = await wallet.getUtxosMesh();
-const changeAddress = await wallet.getChangeAddressBech32();
+const utxos = await wallet.getUtxos();
+const changeAddress = await wallet.getChangeAddress();
 
 console.log("Wallet address:", changeAddress);
 console.log("UTxO count:", utxos.length);
 
 // Build and send a transaction
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider }); // "mainnet" with networkId: 1
 
 const recipientAddress = "addr_test1qp2k7wnshzngpqw0xmy33hvexw4aeg60yr79x3yeeqt3s2uvldqg2n2p8y4kyjm8sqfyg0tpq9042atz0fr8c3grjmysdp6yv3";
 
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "1000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 1_000_000n } }),
+  { payer: wallet }, // the wallet pays and gets the change
+);
 
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign();
+await built.submit();
+const txHash = built.txHash;
 
 console.log("Transaction submitted:", txHash);
 ```
@@ -187,9 +189,10 @@ Here is the complete `index.ts` with environment variables:
 ```typescript
 import {
   BlockfrostProvider,
-  MeshTxBuilder,
+  output,
+  TxBuilder,
 } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 
 // Load from environment variables for security
 const BLOCKFROST_KEY = process.env.BLOCKFROST_KEY!;
@@ -203,16 +206,16 @@ if (!BLOCKFROST_KEY || !MNEMONIC) {
 const provider = new BlockfrostProvider(BLOCKFROST_KEY);
 
 async function main() {
-  const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+  const wallet = new MeshWallet({
     networkId: 0,
-    walletAddressType: AddressType.Base,
     fetcher: provider,
     submitter: provider,
-    mnemonic: MNEMONIC.split(" "),
+    key: { type: "mnemonic", words: MNEMONIC.split(" ") },
   });
+  await wallet.init();
 
-  const utxos = await wallet.getUtxosMesh();
-  const changeAddress = await wallet.getChangeAddressBech32();
+  const utxos = await wallet.getUtxos();
+  const changeAddress = await wallet.getChangeAddress();
 
   console.log("Wallet address:", changeAddress);
   console.log("Available UTxOs:", utxos.length);
@@ -222,18 +225,18 @@ async function main() {
     process.exit(1);
   }
 
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
+  const builder = new TxBuilder({ network: "preprod", provider });
 
   const recipientAddress = "addr_test1qp2k7wnshzngpqw0xmy33hvexw4aeg60yr79x3yeeqt3s2uvldqg2n2p8y4kyjm8sqfyg0tpq9042atz0fr8c3grjmysdp6yv3";
 
-  const unsignedTx = await txBuilder
-    .txOut(recipientAddress, [{ unit: "lovelace", quantity: "1000000" }])
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    output({ address: recipientAddress, value: { lovelace: 1_000_000n } }),
+    { payer: wallet },
+  );
 
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  const txHash = await wallet.submitTx(signedTx);
+  await built.sign();
+  await built.submit();
+  const txHash = built.txHash;
 
   console.log("Transaction submitted:", txHash);
   console.log(`View on explorer: https://preprod.cardanoscan.io/transaction/${txHash}`);
@@ -267,16 +270,16 @@ BLOCKFROST_KEY=your_key MNEMONIC="your twelve word phrase" npm run dev
 
 **Cause:** The API key is incorrect or for the wrong network.
 
-**Solution:** Verify the key at [blockfrost.io](https://blockfrost.io/). Use a Preprod key for testnet (`networkId: 0`) or Mainnet key for mainnet (`networkId: 1`).
+**Solution:** Verify the key at [blockfrost.io](https://blockfrost.io/). Use a Preprod key for testnet (`networkId: 0`, and `network: "preprod"` on the builder) or Mainnet key for mainnet (`networkId: 1`, and `network: "mainnet"`).
 
 ### Transaction failed
 
 **Cause:** Various issues like insufficient funds, invalid addresses, or network problems.
 
-**Solution:** Check the error message. Common fixes:
+**Solution:** Check the error's `code`, such as `INSUFFICIENT_FUNDS` or `INVALID_ADDRESS` (see [Errors](/apis/txbuilder/errors)). Common fixes:
 - Ensure you have enough ADA (at least 2 ADA for most transactions)
 - Verify the recipient address is valid
-- Wait and retry if the network is congested
+- After `SUBMIT_FAILED` the transaction may still land: look it up on the explorer before you run the script again
 
 ### TypeScript errors
 
@@ -285,7 +288,7 @@ BLOCKFROST_KEY=your_key MNEMONIC="your twelve word phrase" npm run dev
 **Solution:** Ensure you have the latest `@meshsdk/core` installed:
 
 ```bash
-npm install @meshsdk/core@latest
+npm install @meshsdk/core@latest @meshsdk/wallet@latest
 ```
 
 ## References

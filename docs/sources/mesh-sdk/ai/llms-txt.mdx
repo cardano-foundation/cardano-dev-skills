@@ -8,14 +8,18 @@ Mesh provides an `llms.txt` file that contains all documentation and code exampl
 
 ## Overview
 
-The `llms.txt` file follows an [emerging standard](https://llmstxt.org/) for providing documentation to large language models. It contains:
+The `llms.txt` file follows an [emerging standard](https://llmstxt.org/) for providing documentation to large language models. Mesh serves a family of files built from these docs on every release:
 
-- Complete API reference for all Mesh packages
-- Working code examples with imports
-- Common patterns and best practices
-- Troubleshooting guides
+| File | What it holds |
+|------|---------------|
+| [`/llms.txt`](https://meshjs.dev/llms.txt) | A short index: a "Start here" list, agent resources, then every page with its description. Each link points at the page's markdown version |
+| `/<page>.md` | Any docs page as plain markdown: add `.md` to its URL, for example [`/apis/txbuilder/basics.md`](https://meshjs.dev/apis/txbuilder/basics.md). Each starts with YAML frontmatter giving its title, description and URL |
+| `/llms-full/<section>.txt` | Every current page of one section as markdown, for example [`/llms-full/apis.txt`](https://meshjs.dev/llms-full/apis.txt) or [`/llms-full/react.txt`](https://meshjs.dev/llms-full/react.txt). `/llms.txt` lists them all |
+| [`/llms-full.txt`](https://meshjs.dev/llms-full.txt) | Every page in one file. It is large, so prefer a section file when you only need part of the docs |
 
-Because the file uses standardized markdown formatting, AI tools can parse and index it consistently across different platforms.
+Pages about the legacy `MeshTxBuilder` are listed under "Optional" in `/llms.txt`, marked `deprecated: true` in their frontmatter, and left out of the section files.
+
+Agents that send `Accept: text/markdown` get the markdown version of a page at its normal URL.
 
 ## Use Cases
 
@@ -43,8 +47,8 @@ Once indexed, reference Mesh docs in any chat by typing `@Docs` and selecting th
 
 ### ChatGPT or Claude
 
-1. Download the file: <Link href="/llms.txt">meshjs.dev/llms.txt</Link>
-2. Upload to your conversation as a file attachment
+1. Download the section you need, for example <Link href="/llms-full/apis.txt">meshjs.dev/llms-full/apis.txt</Link>, or give the assistant a page's `.md` URL
+2. Upload it to your conversation as a file attachment
 3. Ask questions about Mesh SDK
 
 ### Programmatic Access
@@ -68,7 +72,7 @@ Access the file directly at: <Link href="/llms.txt">meshjs.dev/llms.txt</Link>
 |---------------------------|----------|
 | Requires manual searching | AI searches contextually |
 | May be outdated in AI training data | Always current |
-| Split across multiple pages | Single, complete file |
+| Split across multiple pages | One index, one file per section, or one complete file |
 | Formatted for humans only | Optimized for both humans and AI |
 
 ## How to Use in Your Projects
@@ -78,7 +82,7 @@ Once you add `llms.txt` to your AI tool, you can ask questions like:
 - "How do I build a transaction that sends 5 ADA using Mesh?"
 - "Show me how to connect a browser wallet with CIP-30"
 - "Generate a minting transaction for an NFT collection"
-- "What's the correct order of methods for MeshTxBuilder?"
+- "Which TxBuilder parts spend a UTxO locked at a Plutus script?"
 
 The AI responds with accurate, up-to-date code based on the latest Mesh documentation.
 
@@ -98,11 +102,13 @@ The AI responds with accurate, up-to-date code based on the latest Mesh document
 
 ### File is too large for upload
 
-- Some AI tools have file size limits
-- Use the MCP server instead for real-time access: [MCP Setup](/docs/ai/mcp)
+- Some AI tools have file size limits, and `/llms-full.txt` holds every page
+- Use a section file such as `/llms-full/apis.txt`, or single pages by their `.md` URL
+- Or use the MCP server, which searches and reads pages on demand: [MCP Setup](/ai/mcp)
 
 ## Related Resources
 
-- [MCP Server](/docs/ai/mcp) - Real-time AI integration for VS Code, Cursor, and Claude Desktop
-- [Agent Skills](/docs/ai/skills) - Deep Mesh knowledge for AI coding assistants
-- [MeshAI Chatbot](/docs/ai/chatbot) - Browser-based AI assistant
+- [Mesh for AI Coding Agents](/ai/agents) - What an agent needs to write correct Mesh code
+- [MCP Server](/ai/mcp) - Real-time AI integration for VS Code, Cursor, and Claude Desktop
+- [Agent Skills](/ai/skills) - Deep Mesh knowledge for AI coding assistants
+- [MeshAI Chatbot](/ai/chatbot) - Browser-based AI assistant

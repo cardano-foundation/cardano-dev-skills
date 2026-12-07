@@ -56,6 +56,9 @@ type TransactionBody interface {
 	Inputs() []TransactionInput
 	Outputs() []TransactionOutput
 	TTL() uint64
+	// ProtocolParameterUpdates returns the update's target epoch and
+	// proposals, or a nil map when the transaction carries no update. An
+	// update with no proposals returns an empty, non-nil map.
 	ProtocolParameterUpdates() (uint64, map[Blake2b224]ProtocolParameterUpdate)
 	ValidityIntervalStart() uint64
 	ReferenceInputs() []TransactionInput
@@ -133,8 +136,7 @@ func transactionBodyFieldPresent(cborData []byte, field uint) bool {
 	if len(cborData) == 0 {
 		return false
 	}
-	var bodyFields map[uint]cbor.RawMessage
-	if _, err := cbor.DecodeLedgerMap(cborData, &bodyFields); err == nil {
+	if bodyFields, _, err := cbor.DecodeRawMap[uint](cborData); err == nil {
 		_, present := bodyFields[field]
 		return present
 	}
@@ -143,7 +145,8 @@ func transactionBodyFieldPresent(cborData []byte, field uint) bool {
 		len(txFields) == 0 {
 		return false
 	}
-	if _, err := cbor.DecodeLedgerMap(txFields[0], &bodyFields); err != nil {
+	bodyFields, _, err := cbor.DecodeRawMap[uint](txFields[0])
+	if err != nil {
 		return false
 	}
 	_, present := bodyFields[field]
@@ -376,10 +379,27 @@ func ValidateMapFields(
 	unsupportedFields []uint,
 	positiveFields ...uint,
 ) error {
-	var fields map[uint]cbor.RawMessage
-	if _, err := cbor.DecodeLedgerMap(cborData, &fields); err != nil {
+	fields, _, err := cbor.DecodeRawMap[uint](cborData)
+	if err != nil {
 		return err
 	}
+	return ValidateDecodedMapFields(
+		fields,
+		requiredFields,
+		nonEmptyFields,
+		unsupportedFields,
+		positiveFields...,
+	)
+}
+
+// ValidateDecodedMapFields applies the ledger field checks to an existing map.
+func ValidateDecodedMapFields[K uint | uint64](
+	fields map[K]cbor.RawMessage,
+	requiredFields []K,
+	nonEmptyFields []K,
+	unsupportedFields []K,
+	positiveFields ...K,
+) error {
 	for _, field := range requiredFields {
 		value, ok := fields[field]
 		if !ok {
@@ -456,10 +476,16 @@ func (b *TransactionBodyBase) SetCborReference(cborData []byte) {
 func decodeTransactionBodyFieldPresence(
 	cborData []byte,
 ) (transactionBodyFieldPresence, error) {
-	var bodyFields map[uint]cbor.RawMessage
-	if _, err := cbor.DecodeLedgerMap(cborData, &bodyFields); err != nil {
+	bodyFields, _, err := cbor.DecodeRawMap[uint](cborData)
+	if err != nil {
 		return transactionBodyFieldPresence{}, err
 	}
+	return fieldPresenceFromMap(bodyFields), nil
+}
+
+func fieldPresenceFromMap[K uint | uint64](
+	bodyFields map[K]cbor.RawMessage,
+) transactionBodyFieldPresence {
 	_, upperBoundPresent := bodyFields[3]
 	_, lowerBoundPresent := bodyFields[8]
 	_, currentTreasuryValuePresent := bodyFields[21]
@@ -471,7 +497,7 @@ func decodeTransactionBodyFieldPresence(
 		currentTreasuryValue:       currentTreasuryValuePresent,
 		networkId:                  networkIdPresent,
 		totalCollateral:            totalCollateralPresent,
-	}, nil
+	}
 }
 
 // SetValidityIntervalLowerBoundPresence records whether transaction-body key
@@ -581,17 +607,32 @@ func (b *TransactionBodyBase) DecodeTransactionBodyFieldPresence(
 	if err != nil {
 		return err
 	}
-	if !b.validityIntervalUpperBoundPresent {
-		b.validityIntervalUpperBoundPresent = presence.validityIntervalUpperBound
-	}
+	presence.validityIntervalUpperBound = upperBound != 0 ||
+		presence.validityIntervalUpperBound
+	presence.currentTreasuryValue = currentTreasuryValueNonzero ||
+		presence.currentTreasuryValue
+	b.recordFieldPresence(presence)
+	return nil
+}
+
+// RecordTransactionBodyFieldPresence sets optional-field presence solely from
+// the keys in fields. Callers must pass the complete field map decoded from
+// the same CBOR bytes as the typed transaction body.
+func (b *TransactionBodyBase) RecordTransactionBodyFieldPresence(
+	fields map[uint64]cbor.RawMessage,
+) {
+	b.recordFieldPresence(fieldPresenceFromMap(fields))
+}
+
+func (b *TransactionBodyBase) recordFieldPresence(
+	presence transactionBodyFieldPresence,
+) {
+	b.validityIntervalUpperBoundPresent = presence.validityIntervalUpperBound
 	b.validityIntervalLowerBoundPresent = presence.validityIntervalLowerBound
 	b.validityIntervalLowerBoundRecorded = true
-	if !b.currentTreasuryValuePresent {
-		b.currentTreasuryValuePresent = presence.currentTreasuryValue
-	}
+	b.currentTreasuryValuePresent = presence.currentTreasuryValue
 	b.networkIdPresent = presence.networkId
 	b.totalCollateralPresent = presence.totalCollateral
-	return nil
 }
 
 // EncodeTransactionBodyWithValidityIntervalUpperBound encodes a constructed
@@ -720,6 +761,29 @@ func (b *TransactionBodyBase) Id() Blake2b256 {
 	return b.hash.Get(func() Blake2b256 {
 		return Blake2b256Hash(b.Cbor())
 	})
+}
+
+// TransactionBodyId returns a transaction id: the Blake2b-256 hash of the
+// body's stored CBOR, or, when base holds none, of the bytes encode returns.
+// Era transaction bodies pass their own MarshalCBOR as encode, because base
+// alone cannot encode the era-specific body that embeds it. A body with no
+// stored CBOR is one built in code or cleared with SetCbor(nil) after a
+// mutation; its id is not memoized, since its fields may still change. A body
+// that cannot be encoded has no transaction id. Id cannot report an error, so
+// such a body gets the zero hash: the hash of empty input would look like a
+// real id.
+func TransactionBodyId(
+	base *TransactionBodyBase,
+	encode func() ([]byte, error),
+) Blake2b256 {
+	if base.Cbor() != nil {
+		return base.Id()
+	}
+	data, err := encode()
+	if err != nil {
+		return Blake2b256{}
+	}
+	return Blake2b256Hash(data)
 }
 
 func (b *TransactionBodyBase) Inputs() []TransactionInput {

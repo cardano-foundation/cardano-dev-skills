@@ -1,6 +1,6 @@
 ---
 title: "Cardano Transaction Parser"
-description: "Parse, analyze, and test Cardano transactions from CBOR hex."
+description: "Parse Cardano transaction CBOR into readable inputs, outputs and mints with Mesh TxParser, then assert on the result in unit tests with TxTester."
 icon: MagnifyingGlassIcon
 ---
 
@@ -27,11 +27,11 @@ import {
 
 ```tsx
 import { BlockfrostProvider, TxParser } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 // Initialize parser
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 // Parse a transaction

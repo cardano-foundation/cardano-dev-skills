@@ -19,7 +19,9 @@ import { HowToSchema } from "@/components/seo";
   ]}
 />
 
-## Overview
+To mint Cardano NFTs from Node.js with Mesh, load a headless wallet from a mnemonic, build a `mint.native(...)` part with a native forging script and CIP-25 metadata, and pass it with outputs to the recipients to `TxBuilder.build()`, then sign and submit. No browser or wallet extension is involved.
+
+## Why mint on the server?
 
 Server-side minting lets you create Cardano NFTs without a browser. This is ideal for automated token distribution, airdrops, and backend services. This guide uses the [CIP-25](https://cips.cardano.org/cip/CIP-0025) metadata standard for NFT token metadata on Cardano.
 
@@ -39,7 +41,7 @@ Server-side minting lets you create Cardano NFTs without a browser. This is idea
 
 30 minutes
 
-## Quick Start
+## What is the fastest way to start?
 
 Clone the example repository:
 
@@ -51,7 +53,7 @@ npm install
 
 Add your credentials to the config and run `npm start`.
 
-## Step-by-Step Guide
+## How do I mint NFTs from Node.js step by step?
 
 ### Step 1: Set up the project
 
@@ -61,7 +63,7 @@ Create a new Node.js project:
 mkdir nodejs-minting
 cd nodejs-minting
 npm init -y
-npm install typescript @meshsdk/core --save
+npm install typescript @meshsdk/core @meshsdk/wallet --save
 npm install --save-dev typescript
 npx tsc --init
 ```
@@ -160,13 +162,16 @@ Create `src/main.ts`:
 
 ```typescript
 import {
-  MeshTxBuilder,
+  TxBuilder,
   ForgeScript,
   BlockfrostProvider,
+  metadata as metadataPart, // ./metadata.js holds the token metadata as `metadata`
+  mint,
+  output,
   resolveScriptHash,
   stringToHex,
 } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 import type { AssetMetadata } from "@meshsdk/core";
 
 import { metadata } from "./metadata.js";
@@ -190,15 +195,15 @@ async function main() {
   const provider = new BlockfrostProvider(BLOCKFROST_KEY);
 
   // Initialize wallet
-  const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+  const wallet = new MeshWallet({
     networkId: NETWORK_ID,
-    walletAddressType: AddressType.Base,
     fetcher: provider,
     submitter: provider,
-    mnemonic: MNEMONIC,
+    key: { type: "mnemonic", words: MNEMONIC },
   });
+  await wallet.init();
 
-  const walletAddress = await wallet.getChangeAddressBech32();
+  const walletAddress = await wallet.getChangeAddress();
   console.log("Wallet address:", walletAddress);
 
   // Create forging script from wallet address
@@ -207,22 +212,23 @@ async function main() {
   console.log("Policy ID:", policyId);
 
   // Get UTxOs
-  const utxos = await wallet.getUtxosMesh();
+  const utxos = await wallet.getUtxos();
   if (utxos.length === 0) {
     throw new Error("No UTxOs available. Fund the wallet first.");
   }
   console.log("Available UTxOs:", utxos.length);
 
   // Build the transaction
-  const txBuilder = new MeshTxBuilder({
-    fetcher: provider,
-    verbose: true,
-  });
+  const builder = new TxBuilder({ network: "preprod", provider }); // "mainnet" when NETWORK_ID is 1
 
   // Prepare transaction metadata
   const txMetadata: Record<string, Record<string, AssetMetadata>> = {
     [policyId]: {},
   };
+
+  // One mint part holds every token of the policy
+  const assets: Record<string, bigint> = {};
+  const outputs: ReturnType<typeof output>[] = [];
 
   // Add mint and output for each recipient
   for (const [recipientAddress, assetName] of Object.entries(recipients)) {
@@ -241,22 +247,24 @@ async function main() {
     txMetadata[policyId][assetName] = assetMetadata;
 
     // Add mint instruction and output
-    txBuilder
-      .mint("1", policyId, tokenNameHex)
-      .mintingScript(forgingScript)
-      .txOut(recipientAddress, [{ unit: assetUnit, quantity: "1" }]);
+    assets[tokenNameHex] = 1n;
+    outputs.push(output({ address: recipientAddress, value: { [assetUnit]: 1n } }));
   }
 
-  // Complete the transaction
-  const unsignedTx = await txBuilder
-    .metadataValue(721, txMetadata)
-    .changeAddress(walletAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+  // Complete the transaction: the wallet pays and gets the change
+  const built = await builder.build(
+    [
+      mint.native({ script: forgingScript, assets }),
+      outputs,
+      metadataPart({ metadataLabel: 721n, value: txMetadata }),
+    ],
+    { payer: wallet },
+  );
 
   // Sign and submit
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  const txHash = await wallet.submitTx(signedTx);
+  await built.sign();
+  await built.submit();
+  const txHash = built.txHash;
 
   console.log("");
   console.log("Transaction submitted successfully!");
@@ -306,7 +314,8 @@ nodejs-minting/
     "start": "tsc && node ./dist/main.js"
   },
   "dependencies": {
-    "@meshsdk/core": "^1.0.0"
+    "@meshsdk/core": "^2.0.0",
+    "@meshsdk/wallet": "^2.0.0"
   },
   "devDependencies": {
     "typescript": "^5.0.0"

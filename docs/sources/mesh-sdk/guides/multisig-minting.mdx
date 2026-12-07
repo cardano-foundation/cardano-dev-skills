@@ -57,7 +57,7 @@ View the complete implementation:
 
 Create a client component to connect the user's browser wallet:
 
-```typescript
+```tsx
 // components/MintButton.tsx
 "use client";
 
@@ -106,7 +106,7 @@ export function MintButton() {
       const submitResponse = await fetch("/api/mint/submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ signedTx }),
+        body: JSON.stringify({ unsignedTx, signedTx }),
       });
 
       const { txHash } = await submitResponse.json();
@@ -154,20 +154,23 @@ Create an API route that builds the minting transaction:
 
 import { NextResponse } from "next/server";
 import {
-  MeshTxBuilder,
+  TxBuilder,
   BlockfrostProvider,
   ForgeScript,
+  metadata,
+  mint,
+  output,
   resolveScriptHash,
   stringToHex,
 } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 import type { UTxO, AssetMetadata } from "@meshsdk/core";
 
 // Server wallet configuration (never expose in client)
 const MNEMONIC = process.env.MINTING_WALLET_MNEMONIC!;
 const BLOCKFROST_KEY = process.env.BLOCKFROST_KEY!;
 const BANK_ADDRESS = process.env.BANK_WALLET_ADDRESS!;
-const MINTING_FEE = "5000000";
+const MINTING_FEE = 5_000_000n;
 
 export async function POST(request: Request) {
   const { recipientAddress, utxos } = await request.json() as {
@@ -178,16 +181,16 @@ export async function POST(request: Request) {
   // Initialize provider and application wallet
   const provider = new BlockfrostProvider(BLOCKFROST_KEY);
 
-  const appWallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+  const appWallet = new MeshWallet({
     networkId: 0,
-    walletAddressType: AddressType.Base,
     fetcher: provider,
     submitter: provider,
-    mnemonic: MNEMONIC.split(" "),
+    key: { type: "mnemonic", words: MNEMONIC.split(" ") },
   });
+  await appWallet.init();
 
   // Create forging script from application wallet
-  const appAddress = await appWallet.getChangeAddressBech32();
+  const appAddress = await appWallet.getChangeAddress();
   const forgingScript = ForgeScript.withOneSignature(appAddress);
   const policyId = resolveScriptHash(forgingScript);
 
@@ -204,33 +207,28 @@ export async function POST(request: Request) {
   };
 
   // Build the transaction
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  // Add user UTxOs as inputs
-  for (const utxo of utxos) {
-    txBuilder.txIn(
-      utxo.input.txHash,
-      utxo.input.outputIndex,
-      utxo.output.amount,
-      utxo.output.address
-    );
-  }
+  const built = await builder.build(
+    [
+      // Mint the NFT
+      mint.native({ script: forgingScript, assets: { [tokenNameHex]: 1n } }),
+      // Send NFT to user
+      output({ address: recipientAddress, value: { [assetUnit]: 1n } }),
+      // Send minting fee to bank
+      output({ address: BANK_ADDRESS, value: { lovelace: MINTING_FEE } }),
+      // Add metadata
+      metadata({
+        metadataLabel: 721n,
+        value: { [policyId]: { [assetName]: assetMetadata } },
+      }),
+    ],
+    // User UTxOs pay, and the change goes back to the user
+    { payer: { changeAddress: recipientAddress, utxos } },
+  );
 
-  const unsignedTx = await txBuilder
-    // Mint the NFT
-    .mint("1", policyId, tokenNameHex)
-    .mintingScript(forgingScript)
-    // Send NFT to user
-    .txOut(recipientAddress, [{ unit: assetUnit, quantity: "1" }])
-    // Send minting fee to bank
-    .txOut(BANK_ADDRESS, [{ unit: "lovelace", quantity: MINTING_FEE }])
-    // Add metadata
-    .metadataValue(721, { [policyId]: { [assetName]: assetMetadata } })
-    // Change goes back to user
-    .changeAddress(recipientAddress)
-    .complete();
-
-  return NextResponse.json({ unsignedTx, policyId });
+  // Unsigned: the user signs first
+  return NextResponse.json({ unsignedTx: built.tx, policyId });
 }
 ```
 
@@ -244,32 +242,40 @@ Create an API route to add the server signature and submit:
 // app/api/mint/submit/route.ts
 
 import { NextResponse } from "next/server";
-import { BlockfrostProvider } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/wallet";
 
 const MNEMONIC = process.env.MINTING_WALLET_MNEMONIC!;
 const BLOCKFROST_KEY = process.env.BLOCKFROST_KEY!;
 
 export async function POST(request: Request) {
-  const { signedTx } = await request.json() as { signedTx: string };
+  const { unsignedTx, signedTx } = await request.json() as {
+    unsignedTx: string;
+    signedTx: string;
+  };
 
   const provider = new BlockfrostProvider(BLOCKFROST_KEY);
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  const appWallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+  const appWallet = new MeshWallet({
     networkId: 0,
-    walletAddressType: AddressType.Base,
     fetcher: provider,
     submitter: provider,
-    mnemonic: MNEMONIC.split(" "),
+    key: { type: "mnemonic", words: MNEMONIC.split(" ") },
   });
+  await appWallet.init();
+
+  // The transaction the build endpoint made, with the user's signature
+  const tx = await builder.fromCbor(unsignedTx);
+  await tx.addWitnesses(signedTx); // the wallet's witness set, or the transaction it signed
 
   // Add application signature (partial signing)
-  const fullySignedTx = await appWallet.signTx(signedTx, true);
+  await tx.sign({ signers: appWallet });
 
   // Submit the transaction
-  const txHash = await appWallet.submitTx(fullySignedTx);
+  await tx.submit();
 
-  return NextResponse.json({ txHash });
+  return NextResponse.json({ txHash: tx.txHash });
 }
 ```
 
@@ -293,7 +299,7 @@ Here is the complete flow in a single file for reference:
 
 **Client Component:**
 
-```typescript
+```tsx
 "use client";
 
 import { useState } from "react";
@@ -333,7 +339,7 @@ export function MultiSigMint() {
       const submitRes = await fetch("/api/mint/submit", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ signedTx: userSignedTx }),
+        body: JSON.stringify({ unsignedTx, signedTx: userSignedTx }),
       });
       const { txHash } = await submitRes.json();
 
@@ -396,9 +402,9 @@ export function MultiSigMint() {
 
 ### Signature verification failed
 
-**Cause:** The transaction was modified after the user signed.
+**Cause:** The transaction was modified after the user signed. `addWitnesses` then throws `INVALID_WITNESS`: the user's signature is not of that transaction.
 
-**Solution:** Never modify the transaction after the user signs. Build the complete transaction before returning it to the client.
+**Solution:** Never modify the transaction after the user signs. Build the complete transaction before returning it to the client, and send the same `unsignedTx` back with the signature.
 
 ### Insufficient funds
 

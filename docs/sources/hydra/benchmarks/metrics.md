@@ -89,7 +89,7 @@ figure is a criterion OLS mean; recorded baselines live in
 
 | Benchmark (source) | Measures | How to run |
 | --- | --- | --- |
-| `hydra-node:snapshot` (`hydra-node/bench/snapshot/Main.hs`) | Per-snapshot `ReqSn` to `AckSn` work over a UTxO-size by txs-per-snapshot grid: `full-update` (the whole `update` handling a `ReqSn`), `ledger-apply-only`, `accumulator-only`, `sign-only`, and `update-and-aggregate` | `just bench-snapshot` |
+| `hydra-node:snapshot` (`hydra-node/bench/snapshot/Main.hs`) | `ReqTx`, `ReqSn`, partial/final `AckSn`, node and API aggregation with matching outcome demands, and ledger/accumulator/signing diagnostics. See [HeadLogic execution time](./head-logic.md). | `just bench-snapshot` |
 | `hydra-tx:accumulator` (`hydra-tx/bench/accumulator/Main.hs`) | Accumulator operations across UTxO-set sizes: build, TxOut extraction and serialization, membership-proof creation, and commitment / hash | `cabal bench hydra-tx:accumulator-bench` (set `BENCH_MAX_UTXO` to include the largest sizes) |
 | `hydra-node:micro` (`hydra-node/bench/micro-bench`) | Cardano ledger apply cost inside a head; published on the _Ledger micro-benchmarks_ page | `cabal bench hydra-node:micro` |
 | `hydra-node:tx-cost` (`hydra-node/bench/tx-cost`) | Per-transaction on-chain cost for each protocol transaction: serialized size, memory and CPU execution units, and minimum fee | `cabal bench hydra-node:tx-cost` |
@@ -109,8 +109,10 @@ end-to-end numbers to see where a round's time is spent.
 
 ## Runtime metrics (Prometheus)
 
-Enable `/metrics` with `--monitoring-port`. The endpoint binds before node
-initialization and its failure terminates the node. Scrape availability (`up`),
+Enable `/metrics` with `--monitoring-port`. The endpoint binds to `127.0.0.1`
+by default; use `--monitoring-host` to expose it on another interface. The
+endpoint binds before node initialization and its failure terminates the node.
+Scrape availability (`up`),
 chain synchronization (`hydra_node_synced`), network connectivity
 (`hydra_network_connected`) and protocol progress are separate signals.
 
@@ -311,7 +313,7 @@ alert checks each operation separately; it measures progress for that operation,
 not the age of individual concurrent API requests.
 
 Fanout operation failures are available by summing
-`hydra_chain_operation_failures_total{operation=~"fanout|partial_fanout|final_fanout"}`
+`hydra_chain_operation_failures_total{operation=~"fanout|partial_fanout|final_partial_fanout"}`
 without the `operation` label.
 
 Keep no-traffic windows empty instead of presenting them as zero latency. The

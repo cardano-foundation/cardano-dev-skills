@@ -1,6 +1,6 @@
 ---
 title: "Content Ownership Contract"
-description: "Register and manage ownership of digital content on-chain"
+description: "Register digital content, such as IPFS files, and its owner in an on-chain registry with the Mesh content ownership contract and a user token."
 ---
 
 import Link from "next/link";
@@ -21,7 +21,7 @@ The Content Ownership contract creates an on-chain registry for digital content 
 ### Install the Package
 
 ```bash
-npm install @meshsdk/contract @meshsdk/core
+npm install @meshsdk/contract @meshsdk/core @meshsdk/wallet
 ```
 
 ### Setup Overview
@@ -68,23 +68,18 @@ contract.mintOneTimeMintingPolicy(): Promise<{ tx: string; paramUtxo: { outputIn
 
 ```typescript
 import { MeshContentOwnershipContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 // Initialize contract with operation address
 const contract = new MeshContentOwnershipContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   {
     operationAddress: "addr_test1qp...your_operation_address",
@@ -116,10 +111,8 @@ contract.setupOracleUtxo(): Promise<string>
 // Use the paramUtxo from step 1
 const contract = new MeshContentOwnershipContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   {
     operationAddress: "addr_test1qp...your_operation_address",
@@ -199,10 +192,8 @@ contract.createContentRegistry(): Promise<string>
 // Initialize with all reference script hashes
 const contract = new MeshContentOwnershipContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   {
     operationAddress: "addr_test1qp...your_operation_address",
@@ -366,27 +357,22 @@ console.log("Owner token:", content.ownerToken);
 
 ```typescript
 import { MeshContentOwnershipContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 async function contentOwnershipDemo() {
-  const wallet = await MeshCardanoBrowserWallet.enable("eternl");
+  const wallet = await BrowserWallet.enable("eternl");
   const provider = new BlockfrostProvider("<Your-API-Key>");
 
   // Step 1: Initial Setup (ONE TIME)
-  let meshTxBuilder = new MeshTxBuilder({
-    fetcher: provider,
-    submitter: provider,
-  });
+  const builder = new TxBuilder({ network: "preprod", provider });
 
   const operationAddress = await wallet.getChangeAddress();
 
   let contract = new MeshContentOwnershipContract(
     {
-      mesh: meshTxBuilder,
-      fetcher: provider,
+      builder,
       wallet: wallet,
-      networkId: 0,
     },
     {
       operationAddress: operationAddress,
@@ -403,10 +389,8 @@ async function contentOwnershipDemo() {
   // Setup oracle
   contract = new MeshContentOwnershipContract(
     {
-      mesh: new MeshTxBuilder({ fetcher: provider, submitter: provider }),
-      fetcher: provider,
+      builder,
       wallet: wallet,
-      networkId: 0,
     },
     {
       operationAddress: operationAddress,
@@ -474,5 +458,5 @@ const config = {
 
 - [Source Code on GitHub](https://github.com/MeshJS/mesh/tree/main/packages/mesh-contract/src/content-ownership)
 - [IPFS Documentation](https://docs.ipfs.io/)
-- [MeshTxBuilder Documentation](/apis/transaction)
-- [Wallet Integration Guide](/wallets)
+- [TxBuilder Documentation](/apis/txbuilder)
+- [Wallet Integration Guide](/apis/wallets)

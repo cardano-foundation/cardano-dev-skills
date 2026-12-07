@@ -21,6 +21,7 @@ import (
 	"io"
 	"log/slog"
 	"math"
+	"net"
 	"net/http"
 	"runtime"
 	"slices"
@@ -30,6 +31,8 @@ import (
 	"github.com/blinklabs-io/dingo/chainsync"
 	"github.com/blinklabs-io/dingo/config/cardano"
 	"github.com/blinklabs-io/dingo/connmanager"
+	"github.com/blinklabs-io/dingo/database"
+	"github.com/blinklabs-io/dingo/database/indexerdb"
 	internalconfig "github.com/blinklabs-io/dingo/internal/config"
 	"github.com/blinklabs-io/dingo/internal/promutil"
 	"github.com/blinklabs-io/dingo/internal/version"
@@ -50,10 +53,11 @@ type StorageMode string
 const (
 	// StorageModeCore stores only consensus and chain state data.
 	// Witnesses, scripts, datums, redeemers, and tx metadata CBOR
-	// are skipped. Suitable for block producers with no APIs.
+	// are skipped. Current-chain consumers such as UTxO RPC may use it.
 	StorageModeCore StorageMode = "core"
 	// StorageModeAPI stores everything needed for API queries
-	// (blockfrost, utxorpc, mesh, kupo) in addition to core data.
+	// (blockfrost, mesh, kupo, and historical UTxO RPC queries) in
+	// addition to core data.
 	StorageModeAPI StorageMode = "api"
 )
 
@@ -78,14 +82,20 @@ type HistoryExpiryConfig struct {
 	Frequency time.Duration
 }
 
+// ImmutableDBConfig controls promotion of block bodies older than the security
+// parameter into cardano-node compatible chunk files.
+type ImmutableDBConfig struct {
+	PromoteBatch     int
+	PromoteFrequency time.Duration
+}
+
 // KoiosParityConfig controls the optional in-process Koios reward-parity
 // observer. When Enabled, Run() subscribes an observer to the
 // node's own EventBus (event.EpochTransitionEventType) that validates each
 // newly closed epoch's committed reward state directly against Koios
-// reference data as the node advances — see internal/koiosparity and
-// ARCHITECTURE.md's "Koios Parity Tracker" section. This is a one-off
-// validation aid, not a permanent subsystem; leave Enabled false for normal
-// node operation.
+// reference data as the node advances — see internal/koiosparity/README.md.
+// This is a one-off validation aid, not a permanent subsystem; leave Enabled
+// false for normal node operation.
 type KoiosParityConfig struct {
 	// Enabled subscribes the observer to epoch.transition when true.
 	Enabled bool
@@ -106,13 +116,27 @@ type KoiosParityConfig struct {
 	AllowPrivateAddresses bool
 	// APIKey is the Koios Bearer token for higher-rate-limit access.
 	APIKey string
-	// Strict stops/cancels the node on the first Koios/tool error or
-	// non-pass parity result, rather than logging it and continuing normal
-	// operation. The exceptions are an epoch whose only significant
-	// mismatches are reference_lag (Koios's data has not caught up yet) and
-	// a fetch that fails on Koios's daily quota; both are logged and
-	// recorded, and the epoch is retried, but neither stops the node.
+	// Strict stops/cancels the node on the first tool error, local cache
+	// error or non-pass parity result, rather than logging it and continuing
+	// normal operation. Three failures are logged, recorded and retried
+	// instead: an epoch whose only significant mismatches are reference_lag
+	// (Koios's data has not caught up yet) and a fetch that fails on Koios's
+	// daily quota never stop the node, and a Koios request that failed
+	// because Koios is unavailable (a transport error, timeout, 5xx or
+	// exhausted 408 budget) stops it only after UnavailableRetryLimit
+	// consecutive attempts.
 	Strict bool
+	// UnavailableRetryLimit bounds how many consecutive attempts at one
+	// epoch's check may fail because Koios is unavailable (a transport
+	// error, timeout, 5xx or exhausted 408 budget; daily-quota exhaustion
+	// never counts).
+	// In strict mode the attempt that reaches it stops the node; in
+	// non-strict mode it is logged at ERROR and the check keeps retrying. A
+	// Koios answer, including one that is still reference lag, resets the
+	// count. A failed check is retried every ten minutes at the fastest, so
+	// the default of 144 is at least about 24 hours of continuous
+	// unavailability. 0 selects the default.
+	UnavailableRetryLimit int
 	// GraceHours is the window after an epoch closes during which a missing
 	// Dingo-side row is treated as reference/sync lag rather than a
 	// failure. 0 selects the default (24).
@@ -197,14 +221,21 @@ type MidnightConfig struct {
 }
 
 type Config struct {
+	apiListenerFactory func(string, string) (net.Listener, error)
+
 	// cfg holds the internal configuration that was parsed from YAML/env/CLI.
 	// This is the single source of truth for all configuration fields.
 	cfg *internalconfig.Config
 
-	// mempoolCapacitySet records an explicit capacity (WithMempoolCapacity, a
-	// WithPluginSelection mempool config carrying one, or a loaded internal
-	// config), so the Leios default never replaces it.
+	// mempoolCapacitySet records capacity supplied through a mempool plugin
+	// selection or loaded configuration, so the Leios default never replaces it.
 	mempoolCapacitySet bool
+
+	// mempoolCapacityLeiosDefault records that the Leios mempool capacity
+	// came from the Leios or Musashi default rather than from the operator.
+	// Only that default follows whether the epoch's committee can reach its
+	// quorum; an explicit capacity is fixed.
+	mempoolCapacityLeiosDefault bool
 
 	// Runtime-only fields that are not loaded from YAML/env:
 	promRegistry      prometheus.Registerer
@@ -214,9 +245,10 @@ type Config struct {
 	intersectPoints   []ocommon.Point
 	listeners         []ListenerConfig
 
-	// Programmatic API-only fields (not in YAML/env):
+	// Tracing mirrors populated by programmatic options or loaded configuration.
 	tracing            bool
 	tracingStdout      bool
+	tracingComplete    bool
 	tracingEndpoint    string
 	tracingServiceName string
 	tracingSampleRatio float64
@@ -236,9 +268,35 @@ type Config struct {
 	localStateQueryViewMaxLifetime time.Duration
 	// Compatibility mirrors used by the composition layer. cfg remains the
 	// canonical loaded configuration; these are refreshed by syncCompatFields.
-	dataDir                         string
+	dataDir string
+	// chainInstanceName is this node instance's name. It is distinct
+	// from the plugin SDK chain implementation ID: multiple named instances
+	// may all run the built-in Cardano implementation.
+	chainInstanceName string
+	// metricExportDisabled lets a multi-node process appoint one node as the
+	// OTLP exporter for the shared registry. Every node still registers its
+	// labelled metrics in that registry.
+	metricExportDisabled bool
+	// metricExportNetworkDisabled omits a single network identity from a
+	// process metric export that contains series for multiple networks.
+	metricExportNetworkDisabled bool
+	// processTracingOwner controls the process-global OpenTelemetry provider
+	// and block-tracing state. A multi-node process appoints one owner.
+	processTracingOwner bool
+	// processTracing coordinates one provider with every named node's native
+	// transport recorders. It is nil for an independently-run Node.
+	processTracing *ProcessTracing
+	// tracingResourceNetworkDisabled omits one network identity when the
+	// process tracer receives spans from nodes on multiple networks.
+	tracingResourceNetworkDisabled bool
+	// malformedPluginSelections are capabilities WithPluginSelection could
+	// not store. The option cannot return an error, so New reports them.
+	malformedPluginSelections []hostplugin.Capability
+	// hasIndexerDB is set when the IndexerDB holds the API rows.
+	hasIndexerDB                    bool
 	bindAddr                        string
 	pluginSelections                map[hostplugin.Capability]hostplugin.Selection
+	storageFeatures                 []hostplugin.StorageFeature
 	network                         string
 	tlsCertFilePath, tlsKeyFilePath string
 	// apiConfig mirrors cfg.API -- the shared api.tls policy
@@ -260,12 +318,14 @@ type Config struct {
 	barkLifecycleOperatorCertificateFingerprints                                        []string
 	databaseLifecycle                                                                   internalconfig.DatabaseLifecycleConfig
 	historyExpiry                                                                       HistoryExpiryConfig
+	immutableDB                                                                         ImmutableDBConfig
 	mithrilCatchUp                                                                      MithrilCatchUpFactory
+	mithrilLedgerReimport                                                               MithrilLedgerReimportFactory
 	koiosParity                                                                         KoiosParityConfig
 	corsAllowedOrigins                                                                  []string
 	networkMagic                                                                        uint32
 	intersectTip, peerSharing, validateHistorical, strictUtxoValidation                 bool
-	skipRewardLiveStakeBackfillCheck                                                    bool
+	advertiseAddress                                                                    string
 	runMode                                                                             string
 	startEra                                                                            internalconfig.StartEra
 	shutdownTimeout                                                                     time.Duration
@@ -299,6 +359,7 @@ type Config struct {
 	blockProducerPools                                                                  []BlockProducerPool
 	shelleyKESAgentPlaintext                                                            bool
 	shelleyKESAgentProfile                                                              string
+	shelleyKESAgentShared                                                               bool
 	shelleyKESAgentAddresses                                                            []string
 	forgeSyncToleranceSlots, forgeStaleGapThresholdSlots                                uint64
 	forgeUpstreamStalenessSlots, forgeAppliedTipStalenessSlots                          uint64
@@ -307,10 +368,11 @@ type Config struct {
 	forgeEBSelectionReserve                                                             time.Duration
 	validateForgedBlock                                                                 bool
 	blockPipelineEnabled                                                                bool
+	blockPipelineEnabledSet                                                             bool
 	blockPipelineValidateEnabled                                                        bool
 	ledgerPrefetchAheadEnabled                                                          bool
+	ledgerUtxoCheckpointEpochs, ledgerUtxoCheckpointKeep                                int
 	ledgerValidateAheadEnabled                                                          bool
-	ledgerApplyRowBatchingEnabled                                                       bool
 	blockfetchLowWatermarkEnabled                                                       bool
 	minPoolMargin                                                                       uint
 	cip0203Enabled                                                                      bool
@@ -325,6 +387,8 @@ type Config struct {
 	chainsyncMaxClients                                                                 int
 	chainsyncStrategy                                                                   chainsync.HeaderSyncStrategy
 	storageMode                                                                         StorageMode
+	indexerMaxReadyLagBlocks                                                            uint64
+	indexerWriterFactory                                                                IndexerWriterFactory
 	cacheBlockLRUEntries, cacheHotUtxoEntries, cacheHotTxEntries                        int
 	cacheHotTxMaxBytes                                                                  int64
 }
@@ -349,8 +413,8 @@ func (n *Node) configPopulateNetworkMagic() error {
 	return nil
 }
 
-// configWrapPromRegistry wraps the prometheus registry with a "network" label
-// so that all metrics registered through it carry the network name automatically.
+// configWrapPromRegistry wraps the prometheus registry with chain-instance and
+// network labels so metrics from distinct instances never collapse together.
 func (n *Node) configWrapPromRegistry() {
 	if n.config.promRegistry == nil {
 		return
@@ -371,8 +435,15 @@ func (n *Node) configWrapPromRegistry() {
 	if networkName == "" {
 		return
 	}
+	chainName := n.config.chainInstanceName
+	if chainName == "" {
+		chainName = "cardano"
+	}
 	n.config.promRegistry = prometheus.WrapRegistererWith(
-		prometheus.Labels{"network": networkName},
+		prometheus.Labels{
+			"chain":   chainName,
+			"network": networkName,
+		},
 		n.config.promRegistry,
 	)
 }
@@ -603,6 +674,13 @@ func (n *Node) configValidate() error {
 	if _, err := version.HeaderProtocolMinor(n.config.cfg.CIP0203Enabled); err != nil {
 		return err
 	}
+	if n.config.cfg.AdvertiseAddress != "" {
+		if err := internalconfig.ValidateAdvertiseAddress(
+			n.config.cfg.AdvertiseAddress,
+		); err != nil {
+			return fmt.Errorf("invalid advertise address: %w", err)
+		}
+	}
 	// Default storageMode to "core" when unset, and validate.
 	storageMode := StorageMode(n.config.cfg.StorageMode)
 	if storageMode == "" {
@@ -631,8 +709,45 @@ func (n *Node) configValidate() error {
 				"WithShelleyKESKey, WithShelleyOperationalCertificate, " +
 				"WithShelleyKESAgentSocket, WithShelleyKESAgentMode, " +
 				"WithShelleyKESAgentRemote, WithShelleyKESAgentPlaintext and " +
-				"WithShelleyKESAgentProfile; set them in each pool",
+				"WithShelleyKESAgentProfile and WithShelleyKESAgentShared; set them in each pool",
 		)
+	}
+	if n.config.cfg.ShelleyKESAgentShared && !sharedKESAgentUsesSignMode(
+		n.config.cfg.ShelleyKESAgentMode,
+		n.config.cfg.ShelleyKESAgentSocket,
+		n.config.cfg.ShelleyKESAgentAddress,
+		n.config.cfg.ShelleyKESAgentAddresses,
+	) {
+		return errors.New(
+			"WithShelleyKESAgentShared requires a KES agent in sign mode",
+		)
+	}
+	for i, pool := range n.config.cfg.BlockProducerPools {
+		if pool.ShelleyKESAgentShared && !sharedKESAgentUsesSignMode(
+			pool.ShelleyKESAgentMode,
+			pool.ShelleyKESAgentSocket,
+			pool.ShelleyKESAgentAddress,
+			pool.ShelleyKESAgentAddresses,
+		) {
+			return fmt.Errorf(
+				"WithShelleyKESAgentShared on blockProducerPools[%d] requires a KES agent in sign mode",
+				i,
+			)
+		}
+	}
+	for name, v := range map[string]int{
+		"barkEventBufferSize":              n.config.cfg.BarkEventBufferSize,
+		"barkEventMaxSubscribers":          n.config.cfg.BarkEventMaxSubscribers,
+		"barkEventMaxSubscribersPerClient": n.config.cfg.BarkEventMaxSubscribersPerClient,
+	} {
+		if v < 0 {
+			return fmt.Errorf("invalid %s %d: must not be negative", name, v)
+		}
+	}
+	if errs := internalconfig.ValidateBarkEventSources(
+		n.config.cfg.BarkEventSources,
+	); len(errs) > 0 {
+		return errors.Join(errs...)
 	}
 	if n.config.cfg.MinPoolMargin > 10_000 {
 		return fmt.Errorf(
@@ -781,6 +896,22 @@ func (n *Node) configValidate() error {
 	return nil
 }
 
+func sharedKESAgentUsesSignMode(
+	mode, socket, address string,
+	addresses []string,
+) bool {
+	hasRemote := address != "" || len(addresses) > 0
+	if mode == "" {
+		switch {
+		case hasRemote:
+			mode = "sign"
+		case socket != "":
+			mode = "serve-key"
+		}
+	}
+	return mode == "sign" && (socket != "" || hasRemote)
+}
+
 // ConfigOptionFunc is a type that represents functions that modify the Connection config
 type ConfigOptionFunc func(*Config)
 
@@ -790,13 +921,14 @@ func NewConfig(opts ...ConfigOptionFunc) Config {
 	// Start with a default internal config
 	c := Config{
 		cfg: &internalconfig.Config{
-			BindAddr:             "0.0.0.0",
-			StorageMode:          string(StorageModeCore),
-			RunMode:              internalconfig.RunModeServe,
-			ValidateHistorical:   true,
-			StrictUtxoValidation: true,
-			TracingServiceName:   "dingo",
-			TracingSampleRatio:   1,
+			BindAddr:                 "0.0.0.0",
+			StorageMode:              string(StorageModeCore),
+			RunMode:                  internalconfig.RunModeServe,
+			ValidateHistorical:       true,
+			StrictUtxoValidation:     true,
+			TracingServiceName:       "dingo",
+			TracingSampleRatio:       1,
+			TracingTransportCapacity: 65536,
 			// Fail closed: self-validate locally-forged blocks before
 			// adoption and diffusion unless an operator explicitly opts
 			// out. Mirrors internalconfig's own package-level default
@@ -821,6 +953,8 @@ func NewConfig(opts ...ConfigOptionFunc) Config {
 			// reads and signature checks with earlier blocks of its chunk.
 			LedgerPrefetchAheadEnabled: true,
 			LedgerValidateAheadEnabled: true,
+			LedgerUtxoCheckpointEpochs: 1,
+			LedgerUtxoCheckpointKeep:   2,
 			Plugins: internalconfig.PluginsConfig{
 				Consensus: hostplugin.Selection{
 					Provider: "praos",
@@ -872,17 +1006,28 @@ func NewConfig(opts ...ConfigOptionFunc) Config {
 						Provider: "builtin",
 						Config:   map[string]any{"port": uint(0)},
 					},
+					Ogmios: hostplugin.Selection{
+						Provider: "builtin",
+						Config:   map[string]any{"port": uint(0)},
+					},
 				},
 			},
 		},
 		// Default logger will throw away logs
 		// We do this so we don't have to add guards around every log operation
-		logger:             slog.New(slog.NewJSONHandler(io.Discard, nil)),
-		tracingSampleRatio: 1,
+		logger:              slog.New(slog.NewJSONHandler(io.Discard, nil)),
+		chainInstanceName:   "cardano",
+		processTracingOwner: true,
+		tracingSampleRatio:  1,
 	}
 	// Apply options
 	for _, opt := range opts {
 		opt(&c)
+	}
+	if !c.blockPipelineEnabledSet {
+		c.cfg.BlockPipelineEnabled = internalconfig.BlockPipelineEnabledByDefault(
+			c.cfg,
+		)
 	}
 	c.syncCompatFields()
 	return c
@@ -891,7 +1036,7 @@ func NewConfig(opts ...ConfigOptionFunc) Config {
 func (c *Config) syncCompatFields() {
 	// A collector endpoint turns tracing on. The tracing flag alone still
 	// enables it with the OTEL_EXPORTER_OTLP_* destination.
-	if c.tracingEndpoint != "" {
+	if c.tracingEndpoint != "" || c.tracingComplete {
 		c.tracing = true
 	}
 	c.cfg.ApplyRunModeOverrides(c.cfg.RunMode)
@@ -916,12 +1061,15 @@ func (c *Config) syncCompatFields() {
 	c.databaseLifecycle = c.cfg.DatabaseLifecycle
 	c.corsAllowedOrigins, c.intersectTip = c.cfg.CORSAllowedOrigins, c.cfg.IntersectTip
 	c.peerSharing = c.cfg.PeerSharing != nil && *c.cfg.PeerSharing
+	c.advertiseAddress = c.cfg.AdvertiseAddress
 	c.validateHistorical, c.strictUtxoValidation = c.cfg.ValidateHistorical, c.cfg.StrictUtxoValidation
-	c.skipRewardLiveStakeBackfillCheck = c.cfg.SkipRewardLiveStakeBackfillCheck
+	// storageMode is the ledger's own store's mode, which is core when the
+	// IndexerDB holds the API rows.
+	c.hasIndexerDB = c.cfg.HasIndexerDB()
 	c.runMode, c.startEra, c.storageMode = string(
 		c.cfg.RunMode,
 	), c.cfg.StartEra, StorageMode(
-		c.cfg.StorageMode,
+		c.cfg.ConsensusStorageMode(),
 	)
 	// Leios run mode and the Musashi testnet (which enables Leios networking
 	// without changing the run mode) both default to the larger mempool.
@@ -934,10 +1082,15 @@ func (c *Config) syncCompatFields() {
 		c.cfg.Plugins.Mempool.Config["capacity"] = int64(
 			internalconfig.DefaultMempoolCapacityLeios,
 		)
+		c.mempoolCapacityLeiosDefault = true
 	}
 	c.historyExpiry = HistoryExpiryConfig{
 		Enabled:   c.cfg.HistoryExpiry.Enabled,
 		Frequency: c.cfg.HistoryExpiry.Frequency,
+	}
+	c.immutableDB = ImmutableDBConfig{
+		PromoteBatch:     c.cfg.ImmutableDB.PromoteBatch,
+		PromoteFrequency: c.cfg.ImmutableDB.PromoteFrequency,
 	}
 	// c.cfg.KoiosParity.Accounts is already a fully-resolved bool by this
 	// point (defaulted by WithKoiosParity or internal/config's LoadConfig),
@@ -952,6 +1105,7 @@ func (c *Config) syncCompatFields() {
 		AllowInsecureHTTP:     c.cfg.KoiosParity.AllowInsecureHTTP,
 		AllowPrivateAddresses: c.cfg.KoiosParity.AllowPrivateAddresses,
 		Strict:                c.cfg.KoiosParity.Strict,
+		UnavailableRetryLimit: c.cfg.KoiosParity.UnavailableRetryLimit,
 		GraceHours:            c.cfg.KoiosParity.GraceHours,
 		Accounts:              &koiosParityAccounts,
 		AccountChunkSize:      c.cfg.KoiosParity.AccountChunkSize,
@@ -1032,6 +1186,7 @@ func (c *Config) syncCompatFields() {
 	c.blockProducerPools = slices.Clone(c.cfg.BlockProducerPools)
 	c.shelleyKESAgentPlaintext = c.cfg.ShelleyKESAgentPlaintext
 	c.shelleyKESAgentProfile = c.cfg.ShelleyKESAgentProfile
+	c.shelleyKESAgentShared = c.cfg.ShelleyKESAgentShared
 	c.shelleyKESAgentAddresses = slices.Clone(c.cfg.ShelleyKESAgentAddresses)
 	c.forgeSyncToleranceSlots, c.forgeStaleGapThresholdSlots, c.validateForgedBlock = c.cfg.ForgeSyncToleranceSlots, c.cfg.ForgeStaleGapThresholdSlots, c.cfg.ValidateForgedBlock
 	c.forgeUpstreamStalenessSlots, c.forgeAppliedTipStalenessSlots = c.cfg.ForgeUpstreamStalenessSlots, c.cfg.ForgeAppliedTipStalenessSlots
@@ -1041,8 +1196,9 @@ func (c *Config) syncCompatFields() {
 	c.blockPipelineEnabled = c.cfg.BlockPipelineEnabled
 	c.blockPipelineValidateEnabled = c.cfg.BlockPipelineValidateEnabled
 	c.ledgerPrefetchAheadEnabled = c.cfg.LedgerPrefetchAheadEnabled
+	c.ledgerUtxoCheckpointEpochs = c.cfg.LedgerUtxoCheckpointEpochs
+	c.ledgerUtxoCheckpointKeep = c.cfg.LedgerUtxoCheckpointKeep
 	c.ledgerValidateAheadEnabled = c.cfg.LedgerValidateAheadEnabled
-	c.ledgerApplyRowBatchingEnabled = c.cfg.LedgerApplyRowBatchingEnabled
 	c.blockfetchLowWatermarkEnabled = c.cfg.BlockfetchLowWatermarkEnabled
 	c.cip0203Enabled = c.cfg.CIP0203Enabled
 	c.minPoolMargin, c.pledgeLeverageEnabled, c.pledgeLeverage = c.cfg.MinPoolMargin, c.cfg.PledgeLeverageEnabled, c.cfg.PledgeLeverage
@@ -1053,14 +1209,41 @@ func (c *Config) syncCompatFields() {
 	c.cacheBlockLRUEntries, c.cacheHotUtxoEntries, c.cacheHotTxEntries, c.cacheHotTxMaxBytes = c.cfg.Cache.BlockLRUEntries, c.cfg.Cache.HotUtxoEntries, c.cfg.Cache.HotTxEntries, c.cfg.Cache.HotTxMaxBytes
 	c.pluginSelections = map[hostplugin.Capability]hostplugin.Selection{
 		hostplugin.CapabilityStorageBlob: c.cfg.Plugins.Storage.Blob, hostplugin.CapabilityStorageMetadata: c.cfg.Plugins.Storage.Metadata,
-		hostplugin.CapabilityConsensus: c.cfg.Plugins.Consensus,
-		hostplugin.CapabilityMempool:   c.cfg.Plugins.Mempool, hostplugin.CapabilityAPIBlockfrost: c.cfg.Plugins.API.Blockfrost,
+		hostplugin.CapabilityStorageImmutable: c.cfg.Plugins.Storage.Immutable,
+		hostplugin.CapabilityConsensus:        c.cfg.Plugins.Consensus,
+		hostplugin.CapabilityMempool:          c.cfg.Plugins.Mempool, hostplugin.CapabilityAPIBlockfrost: c.cfg.Plugins.API.Blockfrost,
 		hostplugin.CapabilityAPIKupo: c.cfg.Plugins.API.Kupo,
 		hostplugin.CapabilityAPIMesh: c.cfg.Plugins.API.Mesh, hostplugin.CapabilityAPIUtxorpc: c.cfg.Plugins.API.Utxorpc,
-		hostplugin.CapabilityAPIMcp: c.cfg.Plugins.API.Mcp,
+		hostplugin.CapabilityAPIMcp:    c.cfg.Plugins.API.Mcp,
+		hostplugin.CapabilityAPIOgmios: c.cfg.Plugins.API.Ogmios,
+	}
+	backup := c.cfg.Plugins.Storage.Backup
+	if backup.Provider != "" || len(backup.Config) > 0 {
+		c.pluginSelections[hostplugin.CapabilityStorageBackup] = backup
 	}
 }
 
+// pluginSelection returns the selection for capability. Built-in capabilities
+// are found by exact contract; any other capability is found by name, because
+// a configured selection carries no contract version.
+func (c *Config) pluginSelection(
+	capability hostplugin.Capability,
+) (hostplugin.Selection, bool) {
+	if selection, ok := c.pluginSelections[capability]; ok {
+		return selection, true
+	}
+	if c.cfg == nil {
+		return hostplugin.Selection{}, false
+	}
+	selection, ok := c.cfg.Plugins.Extra[capability.Name()]
+	return selection, ok
+}
+
+// WithPluginSelection sets the selection for capability. Built-in
+// capabilities replace their configuration fields. Any other well-formed
+// capability is stored by name for a host that declares it. The selection
+// is keyed by name, so the contract version in capability does not matter.
+// A malformed capability makes New fail.
 func WithPluginSelection(
 	capability hostplugin.Capability,
 	selection hostplugin.Selection,
@@ -1069,41 +1252,68 @@ func WithPluginSelection(
 		if c.cfg == nil {
 			*c = NewConfig()
 		}
-		if capability == hostplugin.CapabilityMempool {
+		// Name() routes by name alone, so a malformed capability such as
+		// "mempool/v01" must be stopped before it reaches a built-in field.
+		if !capability.Valid() {
+			c.malformedPluginSelections = append(
+				c.malformedPluginSelections,
+				capability,
+			)
+			return
+		}
+		name := capability.Name()
+		if name == hostplugin.CapabilityMempool.Name() {
 			// The selection replaces the whole mempool config, so its
 			// capacity is explicit exactly when the caller supplied one.
 			_, c.mempoolCapacitySet = selection.Config["capacity"]
-			if selection.Config == nil &&
-				(selection.Provider == "default" || selection.Provider == "fifo" || selection.Provider == "dag") {
-				selection.Config = map[string]any{
-					"capacity": int64(
-						internalconfig.DefaultMempoolCapacityPraos,
-					),
-				}
+			if c.mempoolCapacitySet {
+				c.mempoolCapacityLeiosDefault = false
 			}
 		}
 		selection.Config = clonePluginConfig(selection.Config)
-		switch capability {
-		case hostplugin.CapabilityStorageBlob:
+		// The clone keeps the caller's map unchanged. A built-in selection
+		// without a capacity takes the Praos default, which syncCompatFields
+		// raises to the Leios default where that applies; without it the
+		// pool would run with no capacity at all.
+		if name == hostplugin.CapabilityMempool.Name() &&
+			!c.mempoolCapacitySet &&
+			(selection.Provider == "default" || selection.Provider == "fifo" || selection.Provider == "dag") {
+			selection.Config["capacity"] = int64(
+				internalconfig.DefaultMempoolCapacityPraos,
+			)
+		}
+		switch name {
+		case hostplugin.CapabilityStorageBlob.Name():
 			c.cfg.Plugins.Storage.Blob = selection
-		case hostplugin.CapabilityStorageMetadata:
+		case hostplugin.CapabilityStorageMetadata.Name():
 			c.cfg.Plugins.Storage.Metadata = selection
-		case hostplugin.CapabilityConsensus:
+		case hostplugin.CapabilityStorageBackup.Name():
+			c.cfg.Plugins.Storage.Backup = selection
+		case hostplugin.CapabilityStorageImmutable.Name():
+			c.cfg.Plugins.Storage.Immutable = selection
+		case hostplugin.CapabilityConsensus.Name():
 			c.cfg.Plugins.Consensus = selection
-		case hostplugin.CapabilityMempool:
+		case hostplugin.CapabilityMempool.Name():
 			c.cfg.Plugins.Mempool = selection
-		case hostplugin.CapabilityAPIBlockfrost:
+		case hostplugin.CapabilityAPIBlockfrost.Name():
 			c.cfg.Plugins.API.Blockfrost = selection
-		case hostplugin.CapabilityAPIKupo:
+		case hostplugin.CapabilityAPIKupo.Name():
 			c.cfg.Plugins.API.Kupo = selection
-		case hostplugin.CapabilityAPIMesh:
+		case hostplugin.CapabilityAPIMesh.Name():
 			c.cfg.Plugins.API.Mesh = selection
-		case hostplugin.CapabilityAPIUtxorpc:
+		case hostplugin.CapabilityAPIUtxorpc.Name():
 			c.cfg.Plugins.API.Utxorpc = selection
-		case hostplugin.CapabilityAPIMcp:
+		case hostplugin.CapabilityAPIMcp.Name():
 			c.cfg.Plugins.API.Mcp = selection
+		case hostplugin.CapabilityAPIOgmios.Name():
+			c.cfg.Plugins.API.Ogmios = selection
 		default:
-			return
+			if c.cfg.Plugins.Extra == nil {
+				c.cfg.Plugins.Extra = make(
+					map[string]hostplugin.Selection,
+				)
+			}
+			c.cfg.Plugins.Extra[name] = selection
 		}
 	}
 }
@@ -1253,12 +1463,15 @@ func NewConfigFromInternal(
 	c := Config{
 		cfg:                   cfg,
 		logger:                logger,
+		chainInstanceName:     "cardano",
+		processTracingOwner:   true,
 		cardanoNodeConfig:     cardanoCfg,
 		topologyConfig:        topoCfg,
 		promRegistry:          promRegistry,
 		chainsyncStallTimeout: chainsyncDur,
 		tracing:               cfg.Tracing,
 		tracingStdout:         cfg.TracingStdout,
+		tracingComplete:       cfg.TracingComplete,
 		tracingEndpoint:       cfg.TracingEndpoint,
 		tracingServiceName:    cfg.TracingServiceName,
 		tracingSampleRatio:    cfg.TracingSampleRatio,
@@ -1268,6 +1481,9 @@ func NewConfigFromInternal(
 		// The loaded config already resolved the capacity default from its
 		// run mode and network.
 		mempoolCapacitySet: true,
+		// Only the default ApplyDefaults chose follows the committee's
+		// quorum; a configured capacity is fixed.
+		mempoolCapacityLeiosDefault: cfg.MempoolCapacityDefaulted(),
 	}
 	c.syncCompatFields()
 	return c, nil
@@ -1298,20 +1514,6 @@ func WithDatabasePath(dataDir string) ConfigOptionFunc {
 	}
 }
 
-// WithBlobPlugin specifies the blob storage plugin to use.
-func WithBlobPlugin(plugin string) ConfigOptionFunc {
-	return func(c *Config) {
-		c.cfg.Plugins.Storage.Blob.Provider = plugin
-	}
-}
-
-// WithMetadataPlugin specifies the metadata storage plugin to use.
-func WithMetadataPlugin(plugin string) ConfigOptionFunc {
-	return func(c *Config) {
-		c.cfg.Plugins.Storage.Metadata.Provider = plugin
-	}
-}
-
 // WithIntersectPoints specifies intersect point(s) for the initial chainsync. The default is to start at chain genesis
 func WithIntersectPoints(points []ocommon.Point) ConfigOptionFunc {
 	return func(c *Config) {
@@ -1330,6 +1532,57 @@ func WithIntersectTip(intersectTip bool) ConfigOptionFunc {
 func WithLogger(logger *slog.Logger) ConfigOptionFunc {
 	return func(c *Config) {
 		c.logger = logger
+	}
+}
+
+// WithChainInstanceName sets this node instance's name.
+// The name identifies logs, metrics, and host lifecycle state; it does not
+// change the plugin SDK chain implementation ID.
+func WithChainInstanceName(name string) ConfigOptionFunc {
+	return func(c *Config) {
+		if name != "" {
+			c.chainInstanceName = name
+		}
+	}
+}
+
+// WithMetricExportEnabled controls whether this node creates the process's
+// OTLP metric exporter. A multi-node process enables it on exactly one
+// instance because every instance shares the same Prometheus gatherer.
+func WithMetricExportEnabled(enabled bool) ConfigOptionFunc {
+	return func(c *Config) {
+		c.metricExportDisabled = !enabled
+	}
+}
+
+// WithMetricExportNetworkAttributes controls whether process metric exports
+// identify one Cardano network in their OpenTelemetry resource. Multi-node
+// exports disable these attributes because each series already carries its
+// own network label.
+func WithMetricExportNetworkAttributes(enabled bool) ConfigOptionFunc {
+	return func(c *Config) {
+		c.metricExportNetworkDisabled = !enabled
+	}
+}
+
+// WithProcessTracing coordinates tracing across every node in one process.
+// The owner installs the process provider; all nodes contribute their native
+// transport observations to its finalization.
+func WithProcessTracing(
+	process *ProcessTracing,
+	owner bool,
+) ConfigOptionFunc {
+	return func(c *Config) {
+		c.processTracing = process
+		c.processTracingOwner = owner
+	}
+}
+
+// WithTracingResourceNetworkAttributes controls whether the process tracer's
+// OpenTelemetry resource identifies one Cardano network.
+func WithTracingResourceNetworkAttributes(enabled bool) ConfigOptionFunc {
+	return func(c *Config) {
+		c.tracingResourceNetworkDisabled = !enabled
 	}
 }
 
@@ -1375,13 +1628,6 @@ func WithUtxorpcTlsKeyFilePath(path string) ConfigOptionFunc {
 	}
 }
 
-// WithUtxorpcPort specifies the port to use for the gRPC API listener. 0 disables the server (default)
-func WithUtxorpcPort(port uint) ConfigOptionFunc {
-	return func(c *Config) {
-		c.cfg.Plugins.API.Utxorpc.Config["port"] = port
-	}
-}
-
 // WithAPIConfig sets the shared api.tls policy applied to every
 // selected plugins.api.* provider (Blockfrost, Kupo, Mesh, UTxORPC) unless
 // that provider's own plugins.api.<name>.config.tls overrides a field.
@@ -1397,6 +1643,14 @@ func WithPeerSharing(peerSharing bool) ConfigOptionFunc {
 	return func(c *Config) {
 		ps := peerSharing
 		c.cfg.PeerSharing = &ps
+	}
+}
+
+// WithAdvertiseAddress sets the public "IP:port" shared with peers as this
+// node's own address in PeerSharing replies. Empty advertises nothing.
+func WithAdvertiseAddress(addr string) ConfigOptionFunc {
+	return func(c *Config) {
+		c.cfg.AdvertiseAddress = addr
 	}
 }
 
@@ -1425,6 +1679,22 @@ func WithTracing(tracing bool) ConfigOptionFunc {
 	}
 }
 
+// WithTracingComplete enables unsampled lifecycle observations and recording
+// integrity checks. Enabling it also enables tracing.
+func WithTracingComplete(complete bool) ConfigOptionFunc {
+	return func(c *Config) {
+		c.tracingComplete = complete
+	}
+}
+
+// WithTracingTransportCapacity bounds request-write records retained during
+// complete tracing. A recording that exceeds this bound is incomplete.
+func WithTracingTransportCapacity(capacity int) ConfigOptionFunc {
+	return func(c *Config) {
+		c.cfg.TracingTransportCapacity = capacity
+	}
+}
+
 // WithTracingEndpoint sets the OTLP HTTP collector URL and enables tracing. Empty leaves tracing to WithTracing and the destination to the OTEL_EXPORTER_OTLP_* env vars.
 func WithTracingEndpoint(endpoint string) ConfigOptionFunc {
 	return func(c *Config) {
@@ -1439,7 +1709,8 @@ func WithTracingServiceName(name string) ConfigOptionFunc {
 	}
 }
 
-// WithTracingSampleRatio sets the fraction of new traces sampled, from 0 to 1.
+// WithTracingSampleRatio sets the ordinary tracing sample ratio, from 0 to 1.
+// Complete mode records every span regardless of this setting.
 func WithTracingSampleRatio(ratio float64) ConfigOptionFunc {
 	return func(c *Config) {
 		c.tracingSampleRatio = ratio
@@ -1468,35 +1739,21 @@ func WithShutdownTimeout(timeout time.Duration) ConfigOptionFunc {
 	}
 }
 
-// WithMempoolCapacity sets the mempool capacity (in bytes)
-func WithMempoolCapacity(capacity int64) ConfigOptionFunc {
+// WithMempoolCapacityDefaulted records that the capacity in the mempool plugin
+// selection is the Leios default rather than one the operator set. Only that
+// default follows whether the epoch's Leios committee can reach its quorum;
+// a capacity the operator set stays fixed. Apply it after the mempool plugin
+// selection, which clears the record for a selection that carries a capacity.
+func WithMempoolCapacityDefaulted(defaulted bool) ConfigOptionFunc {
 	return func(c *Config) {
-		c.cfg.Plugins.Mempool.Config["capacity"] = capacity
-		c.mempoolCapacitySet = true
+		c.mempoolCapacityLeiosDefault = defaulted
 	}
 }
 
-// WithEvictionWatermark sets the mempool eviction watermark
-// as a fraction of capacity [0.0-1.0). When a new TX would
-// push the mempool past this fraction, oldest TXs are evicted
-// to make room. A value of 0 disables eviction. Default is 0.
-func WithEvictionWatermark(
-	watermark float64,
-) ConfigOptionFunc {
-	return func(c *Config) {
-		c.cfg.Plugins.Mempool.Config["evictionWatermark"] = watermark
-	}
-}
-
-// WithRejectionWatermark sets the mempool rejection watermark
-// as a fraction of capacity (0.0-1.0]. New TXs are rejected
-// when the mempool would exceed this fraction. Default is 1.0.
-func WithRejectionWatermark(
-	watermark float64,
-) ConfigOptionFunc {
-	return func(c *Config) {
-		c.cfg.Plugins.Mempool.Config["rejectionWatermark"] = watermark
-	}
+// MempoolCapacityLeiosDefault reports whether the mempool capacity is the
+// Leios default, which follows the committee's quorum.
+func (c *Config) MempoolCapacityLeiosDefault() bool {
+	return c.mempoolCapacityLeiosDefault
 }
 
 // WithRunMode sets the operational mode ("serve", "load", or "dev").
@@ -1731,8 +1988,9 @@ func WithTrustedNtCIdleTimeout(d time.Duration) ConfigOptionFunc {
 	}
 }
 
-// WithSkipRewardLiveStakeBackfillCheck skips the startup scan that verifies
-// reward live-stake rows against the full UTxO table.
+// WithSkipRewardLiveStakeBackfillCheck has no effect: the ledger's database
+// keeps no reward live-stake rows to verify. The stake-snapshot provenance
+// check always runs.
 func WithSkipRewardLiveStakeBackfillCheck(skip bool) ConfigOptionFunc {
 	return func(c *Config) {
 		c.cfg.SkipRewardLiveStakeBackfillCheck = skip
@@ -1855,6 +2113,19 @@ func WithShelleyKESAgentRemote(
 	}
 }
 
+// BarkEventSource names one node whose Bark EventService this node follows.
+type BarkEventSource = internalconfig.BarkEventSource
+
+// WithBarkEventSources makes the node follow the EventService of other nodes
+// and republish what it receives on its own EventBus as bark.remote_event.
+// It is off unless sources are given, and independent of whether this node
+// serves its own EventService.
+func WithBarkEventSources(sources ...BarkEventSource) ConfigOptionFunc {
+	return func(c *Config) {
+		c.cfg.BarkEventSources = cloneBarkEventSources(sources)
+	}
+}
+
 // BlockProducerPool is one pool a block producer forges for: its VRF key and
 // operational certificate files and one KES source.
 type BlockProducerPool = internalconfig.BlockProducerPool
@@ -1864,7 +2135,8 @@ type BlockProducerPool = internalconfig.BlockProducerPool
 // the single-pool WithShelleyVRFKey, WithShelleyKESKey,
 // WithShelleyOperationalCertificate, WithShelleyKESAgentSocket,
 // WithShelleyKESAgentMode, WithShelleyKESAgentRemote,
-// WithShelleyKESAgentPlaintext and WithShelleyKESAgentProfile options; New
+// WithShelleyKESAgentPlaintext, WithShelleyKESAgentProfile and
+// WithShelleyKESAgentShared options; New
 // refuses a config that sets any of them beside the pools.
 // WithShelleyKESAgentSignTimeout and WithShelleyKeyWatchInterval apply to
 // every pool.
@@ -1906,10 +2178,23 @@ func WithShelleyKESAgentProfile(profile string) ConfigOptionFunc {
 	}
 }
 
-// WithLeiosVoteSigningKeyFile specifies the path to a hex-encoded BLS12-381
-// Leios vote signing key (DINGO_LEIOS_VOTE_SIGNING_KEY_FILE). When set on a
-// block producer whose pool is a Leios committee member, the node emits
-// votes for endorser blocks. Experimental, leios runMode only.
+// WithShelleyKESAgentShared marks a sign-mode KES agent as shared by another
+// producer for the same pool (CARDANO_SHELLEY_KES_AGENT_SHARED). Shared-agent
+// producers forge only while a live upstream connection is selected, so a
+// disconnected producer cannot consume the agent's first signature for a slot
+// on a stale parent. False preserves solo-producer behavior.
+func WithShelleyKESAgentShared(shared bool) ConfigOptionFunc {
+	return func(c *Config) {
+		c.cfg.ShelleyKESAgentShared = shared
+	}
+}
+
+// WithLeiosVoteSigningKeyFile specifies the path to a BLS12-381 Leios vote
+// signing key file (DINGO_LEIOS_VOTE_SIGNING_KEY_FILE): a Cardano text
+// envelope, a JSON array of envelopes, or a legacy raw hex scalar. When set on
+// a block producer, the node emits votes for endorser blocks for the committee
+// seats the keys hold. Experimental; runs with the Leios runtime (leios
+// runMode, the Musashi or Dijkstra network, or a Dijkstra start era).
 func WithLeiosVoteSigningKeyFile(path string) ConfigOptionFunc {
 	return func(c *Config) {
 		c.cfg.LeiosVoteSigningKeyFile = path
@@ -2032,9 +2317,10 @@ func WithValidateForgedBlock(enabled bool) ConfigOptionFunc {
 }
 
 // WithPlannerStatsRefresh controls SQLite's incremental planner-statistics
-// maintenance, run before block processing starts and after each epoch
-// rollover. Enabled by default; pass false only as an escape hatch. Other
-// metadata backends are unaffected.
+// maintenance, run during startup and after each epoch rollover. Shared API
+// storage runs the startup pass after its listeners start so maintenance does
+// not delay availability. Enabled by default; pass false only as an escape
+// hatch. Other metadata backends are unaffected.
 func WithPlannerStatsRefresh(enabled bool) ConfigOptionFunc {
 	return func(c *Config) {
 		c.cfg.PlannerStatsRefreshEnabled = enabled
@@ -2049,11 +2335,13 @@ func (c *Config) PlannerStatsRefreshEnabled() bool {
 }
 
 // WithBlockPipelineEnabled enables the parallel block-decode pipeline for the
-// chainsync replay loop (phase 1 of the pipeline). Not consensus-affecting; off
-// by default. See LedgerStateConfig.BlockPipelineEnabled.
+// chainsync replay loop (phase 1 of the pipeline). Not consensus-affecting;
+// enabled by default in core mode except on Musashi. See
+// LedgerStateConfig.BlockPipelineEnabled.
 func WithBlockPipelineEnabled(enabled bool) ConfigOptionFunc {
 	return func(c *Config) {
-		c.cfg.BlockPipelineEnabled = enabled
+		c.cfg.SetBlockPipelineEnabled(enabled)
+		c.blockPipelineEnabledSet = true
 	}
 }
 
@@ -2078,6 +2366,15 @@ func WithLedgerPrefetchAheadEnabled(enabled bool) ConfigOptionFunc {
 	}
 }
 
+// WithLedgerUtxoCheckpoint writes a checkpoint of the live UTxO set every
+// epochs epochs and keeps the newest keep of them; zero epochs writes none.
+func WithLedgerUtxoCheckpoint(epochs, keep int) ConfigOptionFunc {
+	return func(c *Config) {
+		c.cfg.LedgerUtxoCheckpointEpochs = epochs
+		c.cfg.LedgerUtxoCheckpointKeep = keep
+	}
+}
+
 // WithLedgerValidateAheadEnabled verifies the witness signatures of the
 // validated blocks of a block-apply chunk on worker goroutines while earlier
 // blocks of the chunk validate and write. Not consensus-affecting; on by
@@ -2088,13 +2385,9 @@ func WithLedgerValidateAheadEnabled(enabled bool) ConfigOptionFunc {
 	}
 }
 
-// WithLedgerApplyRowBatchingEnabled writes the accumulated deltas of blocks
-// that are not validated through the metadata store's batched path in core
-// storage mode, as API storage mode already does. Validated blocks, Leios
-// endorser-block applies, and batches applied with closure context keep the
-// per-transaction path in every storage mode, API mode included. Off by
-// default; the stored state is identical either way. See
-// LedgerStateConfig.ApplyRowBatchingEnabled.
+// WithLedgerApplyRowBatchingEnabled sets a released setting that no longer
+// has an effect: the ledger writes its state to the LedgerDB, which has no
+// batched row path. It is kept so released configurations keep loading.
 func WithLedgerApplyRowBatchingEnabled(enabled bool) ConfigOptionFunc {
 	return func(c *Config) {
 		c.cfg.LedgerApplyRowBatchingEnabled = enabled
@@ -2108,16 +2401,6 @@ func WithLedgerApplyRowBatchingEnabled(enabled bool) ConfigOptionFunc {
 func WithBlockfetchLowWatermarkEnabled(enabled bool) ConfigOptionFunc {
 	return func(c *Config) {
 		c.cfg.BlockfetchLowWatermarkEnabled = enabled
-	}
-}
-
-// WithBlockfrostPort specifies the port for the
-// Blockfrost-compatible REST API server. The built-in
-// provider binds to loopback unless its plugin host is
-// configured explicitly. 0 disables the server.
-func WithBlockfrostPort(port uint) ConfigOptionFunc {
-	return func(c *Config) {
-		c.cfg.Plugins.API.Blockfrost.Config["port"] = port
 	}
 }
 
@@ -2210,6 +2493,32 @@ func WithBarkOperatorCertificateFingerprints(
 	}
 }
 
+// WithBarkEventService configures Bark's EventService. It is disabled by
+// default; publish additionally lets it accept Publish and PublishBatch, and
+// a zero buffer size selects the default and a zero subscriber limit means
+// unlimited.
+func WithBarkEventService(
+	enabled, publish bool,
+	bufferSize, maxSubscribers, maxSubscribersPerClient int,
+) ConfigOptionFunc {
+	return func(c *Config) {
+		c.cfg.BarkEventEnabled = enabled
+		c.cfg.BarkEventPublishEnabled = publish
+		c.cfg.BarkEventBufferSize = bufferSize
+		c.cfg.BarkEventMaxSubscribers = maxSubscribers
+		c.cfg.BarkEventMaxSubscribersPerClient = maxSubscribersPerClient
+	}
+}
+
+// WithBarkEventNodeID sets the origin_node_id Bark's EventService puts on
+// this node's events. Empty, the default, selects a random identifier for
+// each process run.
+func WithBarkEventNodeID(id string) ConfigOptionFunc {
+	return func(c *Config) {
+		c.cfg.BarkEventNodeID = id
+	}
+}
+
 // WithBarkLifecycleEnabled explicitly enables Bark's remote node lifecycle
 // service. It is disabled by default.
 func WithBarkLifecycleEnabled(enabled bool) ConfigOptionFunc {
@@ -2252,12 +2561,34 @@ func WithMithrilCatchUp(factory MithrilCatchUpFactory) ConfigOptionFunc {
 	}
 }
 
+// WithMithrilLedgerReimport supplies the Mithril re-import a node falls back
+// to when its live UTxO set cannot be brought to the ledger from a checkpoint.
+// It is independent of mithril.enabled: the network's aggregator is used. A
+// nil reimporter from the factory leaves that recovery without a source.
+func WithMithrilLedgerReimport(
+	factory MithrilLedgerReimportFactory,
+) ConfigOptionFunc {
+	return func(c *Config) {
+		c.mithrilLedgerReimport = factory
+	}
+}
+
 // WithHistoryExpiry configures local immutable block history expiry.
 func WithHistoryExpiry(cfg HistoryExpiryConfig) ConfigOptionFunc {
 	return func(c *Config) {
 		c.cfg.HistoryExpiry = internalconfig.HistoryExpiryConfig{
 			Enabled:   cfg.Enabled,
 			Frequency: cfg.Frequency,
+		}
+	}
+}
+
+// WithImmutableDB configures promotion of block bodies into chunk files.
+func WithImmutableDB(cfg ImmutableDBConfig) ConfigOptionFunc {
+	return func(c *Config) {
+		c.cfg.ImmutableDB = internalconfig.ImmutableDBConfig{
+			PromoteBatch:     cfg.PromoteBatch,
+			PromoteFrequency: cfg.PromoteFrequency,
 		}
 	}
 }
@@ -2289,6 +2620,7 @@ func WithKoiosParity(cfg KoiosParityConfig) ConfigOptionFunc {
 			AllowInsecureHTTP:     cfg.AllowInsecureHTTP,
 			AllowPrivateAddresses: cfg.AllowPrivateAddresses,
 			Strict:                cfg.Strict,
+			UnavailableRetryLimit: cfg.UnavailableRetryLimit,
 			GraceHours:            cfg.GraceHours,
 			Accounts:              accounts,
 			AccountChunkSize:      cfg.AccountChunkSize,
@@ -2441,13 +2773,82 @@ func WithChainsyncHeaderStrategy(
 	}
 }
 
-// WithMeshPort specifies the port for the Mesh (Coinbase
-// Rosetta) compatible REST API server. The server binds
-// to the node's bindAddr on this port. 0 disables the
-// server (default).
-func WithMeshPort(port uint) ConfigOptionFunc {
+// WithAPIListenerFactory supplies sockets to the built-in Blockfrost, Kupo,
+// Mesh, Ogmios, and UTxO RPC servers. Nil uses net.Listen. Each successful
+// call transfers ownership to the server; the caller retains ownership of
+// unused reservations. The factory must support every API start and restart.
+func WithAPIListenerFactory(
+	listen func(string, string) (net.Listener, error),
+) ConfigOptionFunc {
+	return func(c *Config) { c.apiListenerFactory = listen }
+}
+
+// IndexerWriter fills the IndexerDB from the ledger's canonical chain.
+type IndexerWriter interface {
+	// Start begins following the ledger. It returns once the writer runs.
+	Start(ctx context.Context) error
+	// Wake asks the writer to look for new blocks. Signals coalesce.
+	Wake()
+	// Stop ends the writer and waits for an in-flight batch to finish or
+	// roll back, so the stores it writes can then close.
+	Stop(ctx context.Context) error
+	// RollbackTo removes everything the IndexerDB holds past target, a block
+	// of the ledger's canonical chain, and does nothing when its tip is not
+	// past target. It runs while the writer is not started and while the
+	// ledger still stores the blocks being abandoned.
+	RollbackTo(ctx context.Context, target indexerdb.Tip) error
+}
+
+// IndexerWriterDeps are what the node hands an IndexerWriterFactory.
+type IndexerWriterDeps struct {
+	// Consensus is the ledger's database, read for blocks and the tip.
+	// Indexer is the IndexerDB's own database.
+	Consensus, Indexer *database.Database
+	NodeConfig         *cardano.CardanoNodeConfig
+	Logger             *slog.Logger
+	PromRegistry       prometheus.Registerer
+	// SlotTime converts a slot to wall-clock time, for the lag in seconds.
+	SlotTime                   func(uint64) (time.Time, error)
+	MaxReadyLagBlocks          uint64
+	DelegatorInactivityEnabled bool
+	// The settings the epoch-boundary computation reads, which the ledger
+	// runs with too.
+	MinPoolMargin         uint
+	PledgeLeverageEnabled bool
+	PledgeLeverage        uint
+	FullPotRewardsEnabled bool
+	DelegatorInactivity   uint64
+	// Fatal stops the node when the writer stops on an error no retry can
+	// clear. Nil leaves the writer stopped.
+	Fatal func(error)
+	// Moved, when set, is called after each pass in which the writer moved
+	// its tip, forward or back. It must not block.
+	Moved func()
+}
+
+// IndexerWriterFactory builds the writer of an IndexerDB layout. It is a seam
+// because the writer's block indexing lives in a package that imports this
+// one.
+type IndexerWriterFactory func(IndexerWriterDeps) (IndexerWriter, error)
+
+// WithIndexerWriterFactory sets the writer an IndexerDB layout runs.
+func WithIndexerWriterFactory(f IndexerWriterFactory) ConfigOptionFunc {
 	return func(c *Config) {
-		c.cfg.Plugins.API.Mesh.Config["port"] = port
+		if c.cfg == nil {
+			*c = NewConfig()
+		}
+		c.indexerWriterFactory = f
+	}
+}
+
+// WithIndexerMaxReadyLagBlocks sets how far behind the ledger tip the
+// IndexerDB may be while current-state endpoints are ready (IndexerDB layout).
+func WithIndexerMaxReadyLagBlocks(blocks uint64) ConfigOptionFunc {
+	return func(c *Config) {
+		if c.cfg == nil {
+			*c = NewConfig()
+		}
+		c.indexerMaxReadyLagBlocks = blocks
 	}
 }
 
@@ -2460,7 +2861,7 @@ func WithStorageMode(mode StorageMode) ConfigOptionFunc {
 			*c = NewConfig()
 		}
 		c.cfg.StorageMode = string(mode)
-		c.storageMode = mode
+		c.storageMode = StorageMode(c.cfg.ConsensusStorageMode())
 	}
 }
 
@@ -2617,6 +3018,32 @@ func (c *Config) BarkLifecycleEnabled() bool {
 	return c.cfg.BarkLifecycleEnabled
 }
 
+// BarkEventNodeID returns the configured EventService origin node ID, or
+// empty when a random one is drawn for each run.
+func (c *Config) BarkEventNodeID() string {
+	return c.cfg.BarkEventNodeID
+}
+
+// BarkEventSources returns the nodes whose EventService this node follows.
+func (c *Config) BarkEventSources() []BarkEventSource {
+	return cloneBarkEventSources(c.cfg.BarkEventSources)
+}
+
+// cloneBarkEventSources copies the filter slices as well as the sources, so
+// a caller's slice cannot change this node's filters after the fact.
+func cloneBarkEventSources(sources []BarkEventSource) []BarkEventSource {
+	if sources == nil {
+		return nil
+	}
+	out := make([]BarkEventSource, len(sources))
+	for i, src := range sources {
+		src.EventTypes = slices.Clone(src.EventTypes)
+		src.OriginNodeIDs = slices.Clone(src.OriginNodeIDs)
+		out[i] = src
+	}
+	return out
+}
+
 // BarkLifecycleOperatorCertificateFingerprints retains the legacy input.
 // It does not enable authentication or authorization.
 func (c *Config) BarkLifecycleOperatorCertificateFingerprints() []string {
@@ -2766,7 +3193,8 @@ func (c *Config) DatabaseQueueSize() int {
 	return c.cfg.DatabaseQueueSize
 }
 
-// BackfillBatchSize returns the batch size for database backfill operations.
+// BackfillBatchSize returns the configured backfillBatchSize. The setting has
+// no effect; it is kept so existing configurations keep loading.
 func (c *Config) BackfillBatchSize() int {
 	return c.cfg.BackfillBatchSize
 }
@@ -2938,6 +3366,11 @@ func (c *Config) GenesisBootstrap() internalconfig.GenesisBootstrapConfig {
 	return cfg
 }
 
+// ImmutableDB returns the ImmutableDB configuration.
+func (c *Config) ImmutableDB() internalconfig.ImmutableDBConfig {
+	return c.cfg.ImmutableDB
+}
+
 // HistoryExpiry returns the history expiry configuration.
 func (c *Config) HistoryExpiry() internalconfig.HistoryExpiryConfig {
 	return c.cfg.HistoryExpiry
@@ -3091,14 +3524,26 @@ func (c *Config) LedgerPrefetchAheadEnabled() bool {
 	return c.cfg.LedgerPrefetchAheadEnabled
 }
 
+// LedgerUtxoCheckpointEpochs returns how many epochs pass between live UTxO
+// set checkpoints; zero writes none.
+func (c *Config) LedgerUtxoCheckpointEpochs() int {
+	return c.cfg.LedgerUtxoCheckpointEpochs
+}
+
+// LedgerUtxoCheckpointKeep returns how many live UTxO set checkpoints are
+// retained.
+func (c *Config) LedgerUtxoCheckpointKeep() int {
+	return c.cfg.LedgerUtxoCheckpointKeep
+}
+
 // LedgerValidateAheadEnabled returns whether state-independent validation
 // work runs ahead of the serial apply loop.
 func (c *Config) LedgerValidateAheadEnabled() bool {
 	return c.cfg.LedgerValidateAheadEnabled
 }
 
-// LedgerApplyRowBatchingEnabled returns whether blocks that are not validated
-// are applied through the batched metadata write path.
+// LedgerApplyRowBatchingEnabled returns the released row-batching setting,
+// which no longer has an effect.
 func (c *Config) LedgerApplyRowBatchingEnabled() bool {
 	return c.cfg.LedgerApplyRowBatchingEnabled
 }
@@ -3123,6 +3568,11 @@ func (c *Config) LeiosPersistenceRetentionSlots() uint64 {
 // PeerSharing returns the peer sharing configuration.
 func (c *Config) PeerSharing() *bool {
 	return c.cfg.PeerSharing
+}
+
+// AdvertiseAddress returns the address shared with peers as this node's own.
+func (c *Config) AdvertiseAddress() string {
+	return c.cfg.AdvertiseAddress
 }
 
 // Mithril returns the Mithril bootstrap configuration.
@@ -3156,7 +3606,9 @@ func (c *Config) genesisSelectionEligible() bool {
 // selector actually starts in, once the node has resolved it from the
 // configuration and the caught-up marker. It is called once per node start,
 // before the selector is built.
-func WithGenesisSelectionResolved(fn func(genesisSelectionMode bool)) ConfigOptionFunc {
+func WithGenesisSelectionResolved(
+	fn func(genesisSelectionMode bool),
+) ConfigOptionFunc {
 	return func(c *Config) { c.onGenesisSelectionResolved = fn }
 }
 
@@ -3190,6 +3642,11 @@ func (c *Config) TracingStdout() bool {
 	return c.tracingStdout
 }
 
+// TracingComplete reports whether unsampled lifecycle observations are enabled.
+func (c *Config) TracingComplete() bool {
+	return c.tracingComplete
+}
+
 // TracingEndpoint returns the OTLP HTTP collector URL, or empty to use the
 // OTEL_EXPORTER_OTLP_* env vars.
 func (c *Config) TracingEndpoint() string {
@@ -3201,7 +3658,7 @@ func (c *Config) TracingServiceName() string {
 	return c.tracingServiceName
 }
 
-// TracingSampleRatio returns the fraction of new traces sampled.
+// TracingSampleRatio returns the configured trace sampling ratio.
 func (c *Config) TracingSampleRatio() float64 {
 	return c.tracingSampleRatio
 }

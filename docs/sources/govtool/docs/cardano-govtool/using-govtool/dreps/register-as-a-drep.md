@@ -1,5 +1,5 @@
 ---
-description: How to register as a DRep
+description: "How to register as a DRep with GovTool: fill in your CIP-119 DRep profile, store it off-chain, and pay the refundable DRep deposit."
 ---
 
 # Register as a DRep
@@ -21,7 +21,7 @@ description: How to register as a DRep
     * **Image**: a URL to an image, or a base64-encoded image
     * **References**: **Links** (social media or other web pages) and **Identity** links (ideally a page that clearly shows your DRep ID). Up to 7 of each; each description is limited to 80 characters.
     * **Payment Address**: an address for receiving payments
-    * **Do Not List**: tick this if you don't want to appear in the GovTool DRep Directory
+    * **Do Not List**: tick this if you don't want to appear in the GovTool [DRep Directory](https://gov.tools/dreps)
 
     This information will be displayed on your DRep page, and is publicly available to all users of GovTool.
 4.  **Data storage confirmation**\

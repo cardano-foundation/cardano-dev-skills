@@ -22,7 +22,9 @@ import Link from "fumadocs-core/link";
 
 <Youtube id="KewdzkAqsvw" />
 
-## Overview
+To mint an NFT collection on Cardano with Mesh, define a native script as the minting policy, attach CIP-25 metadata to each asset, and mint them with a `mint.native(...)` part in `TxBuilder`. Native assets need no smart contract, so the policy script is all you write.
+
+## What will you build?
 
 In this guide, you mint an NFT collection on Cardano using native scripts. Cardano's [native multi-asset](https://developers.cardano.org/docs/native-tokens/) system allows minting tokens without smart contracts, making them simpler and cheaper to create. Token metadata follows the [CIP-25](https://cips.cardano.org/cip/CIP-0025) standard.
 
@@ -48,7 +50,7 @@ In this guide, you mint an NFT collection on Cardano using native scripts. Carda
 
 45 minutes
 
-## Quick Start
+## What is the fastest way to start?
 
 If you want to start with a working example:
 
@@ -60,7 +62,7 @@ bun install
 
 Add your credentials to `.env` and run `bun run index.ts`.
 
-## Step-by-Step Guide
+## How do I mint the collection step by step?
 
 ### Step 1: Set up the project
 
@@ -76,7 +78,7 @@ Create and initialize a new project:
 mkdir nft-collection
 cd nft-collection
 bun init -y
-bun add @meshsdk/core
+bun add @meshsdk/core @meshsdk/wallet
 ```
 
 **What to expect:** A new project with `package.json` and `@meshsdk/core` installed.
@@ -86,7 +88,7 @@ bun add @meshsdk/core
 Create `scripts/generate-wallet.ts`:
 
 ```typescript
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 import { generateMnemonic } from "@meshsdk/core";
 
 // Generate a new mnemonic phrase
@@ -97,13 +99,13 @@ console.log(words.join(" "));
 console.log("");
 
 // Create wallet from mnemonic
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
-  mnemonic: words,
+const wallet = new MeshWallet({
   networkId: 0, // 0 = testnet
-  walletAddressType: AddressType.Base,
+  key: { type: "mnemonic", words },
 });
+await wallet.init();
 
-const address = await wallet.getChangeAddressBech32();
+const address = await wallet.getChangeAddress();
 console.log("Wallet address:");
 console.log(address);
 ```
@@ -142,14 +144,17 @@ Create `index.ts`:
 
 ```typescript
 import {
-  MeshTxBuilder,
+  TxBuilder,
   BlockfrostProvider,
   ForgeScript,
   resolveScriptHash,
   stringToHex,
   deserializeAddress,
+  metadata,
+  mint,
+  validity,
 } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 import type { NativeScript, AssetMetadata } from "@meshsdk/core";
 
 // Load environment variables
@@ -163,16 +168,16 @@ if (!BLOCKFROST_KEY || !MNEMONIC) {
 // Initialize provider and wallet
 const provider = new BlockfrostProvider(BLOCKFROST_KEY);
 
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
-  mnemonic: MNEMONIC.split(" "),
+const wallet = new MeshWallet({
   networkId: 0,
-  walletAddressType: AddressType.Base,
   fetcher: provider,
   submitter: provider,
+  key: { type: "mnemonic", words: MNEMONIC.split(" ") },
 });
+await wallet.init();
 
-const address = await wallet.getChangeAddressBech32();
-const utxos = await wallet.getUtxosMesh();
+const address = await wallet.getChangeAddress();
+const utxos = await wallet.getUtxos();
 const { pubKeyHash } = deserializeAddress(address);
 
 console.log("Wallet address:", address);
@@ -231,7 +236,7 @@ type NFTMetadata = {
   image: string;
   mediaType: string;
   description?: string;
-  attributes?: Record<string, unknown>;
+  attributes?: Record<string, string | number>; // metadata holds text and numbers
   files?: Array<{
     mediaType: string;
     name: string;
@@ -242,7 +247,7 @@ type NFTMetadata = {
 function createMetadata(
   name: string,
   imageIpfs: string,
-  attributes?: Record<string, unknown>
+  attributes?: Record<string, string | number>
 ): NFTMetadata {
   return {
     name,
@@ -273,20 +278,21 @@ const collectionMetadata: {
   [policyId: string]: { [assetName: string]: NFTMetadata };
 } = { [policyId]: {} };
 
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+const builder = new TxBuilder({ network: "preprod", provider });
 
 // Mint 9 NFTs
 const COLLECTION_SIZE = 9;
 const IMAGE_IPFS = "ipfs://QmPS4PBvpGc2z6Dd6JdYqfHrKnURjtRGPTJWdhnAXNA8bQ";
+
+// One mint part holds every token of the policy
+const assets: Record<string, bigint> = {};
 
 for (let i = 1; i <= COLLECTION_SIZE; i++) {
   const tokenName = `MyNFT #${i}`;
   const tokenNameHex = stringToHex(tokenName);
 
   // Add mint instruction
-  txBuilder
-    .mint("1", policyId, tokenNameHex)
-    .mintingScript(forgingScript);
+  assets[tokenNameHex] = 1n;
 
   // Add metadata
   collectionMetadata[policyId][tokenName] = createMetadata(
@@ -296,16 +302,19 @@ for (let i = 1; i <= COLLECTION_SIZE; i++) {
   );
 }
 
-// Complete and submit the transaction
-const unsignedTx = await txBuilder
-  .metadataValue(721, collectionMetadata)
-  .changeAddress(address)
-  .invalidHereafter(LOCK_SLOT)
-  .selectUtxosFrom(utxos)
-  .complete();
+// Complete and submit the transaction: the wallet pays and gets the change
+const built = await builder.build(
+  [
+    mint.native({ script: forgingScript, assets }),
+    metadata({ metadataLabel: 721n, value: collectionMetadata }),
+    validity({ invalidHereafter: LOCK_SLOT }), // a slot: before the policy locks
+  ],
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign(); // the wallet signs for its UTxOs and for the policy
+await built.submit();
+const txHash = built.txHash;
 
 console.log("Transaction submitted!");
 console.log("Transaction hash:", txHash);
@@ -330,14 +339,17 @@ Here is the complete `index.ts`:
 
 ```typescript
 import {
-  MeshTxBuilder,
+  TxBuilder,
   BlockfrostProvider,
   ForgeScript,
   resolveScriptHash,
   stringToHex,
   deserializeAddress,
+  metadata,
+  mint,
+  validity,
 } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 import type { NativeScript } from "@meshsdk/core";
 
 // Configuration
@@ -357,14 +369,14 @@ type NFTMetadata = {
   image: string;
   mediaType: string;
   description?: string;
-  attributes?: Record<string, unknown>;
+  attributes?: Record<string, string | number>;
   files?: Array<{ mediaType: string; name: string; src: string }>;
 };
 
 function createMetadata(
   name: string,
   imageIpfs: string,
-  attributes?: Record<string, unknown>
+  attributes?: Record<string, string | number>
 ): NFTMetadata {
   return {
     name,
@@ -379,16 +391,16 @@ function createMetadata(
 async function main() {
   // Initialize
   const provider = new BlockfrostProvider(BLOCKFROST_KEY);
-  const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
-    mnemonic: MNEMONIC.split(" "),
+  const wallet = new MeshWallet({
     networkId: 0,
-    walletAddressType: AddressType.Base,
     fetcher: provider,
     submitter: provider,
+    key: { type: "mnemonic", words: MNEMONIC.split(" ") },
   });
+  await wallet.init();
 
-  const address = await wallet.getChangeAddressBech32();
-  const utxos = await wallet.getUtxosMesh();
+  const address = await wallet.getChangeAddress();
+  const utxos = await wallet.getUtxos();
   const { pubKeyHash } = deserializeAddress(address);
 
   console.log("Wallet:", address);
@@ -411,28 +423,32 @@ async function main() {
   const collectionMetadata: Record<string, Record<string, NFTMetadata>> = {
     [policyId]: {},
   };
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
+  const builder = new TxBuilder({ network: "preprod", provider });
+  const assets: Record<string, bigint> = {};
 
   for (let i = 1; i <= COLLECTION_SIZE; i++) {
     const tokenName = `MyNFT #${i}`;
     const tokenNameHex = stringToHex(tokenName);
 
-    txBuilder.mint("1", policyId, tokenNameHex).mintingScript(forgingScript);
+    assets[tokenNameHex] = 1n;
     collectionMetadata[policyId][tokenName] = createMetadata(tokenName, IMAGE_IPFS, {
       edition: i,
       rarity: i <= 3 ? "rare" : "common",
     });
   }
 
-  const unsignedTx = await txBuilder
-    .metadataValue(721, collectionMetadata)
-    .changeAddress(address)
-    .invalidHereafter(LOCK_SLOT)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    [
+      mint.native({ script: forgingScript, assets }),
+      metadata({ metadataLabel: 721n, value: collectionMetadata }),
+      validity({ invalidHereafter: LOCK_SLOT }),
+    ],
+    { payer: wallet },
+  );
 
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  const txHash = await wallet.submitTx(signedTx);
+  await built.sign();
+  await built.submit();
+  const txHash = built.txHash;
 
   console.log("Success! TX:", txHash);
   console.log(`https://preprod.cardanoscan.io/transaction/${txHash}`);
@@ -445,7 +461,7 @@ main().catch(console.error);
 
 - **Add unique images** - Upload artwork to IPFS and use unique hashes per NFT
 - **Expand metadata** - Add more attributes following the [CIP-25 specification](https://cips.cardano.org/cip/CIP-25)
-- **Deploy to mainnet** - Change `networkId` to `1` and use a mainnet Blockfrost key
+- **Deploy to mainnet** - Change `networkId` to `1`, the builder's `network` to `"mainnet"`, and use a mainnet Blockfrost key
 - <Link href="/guides/multisig-minting">Multi-signature minting</Link> - Let users pay for minting
 
 ## Troubleshooting

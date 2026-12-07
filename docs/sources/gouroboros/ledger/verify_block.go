@@ -23,6 +23,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 
 	"github.com/blinklabs-io/gouroboros/cbor"
@@ -98,6 +99,42 @@ func eraAtLeast(era common.Era, min common.Era) bool {
 	return ok && currentOrder >= minOrder
 }
 
+// validateConwayHeaderProtocolVersion applies the Conway BBODY rule that a
+// mainnet header's major protocol version is at most one above the version
+// in force. The network comes from the ledger state, so the rule is skipped
+// without one, as it is for parameters of another era.
+func validateConwayHeaderProtocolVersion(
+	block Block,
+	protocolParameters common.ProtocolParameters,
+	ledgerState common.LedgerState,
+) error {
+	conwayBlock, ok := block.(*conway.ConwayBlock)
+	if !ok || conwayBlock.BlockHeader == nil || ledgerState == nil {
+		return nil
+	}
+	pparams, ok := protocolParameters.(*conway.ConwayProtocolParameters)
+	if !ok || pparams == nil {
+		return nil
+	}
+	header := conwayBlock.BlockHeader
+	if err := conway.ValidateHeaderProtocolVersion(
+		header,
+		pparams,
+		ledgerState.NetworkId(),
+	); err != nil {
+		return common.NewValidationError(
+			common.ValidationErrorTypeProtocol,
+			"Conway header protocol version too high",
+			map[string]any{
+				"slot":         header.SlotNumber(),
+				"block_number": header.BlockNumber(),
+			},
+			err,
+		)
+	}
+	return nil
+}
+
 // validateDijkstraBlockBodyHash validates a Dijkstra block's body hash. The
 // block is [header, block_body] and the header's block_body_hash is blake2b256
 // over the block_body CBOR (confirmed against live prototype-2026w27 blocks),
@@ -127,7 +164,15 @@ func validateDijkstraBlockBodyHash(
 			nil,
 		)
 	}
-	actualBodyHash := common.Blake2b256Hash(raw[1])
+	return compareDijkstraBlockBodyHash(
+		common.Blake2b256Hash(raw[1]),
+		expectedBodyHash,
+	)
+}
+
+func compareDijkstraBlockBodyHash(
+	actualBodyHash, expectedBodyHash common.Blake2b256,
+) error {
 	if subtle.ConstantTimeCompare(actualBodyHash[:], expectedBodyHash[:]) != 1 {
 		return common.NewValidationError(
 			common.ValidationErrorTypeBodyHash,
@@ -224,7 +269,31 @@ func validateDijkstraLeiosHeader(
 		context.Predecessor = nil
 	}
 	if context.Predecessor != nil {
-		predecessorHash := context.Predecessor.Hash()
+		var predecessorHash common.Blake2b256
+		switch common.DijkstraHeaderHashEncodingFor(ledgerState) {
+		case common.DijkstraHeaderHashBodyAndSignature:
+			predecessorHash = context.Predecessor.Hash()
+		case common.DijkstraHeaderHashFullCbor:
+			legacy, ok := context.Predecessor.(interface {
+				LegacyHash() common.Blake2b256
+			})
+			if !ok {
+				return common.NewValidationError(
+					common.ValidationErrorTypeConfiguration,
+					"legacy Dijkstra header identity requires a legacy-capable predecessor",
+					details,
+					nil,
+				)
+			}
+			predecessorHash = legacy.LegacyHash()
+		default:
+			return common.NewValidationError(
+				common.ValidationErrorTypeConfiguration,
+				"unsupported Dijkstra header hash encoding",
+				details,
+				nil,
+			)
+		}
 		prevHash := header.PrevHash()
 		if subtle.ConstantTimeCompare(predecessorHash[:], prevHash[:]) != 1 {
 			return common.NewValidationError(
@@ -254,10 +323,78 @@ func validateDijkstraLeiosHeader(
 	return nil
 }
 
-func validateDijkstraBlockCertificates(
+// inlinedCertRb returns block as a CertRB that carries its EB's transactions,
+// if config allows such blocks (node-to-client only).
+func inlinedCertRb(
+	block Block,
+	config common.VerifyConfig,
+) (*dijkstra.DijkstraBlock, bool) {
+	if !config.AllowCertifiedBlockInlinedTransactions {
+		return nil, false
+	}
+	dijkstraBlock, ok := block.(*dijkstra.DijkstraBlock)
+	if !ok || !dijkstraBlock.HasInlinedCertifiedTransactions() {
+		return nil, false
+	}
+	return dijkstraBlock, true
+}
+
+// inlinedCertRbOnChainBody returns the body the header signs for a CertRB that
+// carries its EB's transactions: the body without them. For any other block
+// it returns nil, as the body in the block's own CBOR is the signed one.
+func inlinedCertRbOnChainBody(
+	block Block,
+	config common.VerifyConfig,
+) ([]byte, error) {
+	certRb, ok := inlinedCertRb(block, config)
+	if !ok {
+		return nil, nil
+	}
+	return certRb.OnChainBlockBodyCbor()
+}
+
+// blockBodySize returns the size of the block body the header signs:
+// onChainBody when set, otherwise the body in rawCbor.
+func blockBodySize(rawCbor, onChainBody []byte) (uint64, error) {
+	if onChainBody != nil {
+		return uint64(len(onChainBody)), nil
+	}
+	return common.BlockBodySizeFromCbor(rawCbor)
+}
+
+// leiosAnnouncingSlot returns the slot of the block before a CertRB, which is
+// the RB that announced the CertRB's EB. The EB's transactions are validated
+// at that slot: they are applied right after the announcing RB, and the
+// ledger only ticks forward to the CertRB's slot once they have been applied.
+func leiosAnnouncingSlot(
+	header *dijkstra.DijkstraBlockHeader,
+	ledgerState common.LedgerState,
+) (uint64, error) {
+	state, ok := common.UnwrapLedgerState(ledgerState).(common.DijkstraLeiosHeaderState)
+	if !ok {
+		return 0, errors.New(
+			"ledger state does not provide the Dijkstra Leios header state",
+		)
+	}
+	context, err := state.DijkstraLeiosHeaderContext(header)
+	if err != nil {
+		return 0, fmt.Errorf("resolve Dijkstra Leios header state: %w", err)
+	}
+	if predecessor, typed := context.Predecessor.(*dijkstra.DijkstraBlockHeader); context.Predecessor == nil ||
+		(typed && predecessor == nil) {
+		return 0, errors.New("CertRB has no announcing block")
+	}
+	return context.Predecessor.SlotNumber(), nil
+}
+
+// validateDijkstraBlockCertificatesWith validates a Dijkstra block's
+// certificates. When allowInlined is set, it accepts a CertRB carrying its
+// EB's transactions, as sent over node-to-client.
+func validateDijkstraBlockCertificatesWith(
 	block Block,
 	protocolParameters common.ProtocolParameters,
 	ledgerState common.LedgerState,
+	allowInlined bool,
 ) error {
 	dijkstraBlock, ok := block.(*dijkstra.DijkstraBlock)
 	if !ok {
@@ -274,7 +411,11 @@ func validateDijkstraBlockCertificates(
 			)
 		}
 	}
-	if err := dijkstra.ValidateLeiosBlockBody(dijkstraBlock); err != nil {
+	validateBody := dijkstra.ValidateLeiosBlockBody
+	if allowInlined {
+		validateBody = dijkstra.ValidateLeiosBlockBodyNodeToClient
+	}
+	if err := validateBody(dijkstraBlock); err != nil {
 		return common.NewValidationError(
 			common.ValidationErrorTypeProtocol,
 			"invalid Dijkstra block body",
@@ -316,8 +457,12 @@ func validateDijkstraBlockCertificates(
 			nil,
 		)
 	}
-	if err := dijkstraBlock.BlockBody.LeiosCertificate.Validate(
-		uint64(pparams.LeiosCommitteeSize),
+	// The exact bitfield length depends on the seated committee, which can
+	// be smaller than LeiosCommitteeSize, so only its upper bound is checked
+	// before the committee is looked up.
+	if err := validateLeiosCertificateShape(
+		dijkstraBlock.BlockBody.LeiosCertificate,
+		pparams.LeiosCommitteeSize,
 	); err != nil {
 		return common.NewValidationError(
 			common.ValidationErrorTypeProtocol,
@@ -348,6 +493,16 @@ func validateDijkstraBlockCertificates(
 			err,
 		)
 	}
+	keyAge, err := state.DijkstraLeiosKeyAgeContext(dijkstraBlock.Header())
+	if err != nil {
+		return common.NewValidationError(
+			common.ValidationErrorTypeConfiguration,
+			"failed to resolve Dijkstra Leios voting key age",
+			nil,
+			err,
+		)
+	}
+	context.KeyAge = keyAge
 	if err := leios.VerifyDijkstraCertificateForMessage(
 		dijkstraBlock.BlockBody.LeiosCertificate.Signers,
 		dijkstraBlock.BlockBody.LeiosCertificate.AggregatedSignature,
@@ -367,6 +522,31 @@ func validateDijkstraBlockCertificates(
 			"invalid Dijkstra Leios certificate",
 			map[string]any{"committee_size": pparams.LeiosCommitteeSize},
 			err,
+		)
+	}
+	return nil
+}
+
+// validateLeiosCertificateShape checks what a certificate's shape allows
+// without the committee: the signature size, and a signer bitfield no longer
+// than a committee of committeeSize seats needs.
+func validateLeiosCertificateShape(
+	cert *dijkstra.DijkstraLeiosCertificate,
+	committeeSize uint16,
+) error {
+	if err := common.ValidateLeiosSignature(
+		"DijkstraLeiosCertificate: AggregatedSignature",
+		cert.AggregatedSignature,
+	); err != nil {
+		return err
+	}
+	maxSize := common.LeiosSignerBitfieldSize(uint64(committeeSize))
+	if uint64(len(cert.Signers)) > maxSize {
+		return fmt.Errorf(
+			"leios signer bitfield of %d bytes exceeds %d for committee size %d",
+			len(cert.Signers),
+			maxSize,
+			committeeSize,
 		)
 	}
 	return nil
@@ -606,6 +786,25 @@ func blockLevelLimits(
 	}
 }
 
+// leiosClosureExUnitsOverLimit sums the ExUnits of a CertRB's EB transactions
+// and reports if they exceed maxEndorserBlockExUnits. A zero limit counts as
+// unset, so it never reports. If the sum fails, it reports false; the
+// per-transaction rules catch bad redeemers.
+func leiosClosureExUnitsOverLimit(
+	block *dijkstra.DijkstraBlock,
+	pparams *dijkstra.DijkstraProtocolParameters,
+) (common.ExUnits, bool) {
+	if pparams.MaxEndorserBlockExUnits == (common.ExUnits{}) {
+		return common.ExUnits{}, false
+	}
+	total, err := sumBlockExUnits(block.Transactions())
+	if err != nil {
+		return common.ExUnits{}, false
+	}
+	limit := pparams.MaxEndorserBlockExUnits
+	return total, total.Memory > limit.Memory || total.Steps > limit.Steps
+}
+
 // sumBlockExUnits sums the ExUnits (memory, steps) across every redeemer in
 // every transaction level in the block. This reuses the same
 // TransactionWitnessRedeemers mechanism that each era's per-transaction
@@ -675,10 +874,10 @@ func sumBlockExUnits(txs []common.Transaction) (common.ExUnits, error) {
 func verifyNonceVrf(
 	result common.VrfResult,
 	vrfKey []byte,
-	slot int64,
-	eta0 []byte,
+	slot uint64,
+	eta0 common.Nonce,
 ) error {
-	message, err := vrf.MkSeedTPraos(slot, eta0, vrf.SeedEta())
+	message, err := vrf.MkSeedTPraosFromNonce(slot, eta0, vrf.SeedEta())
 	if err != nil {
 		return fmt.Errorf("construct nonce VRF input: %w", err)
 	}
@@ -702,7 +901,7 @@ func verifyBlockTransactions(
 	pp common.ProtocolParameters,
 	rules []common.UtxoValidationRuleFunc,
 ) (int, error) {
-	blockState := common.NewBlockLedgerState(ls)
+	blockState := common.NewBlockLedgerStateAt(ls, slot)
 	for idx, tx := range txs {
 		err := common.VerifyTransaction(tx, slot, blockState, pp, rules)
 		if err != nil {
@@ -719,7 +918,7 @@ func verifyBlockTransactions(
 // validation. It checks data available from the block and supplied verification
 // config, including body hash, leader and nonce VRF proofs, the operational
 // certificate's cold-key signature, KES signature, transactions, and optional
-// stake pool registration.
+// issuer membership in the active leader distribution.
 //
 // The header's KES period must lie in [c0, c0+config.MaxKesEvolutions), where
 // c0 is the operational certificate's start period. MaxKesEvolutions is
@@ -734,11 +933,15 @@ func verifyBlockTransactions(
 // its collateral. It never writes to config.LedgerState, so the caller
 // applies the block itself once it is accepted.
 //
+// For a Shelley-through-Alonzo block, unless config.SkipStakePoolValidation is
+// set, VerifyBlock classifies the slot with config.TPraosOverlay, using its
+// ActiveSlotCoeff: an active overlay slot admits only the scheduled genesis
+// delegate and its VRF key, and a non-active overlay slot admits no block.
+//
 // VerifyBlock is not full chain-context consensus validation. It does not
-// receive the previous header, active stake distribution, active slot
-// coefficient, or operational certificate sequence state, so callers must
-// combine it with chain-state validation before using a block
-// as a production consensus decision.
+// receive the previous header, active stake distribution, or operational
+// certificate sequence state, so callers must combine it with chain-state
+// validation before using a block as a production consensus decision.
 func VerifyBlock(
 	block Block,
 	eta0Hex string,
@@ -762,6 +965,18 @@ func VerifyBlockLocal(
 ) (bool, string, uint64, uint64, error) {
 	return verifyBlock(block, eta0Hex, slotsPerKesPeriod,
 		common.VerifyConfig{}, true)
+}
+
+// VerifyBlockLocalNodeToClient is VerifyBlockLocal for a block received over
+// node-to-client, where a CertRB carries its EB's transactions (see
+// common.VerifyConfig.AllowCertifiedBlockInlinedTransactions).
+func VerifyBlockLocalNodeToClient(
+	block Block,
+	eta0Hex string,
+	slotsPerKesPeriod uint64,
+) (bool, string, uint64, uint64, error) {
+	return verifyBlock(block, eta0Hex, slotsPerKesPeriod,
+		common.VerifyConfig{AllowCertifiedBlockInlinedTransactions: true}, true)
 }
 
 func verifyBlock(
@@ -888,11 +1103,14 @@ func verifyBlock(
 			nil,
 		)
 	}
+	// The 32-byte eta0 has no spelling for NeutralNonce.
+	eta0Nonce := common.Nonce{Type: common.NonceTypeNonce}
+	copy(eta0Nonce.Value[:], eta0)
 	var vrfMsg []byte
 	if isTPraos {
-		vrfMsg, err = vrf.MkSeedTPraos(int64(slot), eta0, vrf.SeedL())
+		vrfMsg, err = vrf.MkSeedTPraosFromNonce(slot, eta0Nonce, vrf.SeedL())
 	} else {
-		vrfMsg, err = vrf.MkInputVrf(int64(slot), eta0)
+		vrfMsg, err = vrf.MkInputVrfFromNonce(slot, eta0Nonce)
 	}
 	if err != nil {
 		return false, "", 0, 0, common.NewValidationError(
@@ -946,8 +1164,8 @@ func verifyBlock(
 		if err := verifyNonceVrf(
 			nonceVrfResult,
 			vrfKey,
-			int64(slot),
-			eta0,
+			slot,
+			eta0Nonce,
 		); err != nil {
 			return false, "", 0, 0, common.NewValidationError(
 				common.ValidationErrorTypeVRF,
@@ -1139,7 +1357,11 @@ func verifyBlock(
 				nil,
 			)
 		}
-		bodySize, sizeErr := common.BlockBodySizeFromCbor(rawCbor)
+		onChainBody, sizeErr := inlinedCertRbOnChainBody(block, config)
+		var bodySize uint64
+		if sizeErr == nil {
+			bodySize, sizeErr = blockBodySize(rawCbor, onChainBody)
+		}
 		if sizeErr != nil {
 			return false, "", 0, 0, common.NewValidationError(
 				common.ValidationErrorTypeProtocol,
@@ -1176,7 +1398,17 @@ func verifyBlock(
 			// A Dijkstra (prototype-2026w27) block is [header, block_body];
 			// its block_body_hash is blake2b256 over the block_body CBOR, not
 			// the pre-Dijkstra concatenation of per-segment hashes.
-			if err := validateDijkstraBlockBodyHash(rawCbor, expectedBodyHash); err != nil {
+			var hashErr error
+			if onChainBody != nil {
+				// The header signs the body without the EB's transactions.
+				hashErr = compareDijkstraBlockBodyHash(
+					common.Blake2b256Hash(onChainBody),
+					expectedBodyHash,
+				)
+			} else {
+				hashErr = validateDijkstraBlockBodyHash(rawCbor, expectedBodyHash)
+			}
+			if err := hashErr; err != nil {
 				return false, "", 0, 0, fmt.Errorf(
 					"VerifyBlock: %w",
 					err,
@@ -1204,6 +1436,86 @@ func verifyBlock(
 	return true, vrfHex, blockNo, slot, nil
 }
 
+// isTPraosEra reports whether era's headers follow TPraos, the eras with a
+// decentralization parameter and its overlay schedule.
+func isTPraosEra(era common.Era) bool {
+	switch era.Id {
+	case shelley.EraShelley.Id, allegra.EraAllegra.Id, mary.EraMary.Id,
+		alonzo.EraAlonzo.Id:
+		return true
+	}
+	return false
+}
+
+// verifyTPraosOverlayIssuer applies the OVERLAY rule's slot classification
+// (cardano-ledger Cardano/Protocol/TPraos/Rules/Overlay.hs): a non-active
+// overlay slot admits no block, and an active one admits only the scheduled
+// genesis delegate with its VRF key, whatever the stake distribution says. It
+// reports true when the slot is an overlay slot and the issuer passed, so the
+// pool distribution check does not apply.
+func verifyTPraosOverlayIssuer(
+	schedule *common.TPraosOverlaySchedule,
+	slot uint64,
+	issuer common.Blake2b224,
+	vrfKey []byte,
+) (bool, error) {
+	if schedule == nil {
+		return false, common.NewValidationError(
+			common.ValidationErrorTypeConfiguration,
+			"TPraosOverlay is required for TPraos issuer validation",
+			map[string]any{"block_slot": slot},
+			nil,
+		)
+	}
+	kind, delegation, err := schedule.Classify(slot)
+	if err != nil {
+		return false, common.NewValidationError(
+			common.ValidationErrorTypeConfiguration,
+			"invalid TPraos overlay schedule",
+			map[string]any{"block_slot": slot},
+			err,
+		)
+	}
+	switch kind {
+	case common.OverlaySlotNonActive:
+		return false, common.NewValidationError(
+			common.ValidationErrorTypeStakePool,
+			"block in a non-active overlay slot",
+			map[string]any{"block_slot": slot},
+			nil,
+		)
+	case common.OverlaySlotActive:
+		if issuer != delegation.DelegateKeyHash {
+			return false, common.NewValidationError(
+				common.ValidationErrorTypeStakePool,
+				"issuer is not the scheduled genesis delegate",
+				map[string]any{
+					"block_slot": slot,
+					"issuer":     issuer.String(),
+					"delegate":   delegation.DelegateKeyHash.String(),
+				},
+				nil,
+			)
+		}
+		vrfKeyHash := common.Blake2b256Hash(vrfKey)
+		if vrfKeyHash != delegation.VrfKeyHash {
+			return false, common.NewValidationError(
+				common.ValidationErrorTypeVRF,
+				"VRF key does not match the scheduled genesis delegation",
+				map[string]any{
+					"block_slot":        slot,
+					"block_vrf_hash":    vrfKeyHash.String(),
+					"delegate_vrf_hash": delegation.VrfKeyHash.String(),
+				},
+				nil,
+			)
+		}
+		return true, nil
+	case common.OverlaySlotNone:
+	}
+	return false, nil
+}
+
 func verifyByronBlockLocal(
 	block Block,
 ) (bool, string, uint64, uint64, error) {
@@ -1228,7 +1540,11 @@ func verifyByronBlockLocal(
 }
 
 // VerifyBlockState checks the Dijkstra header rules, certificates, block
-// limits, transactions, and pool registration against current ledger state.
+// limits and transactions against current ledger state, and the issuer against
+// the active leader distribution supplied by config.LeaderPoolVrfKeyHash. For a
+// Shelley-through-Alonzo block the issuer is first checked against
+// config.TPraosOverlay: in an overlay slot the schedule decides and the leader
+// distribution is not consulted.
 // Callers must first verify the same immutable block with VerifyBlockLocal and
 // serialize this check with application of preceding blocks.
 func VerifyBlockState(block Block, config common.VerifyConfig) error {
@@ -1243,19 +1559,33 @@ func VerifyBlockState(block Block, config common.VerifyConfig) error {
 	); err != nil {
 		return err
 	}
-	if err := validateDijkstraBlockCertificates(
+	if err := validateDijkstraBlockCertificatesWith(
+		block,
+		config.ProtocolParameters,
+		config.LedgerState,
+		config.AllowCertifiedBlockInlinedTransactions,
+	); err != nil {
+		return err
+	}
+	if err := validateConwayHeaderProtocolVersion(
 		block,
 		config.ProtocolParameters,
 		config.LedgerState,
 	); err != nil {
 		return err
 	}
+	// A CertRB with inlined EB transactions is checked against the RB
+	// limits as it is on chain, without those transactions. Its EB's
+	// transactions are applied at the announcing RB's slot.
+	certRb, isInlinedCertRb := inlinedCertRb(block, config)
+	txSlot := slot
 
 	// Verify block-wide execution-unit budget (BBODY: sum of every
 	// transaction's ExUnits must not exceed ppMaxBlockExUnits) and the block
-	// body/header sizes against ppMaxBlockBodySize/ppMaxBlockHeaderSize,
-	// using the exact serialized CBOR representation (can be skipped via
-	// config).
+	// body/header sizes against ppMaxBlockBodySize/ppMaxBlockHeaderSize (can be
+	// skipped via config). Dijkstra header size is the signed body plus raw KES
+	// signature, excluding the enclosing array; earlier eras use the exact
+	// serialized header CBOR.
 	//
 	// This is intentionally independent of SkipTransactionValidation: it is
 	// a block-local structural/resource check, not a per-transaction UTxO
@@ -1277,9 +1607,13 @@ func VerifyBlockState(block Block, config common.VerifyConfig) error {
 	// opt out explicitly via config.SkipBlockLimitsValidation.
 	if block.Era() != byron.EraByron && !config.SkipBlockLimitsValidation {
 		txs := block.Transactions()
+		if isInlinedCertRb {
+			txs = nil
+		}
 		rawBlockCbor := block.Cbor()
 		headerCbor := header.Cbor()
-		if len(txs) > 0 || len(rawBlockCbor) > 0 || len(headerCbor) > 0 {
+		if len(txs) > 0 || len(rawBlockCbor) > 0 || len(headerCbor) > 0 ||
+			isInlinedCertRb {
 			if config.ProtocolParameters == nil {
 				return common.NewValidationError(
 					common.ValidationErrorTypeConfiguration,
@@ -1306,6 +1640,63 @@ func VerifyBlockState(block Block, config common.VerifyConfig) error {
 					},
 					limitsErr,
 				)
+			}
+			// Inlined EB transactions are limited by maxEndorserBlockTxsSize,
+			// not the RB limits above.
+			if isInlinedCertRb {
+				pparams, ok := config.ProtocolParameters.(*dijkstra.DijkstraProtocolParameters)
+				if !ok {
+					return common.NewValidationError(
+						common.ValidationErrorTypeConfiguration,
+						"EB transaction size validation requires Dijkstra protocol parameters",
+						map[string]any{
+							"block_slot":   slot,
+							"block_number": blockNo,
+							"era":          era,
+						},
+						nil,
+					)
+				}
+				if err := dijkstra.ValidateLeiosClosureSize(
+					certRb,
+					pparams,
+				); err != nil {
+					return common.NewValidationError(
+						common.ValidationErrorTypeProtocol,
+						"CertRB's inlined EB transactions exceed the protocol maximum",
+						map[string]any{
+							"block_slot":   slot,
+							"block_number": blockNo,
+							"era":          era,
+						},
+						err,
+					)
+				}
+				// NOTE: logged, not rejected. The node doesn't check
+				// maxEndorserBlockExUnits on an EB it receives, so rejecting
+				// here could stop sync on a CertRB the node accepted.
+				if total, over := leiosClosureExUnitsOverLimit(
+					certRb,
+					pparams,
+				); over {
+					slog.Warn(
+						"CertRB's inlined EB transactions exceed maxEndorserBlockExUnits",
+						"block_slot",
+						slot,
+						"block_number",
+						blockNo,
+						"block_hash",
+						block.Hash().String(),
+						"memory",
+						total.Memory,
+						"steps",
+						total.Steps,
+						"max_memory",
+						pparams.MaxEndorserBlockExUnits.Memory,
+						"max_steps",
+						pparams.MaxEndorserBlockExUnits.Steps,
+					)
+				}
 			}
 			if hasMaxExUnits && len(txs) > 0 {
 				totalExUnits, sumErr := sumBlockExUnits(txs)
@@ -1342,12 +1733,14 @@ func VerifyBlockState(block Block, config common.VerifyConfig) error {
 					)
 				}
 			}
-			// headerSize is derived from the header's own preserved CBOR
-			// bytes, which is independent of whether the full block's raw
-			// CBOR (rawBlockCbor) is available, so this check must not be
-			// nested inside the rawBlockCbor guard below.
+			// Header size is independent of whether the full block's raw CBOR
+			// (rawBlockCbor) is available, so this check must not be nested
+			// inside the rawBlockCbor guard below.
 			if len(headerCbor) > 0 && maxHeaderSize > 0 {
 				headerSize := uint64(len(headerCbor))
+				if sized, ok := header.(interface{ HeaderSize() uint64 }); ok {
+					headerSize = sized.HeaderSize()
+				}
 				if headerSize > maxHeaderSize {
 					return common.NewValidationError(
 						common.ValidationErrorTypeProtocol,
@@ -1372,7 +1765,11 @@ func VerifyBlockState(block Block, config common.VerifyConfig) error {
 			// not just at the comparison below, so it is never wastefully
 			// computed when the limit is disabled.
 			if len(rawBlockCbor) > 0 && maxBodySize > 0 {
-				bodySize, sizeErr := common.BlockBodySizeFromCbor(rawBlockCbor)
+				onChainBody, sizeErr := inlinedCertRbOnChainBody(block, config)
+				var bodySize uint64
+				if sizeErr == nil {
+					bodySize, sizeErr = blockBodySize(rawBlockCbor, onChainBody)
+				}
 				if sizeErr != nil {
 					return common.NewValidationError(
 						common.ValidationErrorTypeProtocol,
@@ -1423,7 +1820,10 @@ func VerifyBlockState(block Block, config common.VerifyConfig) error {
 					nil,
 				)
 			}
-			blockState := common.NewBlockLedgerState(config.LedgerState)
+			blockState := common.NewBlockLedgerStateAt(
+				config.LedgerState,
+				slot,
+			)
 			for idx := range mainBlock.Body.TxPayload {
 				tx := &mainBlock.Body.TxPayload[idx]
 				if err := tx.ValidateAgainstUtxo(
@@ -1496,9 +1896,27 @@ func VerifyBlockState(block Block, config common.VerifyConfig) error {
 				nil,
 			)
 		}
+		if certRb != nil {
+			announcingSlot, err := leiosAnnouncingSlot(
+				certRb.BlockHeader,
+				config.LedgerState,
+			)
+			if err != nil {
+				return common.NewValidationError(
+					common.ValidationErrorTypeConfiguration,
+					"failed to resolve the slot of the CertRB's announcing block",
+					map[string]any{
+						"block_slot":   slot,
+						"block_number": blockNo,
+					},
+					err,
+				)
+			}
+			txSlot = announcingSlot
+		}
 		if idx, err := verifyBlockTransactions(
 			block.Transactions(),
-			slot,
+			txSlot,
 			config.LedgerState,
 			config.ProtocolParameters,
 			validationRules,
@@ -1517,7 +1935,7 @@ func VerifyBlockState(block Block, config common.VerifyConfig) error {
 		}
 	}
 	var refScriptSizeErr error
-	if block.Era() != byron.EraByron &&
+	if block.Era() != byron.EraByron && !isInlinedCertRb &&
 		!config.SkipBlockLimitsValidation && len(block.Transactions()) > 0 {
 		switch typedBlock := block.(type) {
 		case *conway.ConwayBlock:
@@ -1547,12 +1965,15 @@ func VerifyBlockState(block Block, config common.VerifyConfig) error {
 		)
 	}
 
-	// Verify stake pool registration (can be skipped via config)
-	// Requires LedgerState in config if enabled.
+	// Current registration can already reflect retirement or a VRF rotation
+	// that has not yet reached the active leader snapshot.
 	if block.Era() != byron.EraByron && !config.SkipStakePoolValidation {
-		if config.LedgerState == nil {
-			return errors.New(
-				"VerifyBlock: missing required config field: LedgerState must be set for stake pool validation",
+		if config.LeaderPoolVrfKeyHash == nil {
+			return common.NewValidationError(
+				common.ValidationErrorTypeConfiguration,
+				"LeaderPoolVrfKeyHash is required for issuer validation",
+				nil,
+				nil,
 			)
 		}
 
@@ -1563,12 +1984,29 @@ func VerifyBlockState(block Block, config common.VerifyConfig) error {
 
 		poolKeyHash := common.Blake2b224Hash(issuerVkey)
 
-		// Check if pool is registered
-		poolCert, _, err := config.LedgerState.PoolCurrentState(poolKeyHash)
+		if isTPraosEra(block.Era()) {
+			overlaySlot, err := verifyTPraosOverlayIssuer(
+				config.TPraosOverlay,
+				slot,
+				poolKeyHash,
+				blockVrfKey,
+			)
+			if err != nil {
+				return err
+			}
+			if overlaySlot {
+				return nil
+			}
+		}
+
+		snapshotVrfKeyHash, err := config.LeaderPoolVrfKeyHash(
+			slot,
+			poolKeyHash,
+		)
 		if err != nil {
 			return common.NewValidationError(
 				common.ValidationErrorTypeStakePool,
-				"failed to query pool state",
+				"failed to query leader distribution",
 				map[string]any{
 					"pool_key_hash": poolKeyHash.String(),
 					"block_slot":    slot,
@@ -1578,10 +2016,10 @@ func VerifyBlockState(block Block, config common.VerifyConfig) error {
 				err,
 			)
 		}
-		if poolCert == nil {
+		if snapshotVrfKeyHash == nil {
 			return common.NewValidationError(
 				common.ValidationErrorTypeStakePool,
-				"pool is not registered",
+				"pool is not in the active leader distribution",
 				map[string]any{
 					"pool_key_hash": poolKeyHash.String(),
 					"block_slot":    slot,
@@ -1592,20 +2030,18 @@ func VerifyBlockState(block Block, config common.VerifyConfig) error {
 			)
 		}
 
-		// Check if VRF key matches registered pool's VRF key
-		registeredVrfKeyHash := poolCert.VrfKeyHash
 		expectedVrfKeyHash := common.Blake2b256Hash(blockVrfKey)
-		if registeredVrfKeyHash != expectedVrfKeyHash {
+		if *snapshotVrfKeyHash != expectedVrfKeyHash {
 			return common.NewValidationError(
 				common.ValidationErrorTypeVRF,
 				"VRF key mismatch for pool",
 				map[string]any{
-					"pool_key_hash":       poolKeyHash.String(),
-					"registered_vrf_hash": registeredVrfKeyHash.String(),
-					"block_vrf_hash":      expectedVrfKeyHash.String(),
-					"block_slot":          slot,
-					"block_number":        blockNo,
-					"era":                 era,
+					"pool_key_hash":     poolKeyHash.String(),
+					"snapshot_vrf_hash": snapshotVrfKeyHash.String(),
+					"block_vrf_hash":    expectedVrfKeyHash.String(),
+					"block_slot":        slot,
+					"block_number":      blockNo,
+					"era":               era,
 				},
 				nil,
 			)

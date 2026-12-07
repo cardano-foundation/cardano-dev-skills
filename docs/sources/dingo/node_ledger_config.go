@@ -71,6 +71,16 @@ func (n *Node) chainsyncSyncTarget(
 // n.chainSelector are all replaced by a live rebuild -- a method value
 // would pin the rebuilt ledger to the outgoing instance.
 func (n *Node) ledgerStateConfig() ledger.LedgerStateConfig {
+	cfg := n.ledgerStateConfigBase()
+	// Assigned only when open: a nil *utxoset.Set in the interface field
+	// would read as configured, where NewLedgerState refuses a nil one.
+	if n.utxoSet != nil {
+		cfg.UtxoSet = n.utxoSet
+	}
+	return cfg
+}
+
+func (n *Node) ledgerStateConfigBase() ledger.LedgerStateConfig {
 	healthGeneration := n.health.currentGeneration()
 	return ledger.LedgerStateConfig{
 		Consensus:      n.selectedConsensusProvider(),
@@ -92,10 +102,20 @@ func (n *Node) ledgerStateConfig() ledger.LedgerStateConfig {
 			n.config.network,
 			n.config.networkMagic,
 		),
+		DijkstraBlsKeyEncoding: cardano.DijkstraPoolBlsKeyEncoding(
+			n.config.cardanoNodeConfig,
+			n.config.network,
+			n.config.networkMagic,
+		),
+		DijkstraHeaderHashEncoding: cardano.DijkstraBlockHeaderHashEncoding(
+			n.config.cardanoNodeConfig,
+			n.config.network,
+			n.config.networkMagic,
+		),
 		PromRegistry:       n.config.promRegistry,
 		ValidateHistorical: n.config.validateHistorical,
 		EnableDijkstra:     n.config.experimentalDijkstraEnabled(),
-		WarmGenesisStake:   n.config.leiosRuntimeEnabled(),
+		LeiosStorage:       n.config.leiosRuntimeEnabled(),
 		StartInDijkstra:    n.config.startEra.IsDijkstra(),
 		// Parallel block-decode pipeline for the chainsync replay loop
 		// (phase 1 of the pipeline). Not consensus-affecting; off by default.
@@ -109,9 +129,6 @@ func (n *Node) ledgerStateConfig() ledger.LedgerStateConfig {
 		// Verify validated blocks' witness signatures ahead of the apply
 		// loop. Not consensus-affecting; on by default.
 		LedgerValidateAheadEnabled: n.config.ledgerValidateAheadEnabled,
-		// Core-mode batched metadata writes for blocks that are not
-		// validated. Not consensus-affecting; off by default.
-		ApplyRowBatchingEnabled: n.config.ledgerApplyRowBatchingEnabled,
 		// Start blockfetch at one range of queued headers while far from
 		// the peer tip. Not consensus-affecting; off by default.
 		BlockfetchLowWatermarkEnabled: n.config.blockfetchLowWatermarkEnabled,
@@ -145,12 +162,13 @@ func (n *Node) ledgerStateConfig() ledger.LedgerStateConfig {
 		EndorserBlockValidation: func(
 			ebHash []byte,
 			ebSlot uint64,
+			basis []byte,
 		) ledger.EndorserBlockValidationStatus {
 			o := n.ouroboros()
 			if o == nil {
 				return ledger.EndorserBlockValidationUnknown
 			}
-			return o.EndorserBlockValidation(ebHash, ebSlot)
+			return o.EndorserBlockValidation(ebHash, ebSlot, basis)
 		},
 		// Actively fetches a referenced endorser block by point and caches
 		// it. Used during historical catch-up: the prototype relay serves
@@ -190,6 +208,20 @@ func (n *Node) ledgerStateConfig() ledger.LedgerStateConfig {
 				ledger.LeiosEndorserBlockBasisHash(header),
 			)
 		},
+		ValidateAvailableLeiosAnnouncement: func(
+			ctx context.Context,
+			header lcommon.BlockHeader,
+		) error {
+			o := n.ouroboros()
+			if o == nil {
+				return errOuroborosNotStarted
+			}
+			return o.ValidateAvailableLeiosEndorserBlockForHeader(
+				ctx,
+				header,
+				ledger.LeiosEndorserBlockBasisHash(header),
+			)
+		},
 		LeiosAnnouncementAtTip: func(lcommon.BlockHeader) {
 			if o := n.ouroboros(); o != nil {
 				o.RetryLeiosEndorserBlockValidations()
@@ -216,14 +248,14 @@ func (n *Node) ledgerStateConfig() ledger.LedgerStateConfig {
 			if voteManager == nil {
 				return errors.New("leios vote manager is unavailable")
 			}
-			message := leios.PrototypeVoteMessageBytes(
+			messages := leios.PrototypeCertificateMessages(
 				lcommon.Blake2b256(announcingBlockHash),
 			)
 			err := voteManager.ValidateDijkstraCertificate(
 				epoch,
 				signers,
 				aggregatedSignature,
-				message,
+				messages...,
 			)
 			if errors.Is(err, leios.ErrInvalidCertificate) {
 				return fmt.Errorf(
@@ -234,13 +266,11 @@ func (n *Node) ledgerStateConfig() ledger.LedgerStateConfig {
 			}
 			return err
 		},
-		// GetStakePoolState is not part of released nodes' query set, so it
-		// is answered only on the Leios prototype network, identified
-		// strictly.
+		// GetStakePoolState is answered only on the Leios prototype network,
+		// identified strictly.
 		StakePoolStateQuery: n.config.musashiPrototypeIdentity(),
-		// GetLeiosCommittee is likewise a prototype extension, answered
-		// only on the Leios prototype network and only while a vote manager
-		// is running.
+		// GetLeiosCommittee is answered only on the Leios prototype network
+		// and only while a vote manager is running.
 		LeiosCommittee: n.leiosCommitteeQuery(),
 		// The Leios prototype's Dijkstra era runs Praos2, whose chain-dependent
 		// state has a ninth field. Gated on the strict prototype identity,
@@ -267,6 +297,9 @@ func (n *Node) ledgerStateConfig() ledger.LedgerStateConfig {
 			start ocommon.Point,
 			end ocommon.Point,
 		) (uint64, error) {
+			if override := n.blockfetchRangeOverride.Load(); override != nil {
+				return (*override)(connId, start, end)
+			}
 			o := n.ouroboros()
 			if o == nil {
 				return 0, errOuroborosNotStarted
@@ -299,7 +332,10 @@ func (n *Node) ledgerStateConfig() ledger.LedgerStateConfig {
 				if timeoutPenalty > 0 && len(excluded) > 0 {
 					state.RecordBlockfetchLatency(excluded[0], timeoutPenalty)
 				}
-				selected, found = state.SelectBlockfetchRetryPeer(excluded, rangeEnd)
+				selected, found = state.SelectBlockfetchRetryPeer(
+					excluded,
+					rangeEnd,
+				)
 			})
 			return selected, found, available
 		},
@@ -467,7 +503,11 @@ func (n *Node) publishChainsyncState(state *chainsync.State) {
 func leiosCommitteeQueryError(err error) error {
 	if errors.Is(err, leios.ErrEmptyStakeDistribution) ||
 		errors.Is(err, leios.ErrZeroTotalActiveStake) {
-		return fmt.Errorf("%w: %w", ledger.ErrLeiosCommitteeNotYetAvailable, err)
+		return fmt.Errorf(
+			"%w: %w",
+			ledger.ErrLeiosCommitteeNotYetAvailable,
+			err,
+		)
 	}
 	return err
 }

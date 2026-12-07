@@ -20,8 +20,8 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   steps={[
     { name: "Install Mesh packages", text: "Run npm install @meshsdk/core @meshsdk/react to add Mesh to your project." },
     { name: "Configure a blockchain provider", text: "Set up Blockfrost, Koios, or another provider to connect to Cardano." },
-    { name: "Add wallet connection", text: "Use the CardanoWallet component or MeshCardanoBrowserWallet API for wallet connectivity." },
-    { name: "Build and submit transactions", text: "Use MeshTxBuilder to construct transactions with automatic UTXO handling." }
+    { name: "Add wallet connection", text: "Use the CardanoWallet component or BrowserWallet API for wallet connectivity." },
+    { name: "Build and submit transactions", text: "Use TxBuilder to build transactions with automatic UTXO handling." }
   ]}
 />
 
@@ -37,7 +37,7 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
     },
     {
       question: "Does Mesh support all Cardano wallets?",
-      answer: "Yes, Mesh supports all CIP-30 compatible wallets including Eternl, Lace, Yoroi, and more. The MeshCardanoBrowserWallet API provides consistent behavior regardless of wallet."
+      answer: "Yes, Mesh supports all CIP-30 compatible wallets including Eternl, Lace, Yoroi, and more. The BrowserWallet API provides consistent behavior regardless of wallet."
     },
     {
       question: "Is Mesh production-ready?",
@@ -84,17 +84,17 @@ function App() {
 ### 4. Build transactions
 
 ```typescript
-import { MeshTxBuilder } from "@meshsdk/core";
+import { output, TxBuilder } from "@meshsdk/core";
 
-const txBuilder = new MeshTxBuilder({ fetcher: provider, submitter: provider });
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(await wallet.getChangeAddress())
-  .selectUtxosFrom(await wallet.getUtxos())
-  .complete();
+const builder = new TxBuilder({ network: "preprod", provider });
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign();
+await built.submit();
+const txHash = built.txHash;
 ```
 
 ---
@@ -171,7 +171,7 @@ Beyond basic transactions, Mesh supports:
 |----------|------|
 | GitHub Discussions | [github.com/MeshJS/mesh/discussions](https://github.com/MeshJS/mesh/discussions) |
 | Discord | [discord.gg/meshjs](https://discord.gg/meshjs) |
-| Documentation | [/docs](/docs) |
+| Documentation | [meshjs.dev](/) |
 | Tutorials | [/resources/tutorials](/resources/tutorials) |
 
 ---
@@ -183,5 +183,5 @@ Beyond basic transactions, Mesh supports:
 | [Transaction failures](/resources/challenges/transaction-failures) | Automatic fee calculation and UTXO management |
 | [UTXO complexity](/resources/challenges/utxo-model) | High-level APIs for payments |
 | [Wallet integration](/resources/challenges/wallet-integration) | Unified CIP-30 interface |
-| [Coin selection](/resources/challenges/coin-selection) | Optimized algorithms |
+| [Coin selection](/resources/challenges/coin-selection) | Built-in selection that `canSelect` limits and `coinSelection` replaces |
 | [Learning curve](/resources/challenges/learning-curve) | Familiar APIs and comprehensive docs |

@@ -76,7 +76,7 @@ The primary hook for wallet connection state and methods. Returns the wallet ins
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `wallet` | `MeshCardanoBrowserWallet \| null` | Wallet instance with CIP-30 methods |
+| `wallet` | `BrowserWallet \| null` | Wallet instance with CIP-30 methods |
 | `connected` | `boolean` | `true` if a wallet is connected |
 | `connecting` | `boolean` | `true` while connection is in progress |
 | `name` | `string` | Name of the connected wallet |
@@ -143,7 +143,7 @@ export default function WalletSelector() {
 
 ### Using the Wallet Instance
 
-The `wallet` object is a [MeshCardanoBrowserWallet](/apis/wallets/browserwallet) instance with full CIP-30 support:
+The `wallet` object is a [BrowserWallet](/apis/wallets/browserwallet) instance with full CIP-30 support:
 
 ```tsx
 import { useWallet } from "@meshsdk/react";
@@ -155,7 +155,7 @@ export default function SignMessage() {
     if (!wallet) return;
 
     const address = await wallet.getChangeAddress();
-    const signature = await wallet.signData(address, "Hello, Cardano!");
+    const signature = await wallet.signData("Hello, Cardano!", address);
     console.log("Signature:", signature);
   };
 
@@ -177,7 +177,7 @@ export default function WalletConnect() {
 
   const handleConnect = async () => {
     try {
-      await connect("nami");
+      await connect("eternl");
     } catch (err) {
       console.error("Connection failed:", err);
     }
@@ -191,7 +191,7 @@ export default function WalletConnect() {
         </div>
       )}
       {!connected && (
-        <button onClick={handleConnect}>Connect Nami</button>
+        <button onClick={handleConnect}>Connect Eternl</button>
       )}
     </div>
   );
@@ -210,7 +210,7 @@ Returns an array of wallet objects:
 
 ```tsx
 type Wallet = {
-  name: string;      // Wallet identifier (e.g., "nami", "eternl")
+  name: string;      // Wallet identifier (e.g., "eternl", "lace")
   icon: string;      // Base64 or URL of wallet icon
   version: string;   // Wallet version
 };
@@ -919,11 +919,11 @@ const refreshWallet = async () => {
 **Solution:** Import types from `@meshsdk/wallet` and `@meshsdk/core`:
 
 ```tsx
-import type { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import type { BrowserWallet } from "@meshsdk/wallet";
 import type { Asset } from "@meshsdk/core";
 import { useWallet, useAssets } from "@meshsdk/react";
 
-const { wallet } = useWallet() as { wallet: MeshCardanoBrowserWallet | null };
+const { wallet } = useWallet() as { wallet: BrowserWallet | null };
 const assets = useAssets() as Asset[] | undefined;
 ```
 
@@ -931,8 +931,8 @@ const assets = useAssets() as Asset[] | undefined;
 
 ## Related Links
 
-- [Getting Started](/docs/react/getting-started) - Installation and setup
-- [UI Components](/docs/react/ui-components) - Pre-built wallet button and badge
+- [Getting Started](/react/getting-started) - Installation and setup
+- [UI Components](/react/ui-components) - Pre-built wallet button and badge
 - [Browser Wallet API](/apis/wallets/browserwallet) - Full CIP-30 wallet interface
-- [Transaction Builder](/apis/transaction) - Build and sign transactions
+- [Transaction Builder](/apis/txbuilder) - Build and sign transactions
 - [GitHub Source](https://github.com/MeshJS/mesh/tree/main/packages/mesh-react) - Hook implementations

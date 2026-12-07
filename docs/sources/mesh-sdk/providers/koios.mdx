@@ -1,6 +1,6 @@
 ---
 title: "Koios Provider"
-description: "Connect to Cardano using the distributed, open-source Koios API"
+description: "Use KoiosProvider from @meshsdk/core to query Cardano and submit transactions through the community-run, open-source Koios API."
 ---
 
 import Link from "fumadocs-core/link";
@@ -19,7 +19,7 @@ import Link from "fumadocs-core/link";
 Install the MeshJS package:
 
 ```bash
-npm install @meshsdk/core
+npm install @meshsdk/core @meshsdk/wallet
 ```
 
 Initialize the provider:
@@ -550,26 +550,26 @@ provider.onTxConfirmed(txHash: string, callback: () => void, limit?: number): vo
 **Example:**
 
 ```tsx
-import { KoiosProvider, MeshTxBuilder } from "@meshsdk/core";
+import { KoiosProvider, output, TxBuilder } from "@meshsdk/core";
 
 const provider = new KoiosProvider("preprod", "<YOUR_API_KEY>");
 
 // Build and submit transaction
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const unsignedTx = await txBuilder
-  .txOut("addr_test1vpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0c7e4cxr", [
-    { unit: "lovelace", quantity: "5000000" },
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  output({
+    address: "addr_test1vpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0c7e4cxr",
+    value: { lovelace: 5_000_000n },
+  }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx);
-const txHash = await provider.submitTx(signedTx);
+await built.sign();
+await built.submit();
 
 // Wait for confirmation
-provider.onTxConfirmed(txHash, () => {
+provider.onTxConfirmed(built.txHash, () => {
   console.log("Transaction confirmed!");
 });
 ```
@@ -577,45 +577,41 @@ provider.onTxConfirmed(txHash, () => {
 ## Complete Example
 
 ```tsx
-import { KoiosProvider, MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { KoiosProvider, output, TxBuilder } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/wallet";
 
 async function sendAda() {
   // Initialize provider
   const provider = new KoiosProvider("preprod", "<YOUR_API_KEY>");
 
   // Initialize wallet
-  const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+  const wallet = new MeshWallet({
     networkId: 0,
-    walletAddressType: AddressType.Base,
     fetcher: provider,
     submitter: provider,
-    mnemonic: ["your", "mnemonic", "phrase", "..."],
+    key: { type: "mnemonic", words: ["your", "mnemonic", "phrase", "..."] },
   });
+  await wallet.init();
 
-  // Get wallet data
-  const utxos = await wallet.getUtxosMesh();
-  const changeAddress = await wallet.getChangeAddressBech32();
+  // Build transaction: the wallet pays, and the builder reads its UTxOs
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  // Build transaction
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
-
-  const unsignedTx = await txBuilder
-    .txOut("addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9", [
-      { unit: "lovelace", quantity: "5000000" },
-    ])
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    output({
+      address: "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9",
+      value: { lovelace: 5_000_000n },
+    }),
+    { payer: wallet },
+  );
 
   // Sign and submit
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  const txHash = await provider.submitTx(signedTx);
+  await built.sign();
+  await built.submit();
 
-  console.log(`Transaction submitted: ${txHash}`);
+  console.log(`Transaction submitted: ${built.txHash}`);
 
   // Wait for confirmation
-  provider.onTxConfirmed(txHash, () => {
+  provider.onTxConfirmed(built.txHash, () => {
     console.log("Transaction confirmed!");
   });
 }

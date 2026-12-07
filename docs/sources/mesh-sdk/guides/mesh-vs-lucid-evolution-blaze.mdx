@@ -1,0 +1,69 @@
+---
+title: "Mesh vs Lucid Evolution vs Blaze"
+description: "Compare Cardano TypeScript SDKs Mesh, Lucid Evolution and Blaze: versions, licenses, serialization libraries, providers, React support and when to pick each."
+---
+
+import Link from "fumadocs-core/link";
+
+Mesh, Lucid Evolution and Blaze are all actively maintained, open-source TypeScript SDKs for building Cardano transactions; each published a release and received commits between October and December 2026. Pick **Mesh** if you want one SDK that also ships React and Svelte wallet components; **Lucid Evolution** if you are moving existing Lucid code or want its MIT-licensed, CML-based builder; and **Blaze** if you want a builder on the Cardano JS SDK from the Butane team and accept an API its README calls experimental.
+
+## How do Mesh, Lucid Evolution and Blaze compare?
+
+Facts below were checked on 3 December 2026 from npm (`npm view`, npm downloads API) and the GitHub API.
+
+| | Mesh | Lucid Evolution | Blaze |
+|---|------|-----------------|-------|
+| Main npm package | `@meshsdk/core` | `@lucid-evolution/lucid` | `@blaze-cardano/sdk` |
+| Latest version | 2.0.0 (published 2 Dec 2026) | 0.8.9 (published 29 Oct 2026) | 0.3.3 (published 14 Oct 2026) |
+| Repository | [MeshJS/mesh](https://github.com/MeshJS/mesh) | [Anastasia-Labs/lucid-evolution](https://github.com/Anastasia-Labs/lucid-evolution) | [butaneprotocol/blaze-cardano](https://github.com/butaneprotocol/blaze-cardano) |
+| Last push to repository | 2 Dec 2026 | 4 Nov 2026 | 9 Nov 2026 |
+| GitHub stars | 273 | 90 | 63 |
+| License | Apache-2.0 | MIT | Apache-2.0 (GitHub repository; the npm package declares none) |
+| Serialization library | Cardano JS SDK (`@cardano-sdk/core`), through `@meshsdk/core-cst` | cardano-multiplatform-lib (CML), as a WebAssembly build in `@lucid-evolution/cml` | Cardano JS SDK (`@cardano-sdk/core`), through `@blaze-cardano/core` |
+| Official React components | Yes: [`@meshsdk/react`](/react) (also [`@meshsdk/svelte`](/svelte)) | No package under the `@lucid-evolution` npm scope | No package under the `@blaze-cardano` npm scope |
+| Providers shipped | Blockfrost, Koios, Maestro, Ogmios, UTxO RPC, Yaci and more in `@meshsdk/provider` | Blockfrost, Koios, Kupmios in `@lucid-evolution/provider` | Blockfrost, Kupmios, Maestro built in; UTxO RPC as an external package (README) |
+| Local testing | `TxEmulator` in `@meshsdk/tx-emulator`, `OfflineFetcher`, Scalus evaluator | `Emulator` in `@lucid-evolution/provider` | `@blaze-cardano/emulator` package |
+| npm downloads, 2 Nov to 1 Dec 2026 | 34,874 | 37,962 | 93,671 |
+
+Download counts are for the main package only and include automated installs such as CI runs and installs pulled in by other packages, so treat them as a rough signal. Stars and versions change; check the linked repositories for current numbers.
+
+## When should I choose Mesh?
+
+- You are building a dApp frontend and want official React or Svelte components (`CardanoWallet`, wallet hooks) alongside the transaction builder.
+- You want a builder that takes a list of parts and a payer, and selects inputs, change, fees, collateral and execution units for you: see [TxBuilder](/apis/txbuilder).
+- You want multi-transaction plans that survive restarts, local Plutus evaluation, or [x402 payments](/apis/x402).
+- You want ready-made [smart contracts](/smart-contracts) with off-chain code, or integration with [Hydra](/hydra) and [Midnight](/midnight).
+- Apache-2.0 suits your project.
+
+## When should I choose Lucid Evolution?
+
+- You maintain code written for the original Lucid and want to stay close to its style: Lucid Evolution, maintained by Anastasia Labs, keeps the Lucid name and the chained `newTx() ... complete()` builder shown in its README.
+- You prefer the MIT license.
+- You want CML (cardano-multiplatform-lib) as the serialization layer.
+- You do not need official UI components, or you bring your own.
+
+If you are moving from Lucid to Mesh instead, see [Migrate from Lucid](/guides/migrate-from-lucid).
+
+## When should I choose Blaze?
+
+- You want a transaction builder on the Cardano JS SDK with separate packages for the emulator, Aiken blueprints and queries.
+- You accept a pre-1.0 API that its README describes as experimental.
+- You do not need official UI components, or you bring your own.
+
+## Can I use more than one?
+
+Yes, at the data level: all three produce standard Cardano transaction CBOR, and Mesh providers submit any signed transaction CBOR with `submitTx`. Mixing builders inside one transaction flow adds dependencies and duplicate serialization libraries, so most projects pick one SDK for building.
+
+## How do I start with Mesh?
+
+1. [What is Mesh?](/about/what-is-mesh) - packages, license and current version
+2. [Build your first dApp with Next.js](/guides/nextjs)
+3. [Transaction builder](/apis/txbuilder)
+4. [Get test ADA and set up a testnet](/guides/testnet-setup)
+
+## Related
+
+- [Mesh vs other Cardano tools](/guides/mesh-vs-alternatives) - cardano-serialization-lib, Pallas, cardano-cli and Aiken
+- [Migrate from Lucid](/guides/migrate-from-lucid)
+- [Lucid Evolution documentation](https://anastasia-labs.github.io/lucid-evolution/)
+- [Blaze documentation](https://blaze.butane.dev)

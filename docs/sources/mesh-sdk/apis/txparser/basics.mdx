@@ -20,11 +20,11 @@ import Link from "fumadocs-core/link";
 
 ```tsx
 import { BlockfrostProvider, TxParser } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 // Initialize parser with serializer and optional fetcher
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 // Parse a transaction CBOR
@@ -51,7 +51,7 @@ new TxParser(serializer: IMeshTxSerializer, fetcher?: IFetcher)
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `serializer` | `IMeshTxSerializer` | Yes | Serializer for parsing (CSLSerializer) |
+| `serializer` | `IMeshTxSerializer` | Yes | Serializer for parsing (CardanoSDKSerializer) |
 | `fetcher` | `IFetcher` | No | Provider for fetching missing UTxO data |
 
 ### parse()
@@ -87,11 +87,11 @@ Set up the parser with required dependencies:
 
 ```tsx
 import { BlockfrostProvider, TxParser } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 // With fetcher (recommended - auto-fetches missing UTxO data)
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 // Without fetcher (must provide all UTxO data manually)
@@ -104,10 +104,10 @@ Parse a transaction and examine its structure:
 
 ```tsx
 import { BlockfrostProvider, TxParser } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 // Get the transaction CBOR (from building or from chain)
@@ -151,10 +151,10 @@ import {
   TxParser,
   MeshTxBuilder
 } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 // Parse original transaction
@@ -187,18 +187,19 @@ Fetch and parse a transaction from the blockchain:
 
 ```tsx
 import { BlockfrostProvider, TxParser } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const provider = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, provider);
 
-// Fetch transaction from blockchain
+// Fetch the transaction from the blockchain: its CBOR, and its block
 const txHash = "abc123...";
+const { cbor } = await provider.get(`/txs/${txHash}/cbor`);
 const txInfo = await provider.fetchTxInfo(txHash);
 
 // Parse the transaction (fetcher auto-gets UTxO data)
-const txBody = await txParser.parse(txInfo.tx.cborHex);
+const txBody = await txParser.parse(cbor);
 
 // Analyze the transaction
 console.log("Transaction:", txHash);
@@ -213,10 +214,10 @@ Parse and create a tester for validation:
 
 ```tsx
 import { BlockfrostProvider, TxParser, MeshValue } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 // Parse transaction
@@ -255,10 +256,10 @@ import {
   MeshTxBuilder,
   MeshValue
 } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const provider = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, provider);
 
 // Analyze a transaction
@@ -369,7 +370,7 @@ async function main() {
 - Check that it's a complete transaction, not just a body
 
 ### "Serializer error" error
-- Make sure you're using CSLSerializer from @meshsdk/core-csl
+- Make sure you're using CardanoSDKSerializer from @meshsdk/core-cst
 - Verify the serializer is properly initialized
 
 ### "Cannot fetch UTxO" error

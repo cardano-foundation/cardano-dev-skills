@@ -17,10 +17,10 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   description="Learn how to overcome common Cardano development challenges by installing the Mesh TypeScript SDK and building your first transaction."
   totalTime="PT15M"
   steps={[
-    { name: "Install Mesh SDK", text: "Run npm install @meshsdk/core @meshsdk/react to add the Cardano SDK to your project." },
+    { name: "Install Mesh SDK", text: "Run npm install @meshsdk/core @meshsdk/wallet @meshsdk/react to add the Cardano SDK to your project." },
     { name: "Set up a provider", text: "Configure a blockchain provider like Blockfrost or Koios to connect to the Cardano network." },
-    { name: "Initialize your wallet", text: "Use MeshCardanoBrowserWallet or MeshCardanoHeadlessWallet to connect and manage user wallets." },
-    { name: "Build your first transaction", text: "Use the MeshTxBuilder API to construct, sign, and submit transactions with automatic UTXO handling." }
+    { name: "Initialize your wallet", text: "Use BrowserWallet or MeshWallet to connect and manage user wallets." },
+    { name: "Build your first transaction", text: "Use the TxBuilder API to build, sign, and submit transactions with automatic UTXO handling." }
   ]}
 />
 
@@ -62,10 +62,10 @@ Cardano uses the UTXO (Unspent Transaction Output) model instead of Ethereum's a
 
 | Challenge | Root cause | Mesh solution |
 |-----------|------------|---------------|
-| Transaction failures | UTXO selection, fee calculation | Automatic handling in `MeshTxBuilder` |
-| UTXO complexity | Discrete outputs instead of balances | `selectUtxosFrom()` abstracts selection |
-| Wallet fragmentation | Many small change outputs | Optimized coin selection algorithms |
-| Fee calculation | Circular dependency on tx size | Iterative calculation in `complete()` |
+| Transaction failures | UTXO selection, fee calculation | Automatic handling in `TxBuilder` |
+| UTXO complexity | Discrete outputs instead of balances | The `payer` of `build()` abstracts selection |
+| Wallet fragmentation | Many small change outputs | Change in one output, and `sendAllTo` to consolidate |
+| Fee calculation | Circular dependency on tx size | Iterative calculation in `build()` |
 | Smart contract integration | Datums, redeemers, execution budgets | High-level APIs for script interaction |
 
 ## Explore specific challenges
@@ -88,7 +88,7 @@ Get started in four steps.
 ### Step 1: Install Mesh
 
 ```bash
-npm install @meshsdk/core @meshsdk/react
+npm install @meshsdk/core @meshsdk/wallet @meshsdk/react
 ```
 
 ### Step 2: Configure a provider
@@ -102,29 +102,26 @@ const provider = new BlockfrostProvider("<your-api-key>");
 ### Step 3: Connect a wallet
 
 ```typescript
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BrowserWallet } from "@meshsdk/wallet";
 
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
+const wallet = await BrowserWallet.enable("eternl");
 ```
 
 ### Step 4: Build and submit a transaction
 
 ```typescript
-import { MeshTxBuilder } from "@meshsdk/core";
+import { output, TxBuilder } from "@meshsdk/core";
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(await wallet.getChangeAddressBech32())
-  .selectUtxosFrom(await wallet.getUtxosMesh())
-  .complete();
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign(); // the wallet signs
+await built.submit({ submitter: wallet }); // the wallet submits
+const txHash = built.txHash;
 ```
 
 ## Best practices
@@ -151,7 +148,7 @@ Follow these practices to avoid common pitfalls:
 
 | Resource | Link |
 |----------|------|
-| Documentation | [/docs](/docs) |
+| Documentation | [meshjs.dev](/) |
 | Discord | [Join](https://discord.gg/dH48jH3BKa) |
 | GitHub | [MeshJS/mesh](https://github.com/MeshJS/mesh) |
 | Guides | [/guides](/guides) |

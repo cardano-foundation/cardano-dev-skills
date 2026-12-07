@@ -20,27 +20,22 @@ The Vesting contract locks funds until a specified time and then allows a design
 ### Install the Package
 
 ```bash
-npm install @meshsdk/contract @meshsdk/core
+npm install @meshsdk/contract @meshsdk/core @meshsdk/wallet
 ```
 
 ### Initialize the Contract
 
 ```typescript
 import { MeshVestingContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshVestingContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: wallet,
-  networkId: 0,
 });
 ```
 
@@ -123,21 +118,16 @@ contract.depositFund(
 
 ```typescript
 import { MeshVestingContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder, Asset } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder, Asset } from "@meshsdk/core";
 
 // Initialize provider and contract
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshVestingContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: wallet,
-  networkId: 0,
 });
 
 // Define assets to vest
@@ -193,21 +183,16 @@ contract.withdrawFund(vestingUtxo: UTxO): Promise<string>
 
 ```typescript
 import { MeshVestingContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshVestingContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: wallet,
-  networkId: 0,
 });
 
 // Get the UTxO from the deposit transaction
@@ -232,27 +217,22 @@ console.log("Funds withdrawn. Transaction hash:", txHash);
 
 ```typescript
 import { MeshVestingContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder, Asset } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BlockfrostProvider, TxBuilder, Asset } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 async function vestingDemo() {
   // Connect wallet (owner/depositor)
-  const ownerWallet = await MeshCardanoBrowserWallet.enable("eternl");
+  const ownerWallet = await BrowserWallet.enable("eternl");
 
   // Initialize provider
   const provider = new BlockfrostProvider("<Your-API-Key>");
 
-  const meshTxBuilder = new MeshTxBuilder({
-    fetcher: provider,
-    submitter: provider,
-  });
+  const builder = new TxBuilder({ network: "preprod", provider });
 
   // Initialize contract
   const contract = new MeshVestingContract({
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: ownerWallet,
-    networkId: 0,
   });
 
   // Step 1: Deposit funds with 1-minute lockup
@@ -302,7 +282,7 @@ For more control over the transaction, you can build it manually:
 ### Manual Deposit
 
 ```typescript
-import { MeshTxBuilder, deserializeAddress, mConStr0 } from "@meshsdk/core";
+import { TxBuilder, deserializeAddress, mConStr0, output } from "@meshsdk/core";
 
 const { utxos, walletAddress } = await getWalletInfoForTx();
 const { scriptAddr } = getScript();
@@ -310,80 +290,70 @@ const { scriptAddr } = getScript();
 const { pubKeyHash: ownerPubKeyHash } = deserializeAddress(walletAddress);
 const { pubKeyHash: beneficiaryPubKeyHash } = deserializeAddress(beneficiary);
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
-await txBuilder
-  .txOut(scriptAddr, amount)
-  .txOutInlineDatumValue(
-    mConStr0([lockUntilTimeStampMs, ownerPubKeyHash, beneficiaryPubKeyHash])
-  )
-  .changeAddress(walletAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  output({
+    address: scriptAddr,
+    value: amount,
+    datum: {
+      type: "inline",
+      data: mConStr0([
+        lockUntilTimeStampMs,
+        ownerPubKeyHash,
+        beneficiaryPubKeyHash,
+      ]),
+    },
+  }),
+  { payer: { changeAddress: walletAddress, utxos } },
+);
 
-const unsignedTx = txBuilder.txHex;
+const unsignedTx = built.tx;
 ```
 
 ### Manual Withdrawal
 
 ```typescript
 import {
-  MeshTxBuilder,
+  TxBuilder,
   deserializeAddress,
   deserializeDatum,
-  unixTimeToEnclosingSlot,
-  SLOT_CONFIG_NETWORK,
+  guard,
+  output,
+  spend,
+  validity,
 } from "@meshsdk/core";
 
-const { utxos, walletAddress, collateral } = await getWalletInfoForTx();
-const { input: collateralInput, output: collateralOutput } = collateral;
-const { scriptAddr, scriptCbor } = getScript();
+const { utxos, walletAddress } = await getWalletInfoForTx();
+const { scriptCbor } = getScript();
 const { pubKeyHash } = deserializeAddress(walletAddress);
 
-// Parse datum and calculate validity interval
+// Parse datum and calculate the start of the validity interval, in milliseconds
 const datum = deserializeDatum(vestingUtxo.output.plutusData);
-const invalidBefore =
-  unixTimeToEnclosingSlot(
-    Math.min(datum.fields[0].int, Date.now() - 15000),
-    SLOT_CONFIG_NETWORK.preprod
-  ) + 1;
+const validFrom = Math.min(Number(datum.fields[0].int), Date.now() - 15000) + 1;
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
-await txBuilder
-  .spendingPlutusScriptV2()
-  .txIn(
-    vestingUtxo.input.txHash,
-    vestingUtxo.input.outputIndex,
-    vestingUtxo.output.amount,
-    scriptAddr
-  )
-  .spendingReferenceTxInInlineDatumPresent()
-  .spendingReferenceTxInRedeemerValue("")
-  .txInScript(scriptCbor)
-  .txOut(walletAddress, [])
-  .txInCollateral(
-    collateralInput.txHash,
-    collateralInput.outputIndex,
-    collateralOutput.amount,
-    collateralOutput.address
-  )
-  .invalidBefore(invalidBefore)
-  .requiredSignerHash(pubKeyHash)
-  .changeAddress(walletAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  [
+    spend.plutus({
+      utxo: vestingUtxo,
+      script: { code: scriptCbor, version: "V2" },
+      redeemer: { data: "" },
+    }),
+    output({ address: walletAddress, value: {} }),
+    validity({ from: validFrom }), // converted to a slot on the builder's network
+    guard.pubKey({ keyHash: pubKeyHash }),
+  ],
+  { payer: { changeAddress: walletAddress, utxos } },
+);
 
-const unsignedTx = txBuilder.txHex;
-const signedTx = await wallet.signTx(unsignedTx, true);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign({ signers: wallet });
+await built.submit({ submitter: wallet });
+const txHash = built.txHash;
 ```
+
+The builder reads the datum from the output and adds the collateral itself.
 
 ## Troubleshooting
 
@@ -393,7 +363,7 @@ const txHash = await wallet.submitTx(signedTx);
 |-------|-------|----------|
 | `Script validation failed` | Lockup period not expired | Wait until the `lock_until` timestamp has passed |
 | `Missing required signer` | Wrong wallet signing | Use the owner or beneficiary wallet |
-| `Outside validity interval` | Transaction timing issue | Ensure `invalidBefore` is set correctly |
+| `Outside validity interval` | Transaction timing issue | Ensure `validity({ from })` is set correctly |
 | `UTxO not found` | Invalid transaction hash | Verify the transaction hash and wait for confirmation |
 
 ### Debugging Tips
@@ -401,7 +371,7 @@ const txHash = await wallet.submitTx(signedTx);
 1. **Check the current time**: Verify the lockup period has actually expired
 2. **Verify addresses**: Ensure you are using the correct owner or beneficiary wallet
 3. **Inspect the datum**: Use `deserializeDatum()` to verify the stored lock time
-4. **Check slot configuration**: Ensure you are using the correct network slot config
+4. **Check slot configuration**: Times are converted to slots on the builder's `network`, so ensure it is the network you use
 
 ### Testing the Contract
 
@@ -422,5 +392,5 @@ Test cases include:
 - [Source Code on GitHub](https://github.com/MeshJS/mesh/tree/main/packages/mesh-contract/src/vesting)
 - [Successful Deposit Example](https://preprod.cardanoscan.io/transaction/ede9f8176fe41f0c84cfc9802b693dedb5500c0cbe4377b7bb0d57cf0435200b)
 - [Successful Withdrawal Example](https://preprod.cardanoscan.io/transaction/b108f91a1dcd1b4c0bc978fb7557fc23ad052f1681cca078aa2515f8ab01e05e)
-- [MeshTxBuilder Documentation](/apis/transaction)
+- [TxBuilder Documentation](/apis/txbuilder)
 - [Providers Setup Guide](/providers)

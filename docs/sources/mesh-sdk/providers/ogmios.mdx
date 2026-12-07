@@ -22,7 +22,7 @@ Ogmios is fast, lightweight, and deploys alongside relay nodes to create entry p
 Install the MeshJS package:
 
 ```bash
-npm install @meshsdk/core
+npm install @meshsdk/core @meshsdk/wallet
 ```
 
 Initialize the provider:
@@ -104,18 +104,27 @@ await provider.evaluateTx(tx: string): Promise<Omit<Action, "data">[]>
 **Example:**
 
 ```tsx
-import { OgmiosProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, OgmiosProvider, TxBuilder } from "@meshsdk/core";
 
 const provider = new OgmiosProvider("http://localhost:1337");
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+// OgmiosProvider only evaluates and submits: another provider reads the chain
+const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
+const builder = new TxBuilder({
+  network: "preprod",
+  provider: fetcher,
+  evaluator: provider,
+});
 
 // Build a transaction that interacts with a smart contract
-const unsignedTx = await txBuilder
-  // ... transaction building code
-  .complete();
+const built = await builder.build(
+  [
+    // ... transaction parts
+  ],
+  { payer: wallet },
+);
 
 // Evaluate to get execution costs
-const evaluation = await provider.evaluateTx(unsignedTx);
+const evaluation = await provider.evaluateTx(built.tx);
 
 console.log(evaluation);
 // [
@@ -127,12 +136,12 @@ console.log(evaluation);
 // ]
 ```
 
-Use the evaluation results to set precise redeemer budgets:
+Use the evaluation results to set precise redeemer budgets, as the redeemer's `exUnits`. The builder checks units you state, and with `evaluator: provider` it works out those you leave out through Ogmios:
 
 ```tsx
 const redeemer = {
   data: { alternative: 0, fields: [] },
-  budget: {
+  exUnits: {
     mem: evaluation[0].budget.mem,
     steps: evaluation[0].budget.steps,
   },
@@ -171,8 +180,8 @@ console.log(`Transaction submitted: ${txHash}`);
 This example shows how to build, evaluate, and submit a smart contract transaction using Ogmios for evaluation and submission, combined with another provider for data fetching:
 
 ```tsx
-import { OgmiosProvider, MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { BlockfrostProvider, OgmiosProvider, output, spend, TxBuilder } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/wallet";
 
 async function interactWithSmartContract() {
   // Use Ogmios for evaluation and submission
@@ -182,44 +191,46 @@ async function interactWithSmartContract() {
   const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
 
   // Initialize wallet
-  const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+  const wallet = new MeshWallet({
     networkId: 0,
-    walletAddressType: AddressType.Base,
     fetcher: fetcher,
     submitter: ogmios,
-    mnemonic: ["your", "mnemonic", "phrase", "..."],
+    key: { type: "mnemonic", words: ["your", "mnemonic", "phrase", "..."] },
   });
+  await wallet.init();
 
   // Get wallet data
-  const utxos = await wallet.getUtxosMesh();
-  const changeAddress = await wallet.getChangeAddressBech32();
+  const changeAddress = await wallet.getChangeAddress();
 
-  // Build transaction
-  const txBuilder = new MeshTxBuilder({
-    fetcher: fetcher,
+  // Build transaction: the other provider reads, Ogmios evaluates and submits
+  const builder = new TxBuilder({
+    network: "preprod",
+    provider: fetcher,
     evaluator: ogmios,
+    submitter: ogmios,
   });
 
-  const unsignedTx = await txBuilder
-    .spendingPlutusScript("V3")
-    .txIn(scriptUtxo.input.txHash, scriptUtxo.input.outputIndex)
-    .txInInlineDatumPresent()
-    .txInRedeemerValue({ alternative: 0, fields: [] })
-    .txInScript(scriptCbor)
-    .txOut(changeAddress, [{ unit: "lovelace", quantity: "5000000" }])
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    [
+      spend.plutus({
+        utxo: scriptUtxo,
+        script: { code: scriptCbor, version: "V3" },
+        redeemer: { data: { alternative: 0, fields: [] } },
+      }),
+      output({ address: changeAddress, value: { lovelace: 5_000_000n } }),
+    ],
+    { payer: wallet },
+  );
 
   // Evaluate to get precise script costs
-  const evaluation = await ogmios.evaluateTx(unsignedTx);
+  const evaluation = await ogmios.evaluateTx(built.tx);
   console.log("Script execution costs:", evaluation);
 
   // Sign and submit
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  const txHash = await ogmios.submitTx(signedTx);
+  await built.sign();
+  await built.submit();
 
-  console.log(`Transaction submitted: ${txHash}`);
+  console.log(`Transaction submitted: ${built.txHash}`);
 }
 ```
 

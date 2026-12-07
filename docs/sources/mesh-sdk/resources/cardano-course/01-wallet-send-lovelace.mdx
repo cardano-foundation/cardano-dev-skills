@@ -46,7 +46,7 @@ Create a `package.json` file with ES module support:
 Install the Mesh SDK core package:
 
 ```bash
-npm install @meshsdk/core
+npm install @meshsdk/core @meshsdk/wallet
 ```
 
 Your `package.json` now looks like this:
@@ -55,7 +55,8 @@ Your `package.json` now looks like this:
 {
   "type": "module",
   "dependencies": {
-    "@meshsdk/core": "^1.9.0"
+    "@meshsdk/core": "^2.0.0",
+    "@meshsdk/wallet": "^2.0.0"
   },
   "scripts": {}
 }
@@ -63,7 +64,7 @@ Your `package.json` now looks like this:
 
 ## Step 3: Generate a Wallet
 
-The `MeshCardanoHeadlessWallet` class provides methods to create wallets, generate mnemonic phrases, and retrieve addresses.
+The `MeshWallet` class provides methods to create wallets, generate mnemonic phrases, and retrieve addresses.
 
 ### Key Concepts
 
@@ -76,21 +77,21 @@ The `MeshCardanoHeadlessWallet` class provides methods to create wallets, genera
 Create a new file called `mnemonic.ts`:
 
 ```ts
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 
 // Generate new mnemonic phrases for your wallet
-const mnemonic = MeshCardanoHeadlessWallet.brew();
+const mnemonic = MeshWallet.brew();
 console.log("Your mnemonic phrases are:", mnemonic);
 
 // Initialize the wallet with the mnemonic key
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+const wallet = new MeshWallet({
   networkId: 0, // preprod testnet
-  walletAddressType: AddressType.Base,
-  mnemonic: mnemonic as string[],
+  key: { type: "mnemonic", words: mnemonic as string[] },
 });
+await wallet.init();
 
 // Get the wallet address
-const address = await wallet.getChangeAddressBech32();
+const address = await wallet.getChangeAddress();
 console.log("Your wallet address is:", address);
 ```
 
@@ -102,7 +103,8 @@ Add a script to your `package.json`:
 {
   "type": "module",
   "dependencies": {
-    "@meshsdk/core": "^1.9.0"
+    "@meshsdk/core": "^2.0.0",
+    "@meshsdk/wallet": "^2.0.0"
   },
   "scripts": {
     "mnemonic": "node mnemonic.ts"
@@ -153,7 +155,7 @@ Mesh uses Blockfrost to interact with the Cardano blockchain for fetching UTXOs 
 
 ## Step 6: Send Lovelace
 
-Now you can send lovelace to another address using `MeshTxBuilder`.
+Now you can send lovelace to another address using `TxBuilder`.
 
 ### Key Concepts
 
@@ -166,48 +168,44 @@ Now you can send lovelace to another address using `MeshTxBuilder`.
 Create a new file called `send-lovelace.ts`:
 
 ```ts
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/wallet";
 
 // Set up the blockchain provider with your API key
 const provider = new BlockfrostProvider("YOUR_BLOCKFROST_API_KEY");
 
 // Initialize the wallet with your mnemonic
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+const wallet = new MeshWallet({
   networkId: 0,
-  walletAddressType: AddressType.Base,
   fetcher: provider,
   submitter: provider,
-  mnemonic: [
-    "your", "mnemonic", "phrases", "here",
-    // ... all 24 words
-  ],
+  key: {
+    type: "mnemonic",
+    words: [
+      "your", "mnemonic", "phrases", "here",
+      // ... all 24 words
+    ],
+  },
 });
+await wallet.init();
 
-// Get wallet data needed for the transaction
-const utxos = await wallet.getUtxosMesh();
-const changeAddress = await wallet.getChangeAddressBech32();
+// Create the transaction builder for the preprod network
+const builder = new TxBuilder({ network: "preprod", provider });
 
-// Create the transaction
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  verbose: true, // Prints the transaction body for debugging
-});
-
-const unsignedTx = await txBuilder
-  .txOut(
-    "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9",
-    [{ unit: "lovelace", quantity: "1500000" }]
-  )
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+// Build the transaction: the wallet pays the fee and gets the change
+const built = await builder.build(
+  output({
+    address: "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9",
+    value: { lovelace: 1_500_000n },
+  }),
+  { payer: wallet },
+);
 
 // Sign and submit the transaction
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign(); // the payer signs
+await built.submit(); // through the provider
 
-console.log("Transaction hash:", txHash);
+console.log("Transaction hash:", built.txHash);
 ```
 
 ### Configuration
@@ -228,7 +226,8 @@ Add the script to your `package.json`:
 {
   "type": "module",
   "dependencies": {
-    "@meshsdk/core": "^1.9.0"
+    "@meshsdk/core": "^2.0.0",
+    "@meshsdk/wallet": "^2.0.0"
   },
   "scripts": {
     "mnemonic": "node mnemonic.ts",
@@ -243,7 +242,7 @@ Run it:
 npm run send-lovelace
 ```
 
-You see output showing the transaction body before and after coin selection, followed by the transaction hash:
+You see the transaction hash:
 
 ```bash
 Transaction hash: 62a825c607e4ca5766325c2fccd7ee98313ff81b7e8a4af67eac421b0f0866ff
@@ -266,7 +265,8 @@ mesh-hello-world/
 {
   "type": "module",
   "dependencies": {
-    "@meshsdk/core": "^1.9.0"
+    "@meshsdk/core": "^2.0.0",
+    "@meshsdk/wallet": "^2.0.0"
   },
   "scripts": {
     "mnemonic": "node mnemonic.ts",
@@ -278,88 +278,82 @@ mesh-hello-world/
 ### mnemonic.ts
 
 ```ts
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 
-const mnemonic = MeshCardanoHeadlessWallet.brew();
+const mnemonic = MeshWallet.brew();
 console.log("Your mnemonic phrases are:", mnemonic);
 
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+const wallet = new MeshWallet({
   networkId: 0,
-  walletAddressType: AddressType.Base,
-  mnemonic: mnemonic as string[],
+  key: { type: "mnemonic", words: mnemonic as string[] },
 });
+await wallet.init();
 
-const address = await wallet.getChangeAddressBech32();
+const address = await wallet.getChangeAddress();
 console.log("Your wallet address is:", address);
 ```
 
 ### send-lovelace.ts
 
 ```ts
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/wallet";
 
 const provider = new BlockfrostProvider("YOUR_BLOCKFROST_API_KEY");
 
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+const wallet = new MeshWallet({
   networkId: 0,
-  walletAddressType: AddressType.Base,
   fetcher: provider,
   submitter: provider,
-  mnemonic: ["your", "24", "word", "mnemonic", "phrase", "here"],
+  key: { type: "mnemonic", words: ["your", "24", "word", "mnemonic", "phrase", "here"] },
 });
+await wallet.init();
 
-const utxos = await wallet.getUtxosMesh();
-const changeAddress = await wallet.getChangeAddressBech32();
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  verbose: true,
-});
+const built = await builder.build(
+  output({
+    address: "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9",
+    value: { lovelace: 1_500_000n },
+  }),
+  { payer: wallet },
+);
 
-const unsignedTx = await txBuilder
-  .txOut(
-    "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9",
-    [{ unit: "lovelace", quantity: "1500000" }]
-  )
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+await built.sign();
+await built.submit();
 
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
-
-console.log("Transaction hash:", txHash);
+console.log("Transaction hash:", built.txHash);
 ```
 
 ## Key Concepts Explained
 
-### MeshCardanoHeadlessWallet
+### MeshWallet
 
-The `MeshCardanoHeadlessWallet` class manages your wallet:
+The `MeshWallet` class manages your wallet:
 
 | Method | Description |
 |--------|-------------|
-| `MeshCardanoHeadlessWallet.brew()` | Generates a new 24-word mnemonic |
-| `getChangeAddressBech32()` | Returns the wallet's receiving address |
-| `getUtxosMesh()` | Fetches all UTXOs owned by the wallet |
+| `MeshWallet.brew()` | Generates a new 24-word mnemonic |
+| `getChangeAddress()` | Returns the wallet's receiving address |
+| `getUtxos()` | Fetches all UTXOs owned by the wallet |
 | `signTx(tx, partialSign)` | Signs a transaction with the wallet's private key |
 | `submitTx(tx)` | Submits a signed transaction to the network |
 
-### MeshTxBuilder
+### TxBuilder
 
-The `MeshTxBuilder` class constructs transactions:
+The `TxBuilder` class builds transactions from parts:
 
-| Method | Description |
-|--------|-------------|
-| `txOut(address, assets)` | Adds an output to send assets to an address |
-| `changeAddress(address)` | Sets where remaining funds go |
-| `selectUtxosFrom(utxos)` | Provides UTXOs for coin selection |
-| `complete()` | Finalizes and balances the transaction |
+| Call | Description |
+|------|-------------|
+| `new TxBuilder({ network, provider })` | Creates a builder for one network, which reads the chain through the provider |
+| `output({ address, value })` | A part that sends assets to an address |
+| `builder.build(parts, { payer })` | Selects the payer's UTXOs, sends the change back to the payer, sets the fee, and returns a `BuiltTx` |
+| `built.sign()` | Signs with the payer's wallet |
+| `built.submit()` | Submits the signed transaction through the provider |
 
 ## Exercises
 
-1. **Send to multiple addresses**: Modify `send-lovelace.ts` to send lovelace to two different addresses in a single transaction. Use multiple `txOut()` calls.
+1. **Send to multiple addresses**: Modify `send-lovelace.ts` to send lovelace to two different addresses in a single transaction. Pass a list of `output()` parts to `build()`.
 
 2. **Check your balance**: Before and after sending, use `wallet.getUtxos()` to calculate your total balance.
 
@@ -378,5 +372,5 @@ In the next lesson, you learn how to build <Link href="/resources/cardano-course
 ## Related Links
 
 - <Link href="/apis/wallets/meshwallet">MeshWallet API Reference</Link>
-- <Link href="/apis/txbuilder">MeshTxBuilder API Reference</Link>
+- <Link href="/apis/txbuilder">TxBuilder API Reference</Link>
 - <Link href="https://github.com/cardanobuilders/cardanobuilders.github.io/tree/main/codes/course-hello-cardano/01-wallet-send-lovelace">Source Code on GitHub</Link>

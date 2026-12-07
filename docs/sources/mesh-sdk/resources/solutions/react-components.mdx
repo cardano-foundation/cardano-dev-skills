@@ -11,7 +11,7 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   description="Integrate production-ready Cardano components into your React application in minutes."
   totalTime="PT5M"
   steps={[
-    { name: "Install Mesh React", text: "Run npm install @meshsdk/react to add Cardano React components." },
+    { name: "Install Mesh React", text: "Run npm install @meshsdk/react @meshsdk/wallet to add Cardano React components." },
     { name: "Add MeshProvider", text: "Wrap your application with MeshProvider to enable Mesh context." },
     { name: "Import components", text: "Import CardanoWallet, useWallet, or other components from @meshsdk/react." },
     { name: "Add to your UI", text: "Place components in your layout and customize as needed." }
@@ -44,7 +44,7 @@ Mesh provides production-ready React components for Cardano dApps. Add wallet co
 ## Quick start
 
 ```bash
-npm install @meshsdk/react
+npm install @meshsdk/react @meshsdk/wallet
 ```
 
 ### Add MeshProvider
@@ -251,7 +251,7 @@ function NetworkBadge() {
 Build fully custom wallet interfaces:
 
 ```tsx
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BrowserWallet } from "@meshsdk/wallet";
 import { useWallet, useLovelace, useAssets } from "@meshsdk/react";
 
 function CustomWalletPanel() {
@@ -260,7 +260,7 @@ function CustomWalletPanel() {
   const assets = useAssets();
 
   if (!connected) {
-    const wallets = MeshCardanoBrowserWallet.getInstalledWallets();
+    const wallets = BrowserWallet.getInstalledWallets();
 
     return (
       <div className="wallet-selector">
@@ -295,22 +295,36 @@ function CustomWalletPanel() {
 
 ### Next.js
 
+In the App Router, put `MeshProvider` in a Client Component and use it from the root layout, which stays a Server Component:
+
 ```tsx
-// app/layout.tsx
+// app/providers.tsx
 "use client";
 
 import { MeshProvider } from "@meshsdk/react";
 
-export default function RootLayout({ children }) {
+export function Providers({ children }: { children: React.ReactNode }) {
+  return <MeshProvider>{children}</MeshProvider>;
+}
+```
+
+```tsx
+// app/layout.tsx
+import "@meshsdk/react/styles.css";
+import { Providers } from "./providers";
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html>
+    <html lang="en">
       <body>
-        <MeshProvider>{children}</MeshProvider>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );
 }
 ```
+
+For the Pages Router, see [Getting Started with React](/react/getting-started#step-2-add-the-meshprovider).
 
 ### Vite / Create React App
 

@@ -1,6 +1,6 @@
 ---
 title: "UTxORPC Provider"
-description: "Connect to Cardano using the high-performance UTxORPC gRPC protocol"
+description: "Use U5CProvider to query Cardano and submit transactions over the UTxO RPC gRPC interface, against Dolos, Demeter.run or another compliant server."
 ---
 
 import Link from "fumadocs-core/link";
@@ -26,7 +26,7 @@ The UTxORPC (U5C) provider connects to Cardano using the <Link href="https://utx
 Install the MeshJS package:
 
 ```bash
-npm install @meshsdk/core
+npm install @meshsdk/core @meshsdk/wallet
 ```
 
 Initialize the provider:
@@ -585,19 +585,23 @@ await provider.evaluateTx(tx: string): Promise<Omit<Action, "data">[]>
 **Example:**
 
 ```tsx
-import { U5CProvider, MeshTxBuilder } from "@meshsdk/core";
+import { TxBuilder, U5CProvider } from "@meshsdk/core";
 
 const provider = new U5CProvider({
   url: "http://localhost:50051",
 });
 
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+// A script transaction needs cost models, which U5CProvider does not give
+const builder = new TxBuilder({ network: "preprod", provider, costModels });
 
-const unsignedTx = await txBuilder
-  // ... transaction building code
-  .complete();
+const built = await builder.build(
+  [
+    // ... transaction parts
+  ],
+  { payer: wallet },
+);
 
-const evaluation = await provider.evaluateTx(unsignedTx);
+const evaluation = await provider.evaluateTx(built.tx);
 
 console.log(evaluation);
 // [
@@ -660,26 +664,26 @@ provider.onTxConfirmed(txHash: string, callback: () => void, limit?: number): vo
 **Example:**
 
 ```tsx
-import { U5CProvider, MeshTxBuilder } from "@meshsdk/core";
+import { output, TxBuilder, U5CProvider } from "@meshsdk/core";
 
 const provider = new U5CProvider({
   url: "http://localhost:50051",
 });
 
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const unsignedTx = await txBuilder
-  .txOut("addr_test1vpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0c7e4cxr", [
-    { unit: "lovelace", quantity: "5000000" },
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+const built = await builder.build(
+  output({
+    address: "addr_test1vpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0c7e4cxr",
+    value: { lovelace: 5_000_000n },
+  }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx);
-const txHash = await provider.submitTx(signedTx);
+await built.sign();
+await built.submit();
 
-provider.onTxConfirmed(txHash, () => {
+provider.onTxConfirmed(built.txHash, () => {
   console.log("Transaction confirmed!");
 });
 ```
@@ -687,8 +691,8 @@ provider.onTxConfirmed(txHash, () => {
 ## Complete Example
 
 ```tsx
-import { U5CProvider, MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { output, TxBuilder, U5CProvider } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/wallet";
 
 async function sendAda() {
   // Initialize provider
@@ -700,37 +704,33 @@ async function sendAda() {
   });
 
   // Initialize wallet
-  const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+  const wallet = new MeshWallet({
     networkId: 0,
-    walletAddressType: AddressType.Base,
     fetcher: provider,
     submitter: provider,
-    mnemonic: ["your", "mnemonic", "phrase", "..."],
+    key: { type: "mnemonic", words: ["your", "mnemonic", "phrase", "..."] },
   });
+  await wallet.init();
 
-  // Get wallet data
-  const utxos = await wallet.getUtxosMesh();
-  const changeAddress = await wallet.getChangeAddressBech32();
+  // Build transaction: the wallet pays, and the builder reads its UTxOs
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  // Build transaction
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
-
-  const unsignedTx = await txBuilder
-    .txOut("addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9", [
-      { unit: "lovelace", quantity: "5000000" },
-    ])
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    output({
+      address: "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9",
+      value: { lovelace: 5_000_000n },
+    }),
+    { payer: wallet },
+  );
 
   // Sign and submit
-  const signedTx = await wallet.signTx(unsignedTx, false);
-  const txHash = await provider.submitTx(signedTx);
+  await built.sign();
+  await built.submit();
 
-  console.log(`Transaction submitted: ${txHash}`);
+  console.log(`Transaction submitted: ${built.txHash}`);
 
   // Wait for confirmation
-  provider.onTxConfirmed(txHash, () => {
+  provider.onTxConfirmed(built.txHash, () => {
     console.log("Transaction confirmed!");
   });
 }
@@ -786,5 +786,5 @@ async function sendAda() {
 - <Link href="https://github.com/utxorpc/docs/blob/main/pages/servers.md">UTxORPC Server Implementations</Link>
 - <Link href="https://demeter.run/">Demeter.run</Link>
 - <Link href="https://github.com/txpipe/dolos">Dolos (Self-hosted UTxORPC)</Link>
-- [MeshJS Transaction Builder](/transaction/basics)
-- [MeshJS Wallets](/wallets)
+- [MeshJS Transaction Builder](/apis/txbuilder/basics)
+- [MeshJS Wallets](/apis/wallets)

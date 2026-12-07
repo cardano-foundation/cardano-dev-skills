@@ -15,36 +15,36 @@ import {
 
 ## Overview
 
-Mesh provides wallet classes for different use cases:
+Mesh provides two wallet classes for different use cases:
 
 | Wallet Class | Use Case | Environment |
 |-------------|----------|-------------|
-| [CardanoBrowserWallet](/apis/wallets/browserwallet) | Connect to user's wallet extension (CIP-30) | Frontend (browser) |
-| [MeshCardanoBrowserWallet](/apis/wallets/browserwallet) | Browser wallet with Mesh convenience methods | Frontend (browser) |
-| [CardanoHeadlessWallet](/apis/wallets/meshwallet) | Programmatic wallet control (low-level) | Backend (Node.js) |
-| [MeshCardanoHeadlessWallet](/apis/wallets/meshwallet) | Headless wallet with Mesh convenience methods | Backend (Node.js) |
+| [BrowserWallet](/apis/wallets/browserwallet) | Connect to user's wallet extension (CIP-30) | Frontend (browser) |
+| [MeshWallet](/apis/wallets/meshwallet) | Programmatic wallet control from a mnemonic, private key or CLI keys | Backend (Node.js) |
+
+Both are exported by `@meshsdk/wallet` and re-exported by `@meshsdk/core`.
 
 ## Quick Start
 
 ### Browser Wallet (Frontend)
 
-Connect to CIP-30 compatible wallets like Eternl, Nami, and Lace:
+Connect to CIP-30 compatible wallets like Eternl, Lace, Vespr, Typhon, and Yoroi:
 
 ```tsx
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 // Get installed wallets
-const wallets = MeshCardanoBrowserWallet.getInstalledWallets();
+const wallets = BrowserWallet.getInstalledWallets();
 
 // Connect to a wallet
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
+const wallet = await BrowserWallet.enable("eternl");
 
 // Get balance (Mesh format)
-const balance = await wallet.getBalanceMesh();
+const balance = await wallet.getBalance();
 console.log(`Balance: ${balance.find(a => a.unit === 'lovelace')?.quantity}`);
 
-// Get address (Bech32 format)
-const address = await wallet.getChangeAddressBech32();
+// Get address (bech32)
+const address = await wallet.getChangeAddress();
 ```
 
 ### Headless Wallet (Backend)
@@ -52,90 +52,66 @@ const address = await wallet.getChangeAddressBech32();
 Create wallets programmatically for server-side applications:
 
 ```tsx
-import { MeshCardanoHeadlessWallet } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 import { BlockfrostProvider } from "@meshsdk/core";
-import { AddressType } from "@meshsdk/wallet";
 
 const provider = new BlockfrostProvider("<YOUR_API_KEY>");
 
 // Create from mnemonic
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+const wallet = new MeshWallet({
   networkId: 0, // 0 = testnet, 1 = mainnet
-  walletAddressType: AddressType.Base,
   fetcher: provider,
   submitter: provider,
-  mnemonic: ["your", "24", "word", "mnemonic", "phrase", "..."],
+  key: { type: "mnemonic", words: ["your", "24", "word", "mnemonic", "phrase", "..."] },
 });
+await wallet.init();
 
-// Or create from Bip32 root key
-const wallet = await MeshCardanoHeadlessWallet.fromBip32Root({
+// Or create from a root private key
+const rootWallet = new MeshWallet({
   networkId: 0,
-  walletAddressType: AddressType.Base,
   fetcher: provider,
   submitter: provider,
-  bech32: "xprv1...",
+  key: { type: "root", bech32: "xprv1..." },
 });
+await rootWallet.init();
 ```
 
 ## Choosing a Wallet Class
 
-**Use Browser Wallet classes when:**
+**Use `BrowserWallet` when:**
 - Building frontend dApps
 - Users need to connect their own wallets
 - Transactions require user approval
 - Working with CIP-30 features
 
-**Use Headless Wallet classes when:**
+**Use `MeshWallet` when:**
 - Running backend services
 - Automating transactions
 - Managing treasury wallets
 - Building bots or scripts
 
-**Use Mesh variants (`MeshCardanoBrowserWallet`, `MeshCardanoHeadlessWallet`) when:**
-- You want UTxOs, balances, and addresses in Mesh-compatible formats
-- You prefer Bech32 addresses directly
-- You need convenience methods like `signTxReturnFullTx()`
-
-**Use base variants (`CardanoBrowserWallet`, `CardanoHeadlessWallet`) when:**
-- You want raw CIP-30 compliant CBOR hex responses
-- You need maximum compatibility with the CIP-30 standard
-
 ## Common Operations
 
-Both wallet types share similar APIs implementing the `ICardanoWallet` interface:
+Both wallet classes share the same core API, and return Mesh formats: UTxO objects, `Asset` arrays and bech32 addresses.
 
 ```tsx
-// Get UTXOs (CBOR hex format)
+// Get UTXOs (Mesh format)
 const utxos = await wallet.getUtxos();
 
-// Get change address (hex format)
+// Get change address (bech32)
 const address = await wallet.getChangeAddress();
 
-// Sign transaction
+// Get balance as Asset array
+const balance = await wallet.getBalance();
+
+// Sign transaction: returns the full signed transaction
 const signedTx = await wallet.signTx(unsignedTx, partialSign);
 
 // Submit transaction
 const txHash = await wallet.submitTx(signedTx);
-
-// Get balance (CBOR hex format)
-const balance = await wallet.getBalance();
 ```
 
-Mesh wallet variants add convenience methods:
-
-```tsx
-// Get UTXOs in Mesh format
-const utxos = await wallet.getUtxosMesh();
-
-// Get change address in Bech32
-const address = await wallet.getChangeAddressBech32();
-
-// Get balance as Asset array
-const balance = await wallet.getBalanceMesh();
-
-// Sign and return full transaction (with witnesses merged)
-const signedTx = await wallet.signTxReturnFullTx(unsignedTx);
-```
+For the raw CIP-30 formats (hex addresses, CBOR UTxOs), `BrowserWallet` exposes the wallet's CIP-30 API as `wallet.walletInstance`, and `MeshWallet` has `Hex` variants such as `getUtxosHex()` and `getChangeAddressHex()`.
 
 ## React Integration
 

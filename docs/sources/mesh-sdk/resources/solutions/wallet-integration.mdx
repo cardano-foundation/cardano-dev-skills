@@ -11,7 +11,7 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
   description="Add wallet connectivity to any Cardano dApp in minutes using Mesh SDK's unified API and React components."
   totalTime="PT5M"
   steps={[
-    { name: "Install Mesh packages", text: "Run npm install @meshsdk/core @meshsdk/react to add wallet support." },
+    { name: "Install Mesh packages", text: "Run npm install @meshsdk/core @meshsdk/wallet @meshsdk/react to add wallet support." },
     { name: "Wrap app with MeshProvider", text: "Add MeshProvider at the root to enable wallet context." },
     { name: "Add CardanoWallet component", text: "Place the CardanoWallet component for instant multi-wallet support." },
     { name: "Access wallet with useWallet", text: "Use the useWallet hook to access wallet state and methods." }
@@ -30,11 +30,11 @@ import { HowToSchema, FAQSchema } from "@/components/seo";
     },
     {
       question: "How do I detect installed wallets?",
-      answer: "Use MeshCardanoBrowserWallet.getInstalledWallets() to get a list of all installed CIP-30 wallets with metadata including name, icon, and identifier."
+      answer: "Use BrowserWallet.getInstalledWallets() to get a list of all installed CIP-30 wallets with metadata including name, icon, and identifier."
     },
     {
       question: "Can I customize the wallet UI?",
-      answer: "Yes. While CardanoWallet provides a ready-to-use component, you can build fully custom UIs using MeshCardanoBrowserWallet and useWallet hook."
+      answer: "Yes. While CardanoWallet provides a ready-to-use component, you can build fully custom UIs using BrowserWallet and useWallet hook."
     }
   ]}
 />
@@ -44,7 +44,7 @@ Mesh provides the fastest Cardano wallet integration. Add multi-wallet support w
 ## Quick start
 
 ```bash
-npm install @meshsdk/core @meshsdk/react
+npm install @meshsdk/core @meshsdk/wallet @meshsdk/react
 ```
 
 ### 1. Add MeshProvider
@@ -134,23 +134,23 @@ const {
 } = useWallet();
 ```
 
-### MeshCardanoBrowserWallet class
+### BrowserWallet class
 
 For full control:
 
 ```typescript
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 // Detect installed wallets
-const wallets = MeshCardanoBrowserWallet.getInstalledWallets();
+const wallets = BrowserWallet.getInstalledWallets();
 
 // Connect to specific wallet
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
+const wallet = await BrowserWallet.enable("eternl");
 
 // Unified API (Mesh format)
-const utxos = await wallet.getUtxosMesh();
-const address = await wallet.getChangeAddressBech32();
-const balance = await wallet.getBalanceMesh();
+const utxos = await wallet.getUtxos();
+const address = await wallet.getChangeAddress();
+const balance = await wallet.getBalance();
 ```
 
 ---
@@ -211,12 +211,12 @@ try {
 ## Custom wallet UI
 
 ```tsx
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BrowserWallet } from "@meshsdk/wallet";
 import { useWallet } from "@meshsdk/react";
 
 function CustomWalletButton() {
   const { connect, connected, disconnect, name } = useWallet();
-  const wallets = MeshCardanoBrowserWallet.getInstalledWallets();
+  const wallets = BrowserWallet.getInstalledWallets();
 
   if (connected) {
     return (
@@ -259,4 +259,4 @@ function CustomWalletButton() {
 | Transaction builder | [/resources/solutions/transaction-builder](/resources/solutions/transaction-builder) |
 | React components | [/resources/solutions/react-components](/resources/solutions/react-components) |
 | Wallet challenges | [/resources/challenges/wallet-integration](/resources/challenges/wallet-integration) |
-| BrowserWallet documentation | [/wallets/browserwallet](/wallets/browserwallet) |
+| BrowserWallet documentation | [/wallets/browserwallet](/apis/wallets/browserwallet) |

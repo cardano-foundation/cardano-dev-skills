@@ -18,7 +18,9 @@ import { HowToSchema } from "@/components/seo";
   ]}
 />
 
-## Overview
+To prove a user owns a Cardano wallet, have your server issue a nonce with `generateNonce`, ask the wallet to sign it with `wallet.signData(nonce, address)` (CIP-8 over CIP-30), and verify the result on the server with `checkSignature(nonce, signature, address)`. A valid signature shows the user controls the key behind that address.
+
+## What is wallet ownership verification?
 
 Wallet ownership verification lets users prove they control a Cardano address by signing a message with their private key. This uses the [CIP-8](https://cips.cardano.org/cip/CIP-0008) message signing standard and the [CIP-30](https://cips.cardano.org/cip/CIP-0030) wallet interface. Together, these standards form the foundation for "Sign in with Cardano" authentication.
 
@@ -43,7 +45,7 @@ Wallet ownership verification lets users prove they control a Cardano address by
 
 30 minutes
 
-## How It Works
+## How does Sign in with Cardano work?
 
 ![Authentication flow diagram](/guides/cryptographically-prove-wallet-ownership-process.png)
 
@@ -57,13 +59,13 @@ The authentication flow:
 
 The nonce prevents replay attacks - each authentication attempt requires a fresh signature.
 
-## Step-by-Step Guide
+## How do I implement it step by step?
 
 ### Step 1: Get the user address
 
 Connect the wallet and get the user's address on the client:
 
-```typescript
+```tsx
 // components/SignIn.tsx
 "use client";
 
@@ -139,7 +141,7 @@ export { nonceStore };
 
 Update the client to sign the nonce:
 
-```typescript
+```tsx
 // components/SignIn.tsx
 "use client";
 
@@ -283,7 +285,7 @@ Here is a complete implementation with all components:
 
 **components/AuthProvider.tsx:**
 
-```typescript
+```tsx
 "use client";
 
 import { createContext, useContext, useState, ReactNode } from "react";
@@ -354,7 +356,7 @@ export function useAuth() {
 
 **Usage in a page:**
 
-```typescript
+```tsx
 import { CardanoWallet, useWallet } from "@meshsdk/react";
 import { useAuth } from "@/components/AuthProvider";
 

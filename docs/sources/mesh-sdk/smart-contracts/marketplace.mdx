@@ -20,28 +20,23 @@ The Marketplace contract enables you to build a decentralized NFT marketplace on
 ### Install the Package
 
 ```bash
-npm install @meshsdk/contract @meshsdk/core
+npm install @meshsdk/contract @meshsdk/core @meshsdk/wallet
 ```
 
 ### Initialize the Contract
 
 ```typescript
 import { MeshMarketplaceContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshMarketplaceContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   "addr_test1qp...marketplace_owner_address", // Fee recipient
   200 // Fee: 200 basis points = 2%
@@ -99,22 +94,17 @@ contract.listAsset(asset: string, price: number): Promise<string>
 
 ```typescript
 import { MeshMarketplaceContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshMarketplaceContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   "addr_test1qp...marketplace_owner",
   200
@@ -157,22 +147,17 @@ contract.purchaseAsset(utxo: UTxO): Promise<string>
 
 ```typescript
 import { MeshMarketplaceContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshMarketplaceContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   "addr_test1qp...marketplace_owner",
   200
@@ -218,22 +203,17 @@ contract.relistAsset(utxo: UTxO, newListPrice: number): Promise<string>
 
 ```typescript
 import { MeshMarketplaceContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshMarketplaceContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   "addr_test1qp...marketplace_owner",
   200
@@ -278,22 +258,17 @@ contract.delistAsset(utxo: UTxO): Promise<string>
 
 ```typescript
 import { MeshMarketplaceContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshMarketplaceContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   "addr_test1qp...marketplace_owner",
   200
@@ -320,29 +295,24 @@ console.log("Listing cancelled. Transaction hash:", txHash);
 
 ```typescript
 import { MeshMarketplaceContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 async function marketplaceDemo() {
   // Connect seller wallet
-  const sellerWallet = await MeshCardanoBrowserWallet.enable("eternl");
+  const sellerWallet = await BrowserWallet.enable("eternl");
 
   // Initialize provider
   const provider = new BlockfrostProvider("<Your-API-Key>");
 
-  const meshTxBuilder = new MeshTxBuilder({
-    fetcher: provider,
-    submitter: provider,
-  });
+  const builder = new TxBuilder({ network: "preprod", provider });
 
   // Initialize marketplace (2% fee)
   const marketplaceOwner = "addr_test1qp...owner_address";
   const contract = new MeshMarketplaceContract(
     {
-      mesh: meshTxBuilder,
-      fetcher: provider,
+      builder,
       wallet: sellerWallet,
-      networkId: 0,
     },
     marketplaceOwner,
     200
@@ -362,14 +332,12 @@ async function marketplaceDemo() {
   await new Promise((resolve) => setTimeout(resolve, 60000));
 
   // Step 2: Buyer purchases (switch wallet in production)
-  const buyerWallet = await MeshCardanoBrowserWallet.enable("nami");
+  const buyerWallet = await BrowserWallet.enable("lace");
 
   const buyerContract = new MeshMarketplaceContract(
     {
-      mesh: new MeshTxBuilder({ fetcher: provider, submitter: provider }),
-      fetcher: provider,
+      builder, // the same builder serves the buyer
       wallet: buyerWallet,
-      networkId: 0,
     },
     marketplaceOwner,
     200
@@ -421,5 +389,5 @@ console.log(`Seller receives: ${sellerReceives / 1000000} ADA`); // 9.8 ADA
 
 - [Source Code on GitHub](https://github.com/MeshJS/mesh/tree/main/packages/mesh-contract/src/marketplace)
 - [Successful Purchase Example](https://preprod.cardanoscan.io/transaction/f9f7ddbbbe1c34717134c89c343aaa27d4c5f62e6e8a127757400ac8d45e64e8)
-- [MeshTxBuilder Documentation](/apis/transaction)
-- [Wallet Integration Guide](/wallets)
+- [TxBuilder Documentation](/apis/txbuilder)
+- [Wallet Integration Guide](/apis/wallets)

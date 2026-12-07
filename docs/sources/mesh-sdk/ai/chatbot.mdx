@@ -1,6 +1,6 @@
 ---
 title: "MeshAI Chatbot"
-description: "Get instant answers about Mesh SDK using contextual AI retrieval"
+description: "MeshAI is the docs chatbot on meshjs.dev: it answers Mesh SDK questions from retrieved documentation, code examples and starter templates."
 ---
 import Video from "@/components/ui/Video";
 
@@ -8,7 +8,7 @@ MeshAI is an AI-powered chatbot that answers your Mesh SDK questions instantly. 
 
 ## Overview
 
-MeshAI combines vector embeddings with large language models to deliver accurate answers without hallucination. When you ask a question, the system:
+MeshAI combines vector embeddings with large language models so its answers are grounded in Mesh documentation. Like any language model it can still be wrong, so check generated code against the linked docs pages. When you ask a question, the system:
 
 1. Converts your query into a vector embedding
 2. Searches Mesh documentation for semantically similar content
@@ -53,7 +53,7 @@ Traditional RAG (Retrieval-Augmented Generation) retrieves chunks of documentati
 - Filters out tangentially related content
 - Synthesizes responses from multiple relevant sources
 
-This approach reduces hallucination and ensures answers are grounded in actual Mesh documentation.
+This approach reduces hallucination by grounding answers in Mesh documentation, but it does not remove it. Verify important answers against the docs.
 
 ## Limitations
 
@@ -63,6 +63,6 @@ This approach reduces hallucination and ensures answers are grounded in actual M
 
 ## Related Resources
 
-- [MCP Server](/docs/ai/mcp) - Get AI assistance directly in your IDE
-- [Agent Skills](/docs/ai/skills) - Deep API knowledge for AI coding assistants
-- [llms.txt](/docs/ai/llms-txt) - AI-friendly documentation for any tool
+- [MCP Server](/ai/mcp) - Get AI assistance directly in your IDE
+- [Agent Skills](/ai/skills) - Deep API knowledge for AI coding assistants
+- [llms.txt](/ai/llms-txt) - AI-friendly documentation for any tool

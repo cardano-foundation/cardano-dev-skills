@@ -1,6 +1,6 @@
 ---
 title: "Build Transactions"
-description: "Lock and redeem assets from Aiken smart contracts using Mesh"
+description: "Lock assets at an Aiken script address with a datum and redeem them with a redeemer, using Mesh to load the compiled script and build transactions."
 ---
 
 import Link from "fumadocs-core/link";
@@ -16,8 +16,8 @@ This guide shows you how to build transactions that interact with Aiken smart co
 - Handle collateral for Plutus transactions
 
 **Prerequisites:**
-- <Link href="/docs/aiken/first-script">Compiled Aiken validator</Link> (plutus.json)
-- <Link href="/docs/svelte/getting-started">Connected wallet</Link> via Mesh
+- <Link href="/aiken/first-script">Compiled Aiken validator</Link> (plutus.json)
+- <Link href="/svelte/getting-started">Connected wallet</Link> via Mesh
 - Testnet ADA for testing
 
 ## Quick Start
@@ -25,7 +25,7 @@ This guide shows you how to build transactions that interact with Aiken smart co
 Lock 5 ADA at a script address.
 
 ```typescript
-import { MeshTxBuilder, applyParamsToScript, resolvePlutusScriptAddress, resolvePaymentKeyHash } from "@meshsdk/core";
+import { TxBuilder, applyParamsToScript, output, resolvePlutusScriptAddress, resolvePaymentKeyHash } from "@meshsdk/core";
 import blueprint from "./plutus.json";
 
 // Setup script
@@ -36,19 +36,20 @@ const scriptAddress = resolvePlutusScriptAddress(script, 0);
 // Get wallet info
 const address = await wallet.getChangeAddress();
 const hash = resolvePaymentKeyHash(address);
-const utxos = await wallet.getUtxos();
 
-// Build lock transaction
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
-const unsignedTx = await txBuilder
-  .txOut(scriptAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .txOutDatumHashValue({ alternative: 0, fields: [hash] })
-  .changeAddress(address)
-  .selectUtxosFrom(utxos)
-  .complete();
+// Build lock transaction: the wallet pays and gets the change
+const builder = new TxBuilder({ network: "preprod", provider });
+const built = await builder.build(
+  output({
+    address: scriptAddress,
+    value: { lovelace: 5_000_000n },
+    datum: { type: "hash", data: { alternative: 0, fields: [hash] } },
+  }),
+  { payer: wallet },
+);
 
-const signedTx = await wallet.signTx(unsignedTx);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign();
+await built.submit({ submitter: wallet });
 ```
 
 ## Step-by-Step: Lock Assets
@@ -79,7 +80,7 @@ function getScript() {
     version: "V3",
   };
 
-  // Resolve script address (0 = mainnet, 1 = testnet)
+  // Resolve script address (0 = testnet, 1 = mainnet)
   const scriptAddress = resolvePlutusScriptAddress(script, 0);
 
   return { script, scriptAddress };
@@ -95,9 +96,9 @@ Retrieve the user's address and payment key hash for the datum.
 
 ```typescript
 import { resolvePaymentKeyHash } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BrowserWallet } from "@meshsdk/wallet";
 
-async function getWalletInfo(wallet: MeshCardanoBrowserWallet) {
+async function getWalletInfo(wallet: BrowserWallet) {
   // Get the user's address
   const addresses = await wallet.getUsedAddresses();
   const address = addresses[0];
@@ -137,10 +138,10 @@ const datum: Data = {
 Create a transaction that sends assets to the script address with the datum attached.
 
 ```typescript
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BlockfrostProvider, Data, TxBuilder, output } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
 
-async function lockAssets(wallet: MeshCardanoBrowserWallet, amount: string) {
+async function lockAssets(wallet: BrowserWallet, amount: string) {
   const { scriptAddress } = getScript();
   const { address, hash } = await getWalletInfo(wallet);
 
@@ -150,28 +151,26 @@ async function lockAssets(wallet: MeshCardanoBrowserWallet, amount: string) {
     fields: [hash],
   };
 
-  // Get UTXOs and change address
-  const utxos = await wallet.getUtxos();
-  const changeAddress = await wallet.getChangeAddress();
-
   // Initialize provider for fee calculation
   const provider = new BlockfrostProvider("<YOUR_API_KEY>");
 
-  // Build transaction
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
+  // Build transaction: the wallet's UTXOs pay, and its change address gets the change
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  const unsignedTx = await txBuilder
-    .txOut(scriptAddress, [{ unit: "lovelace", quantity: amount }])
-    .txOutDatumHashValue(datum)
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    output({
+      address: scriptAddress,
+      value: { lovelace: BigInt(amount) },
+      datum: { type: "hash", data: datum }, // the output holds the datum's hash
+    }),
+    { payer: wallet },
+  );
 
   // Sign and submit
-  const signedTx = await wallet.signTx(unsignedTx);
-  const txHash = await wallet.submitTx(signedTx);
+  await built.sign();
+  await built.submit({ submitter: wallet });
 
-  return txHash;
+  return built.txHash;
 }
 
 // Lock 5 ADA
@@ -228,10 +227,10 @@ const redeemer: Data = {
 Create a transaction that spends the script UTXO with the correct redeemer.
 
 ```typescript
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BlockfrostProvider, Data, TxBuilder, guard, output, spend } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
 
-async function redeemAssets(wallet: MeshCardanoBrowserWallet) {
+async function redeemAssets(wallet: BrowserWallet) {
   const { script, scriptAddress } = getScript();
   const { address, hash } = await getWalletInfo(wallet);
   const provider = new BlockfrostProvider("<YOUR_API_KEY>");
@@ -251,51 +250,33 @@ async function redeemAssets(wallet: MeshCardanoBrowserWallet) {
   // Find the locked UTXO
   const assetUtxo = await findLockedUtxo(scriptAddress, datum);
 
-  // Get wallet UTXOs for fees
-  const utxos = await wallet.getUtxos();
-  const changeAddress = await wallet.getChangeAddress();
+  // Build redeem transaction: the wallet's UTXOs pay the fees and give the collateral
+  const builder = new TxBuilder({ network: "preprod", provider });
 
-  // Get collateral (required for Plutus scripts)
-  const collateral = await wallet.getCollateral();
+  const built = await builder.build(
+    [
+      // Spend the script UTXO with the Plutus V3 script
+      spend.plutus({
+        utxo: assetUtxo,
+        script,
+        // Provide the datum value: the UTXO holds only its hash
+        datum: { data: datum },
+        // Provide the redeemer value
+        redeemer: { data: redeemer },
+      }),
+      // Output to wallet
+      output({ address, value: assetUtxo.output.amount }),
+      // Required signer (validator checks this)
+      guard.pubKey({ keyHash: hash }),
+    ],
+    { payer: wallet },
+  );
 
-  if (!collateral || collateral.length === 0) {
-    throw new Error("No collateral available. Set collateral in your wallet.");
-  }
+  // Sign transaction (the wallet signs for its inputs and the required signer)
+  await built.sign();
+  await built.submit({ submitter: wallet });
 
-  // Build redeem transaction
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
-
-  const unsignedTx = await txBuilder
-    // Indicate we're spending a Plutus V3 script
-    .spendingPlutusScriptV3()
-    // Reference the script UTXO
-    .txIn(assetUtxo.input.txHash, assetUtxo.input.outputIndex)
-    // Provide the datum value
-    .txInDatumValue(datum)
-    // Provide the redeemer value
-    .txInRedeemerValue(redeemer)
-    // Attach the script
-    .txInScript(script.code)
-    // Output to wallet
-    .txOut(address, assetUtxo.output.amount)
-    // Required signer (validator checks this)
-    .requiredSignerHash(hash)
-    // Collateral for script execution
-    .txInCollateral(
-      collateral[0].input.txHash,
-      collateral[0].input.outputIndex,
-      collateral[0].output.amount,
-      collateral[0].output.address
-    )
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
-
-  // Sign transaction (partial = true because script provides one signature)
-  const signedTx = await wallet.signTx(unsignedTx, true);
-  const txHash = await wallet.submitTx(signedTx);
-
-  return txHash;
+  return built.txHash;
 }
 
 const txHash = await redeemAssets(wallet);
@@ -308,24 +289,28 @@ A full implementation showing both lock and redeem functionality.
 
 ```typescript
 import {
-  MeshTxBuilder,
+  TxBuilder,
   BlockfrostProvider,
   applyParamsToScript,
+  guard,
+  output,
   resolvePlutusScriptAddress,
   resolvePaymentKeyHash,
   resolveDataHash,
+  spend,
   PlutusScript,
   Data,
 } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BrowserWallet } from "@meshsdk/wallet";
 import blueprint from "./hello_world/plutus.json";
 
 // Configuration
-const NETWORK_ID = 0; // 0 = mainnet, 1 = testnet
+const NETWORK_ID = 0; // 0 = testnet, 1 = mainnet
 const BLOCKFROST_API_KEY = "<YOUR_API_KEY>";
 
-// Initialize provider
+// Initialize provider and builder (preprod: network ID 0)
 const provider = new BlockfrostProvider(BLOCKFROST_API_KEY);
+const builder = new TxBuilder({ network: "preprod", provider });
 
 // Script helpers
 function getScript(): { script: PlutusScript; scriptAddress: string } {
@@ -341,7 +326,7 @@ function getScript(): { script: PlutusScript; scriptAddress: string } {
   return { script, scriptAddress };
 }
 
-async function getWalletInfo(wallet: MeshCardanoBrowserWallet) {
+async function getWalletInfo(wallet: BrowserWallet) {
   const addresses = await wallet.getUsedAddresses();
   const address = addresses[0];
   if (!address) throw new Error("No address found");
@@ -352,7 +337,7 @@ async function getWalletInfo(wallet: MeshCardanoBrowserWallet) {
 
 // Lock assets at script address
 export async function lockAssets(
-  wallet: MeshCardanoBrowserWallet,
+  wallet: BrowserWallet,
   lovelaceAmount: string
 ): Promise<string> {
   const { scriptAddress } = getScript();
@@ -363,23 +348,22 @@ export async function lockAssets(
     fields: [hash],
   };
 
-  const utxos = await wallet.getUtxos();
-  const changeAddress = await wallet.getChangeAddress();
+  const built = await builder.build(
+    output({
+      address: scriptAddress,
+      value: { lovelace: BigInt(lovelaceAmount) },
+      datum: { type: "hash", data: datum },
+    }),
+    { payer: wallet },
+  );
 
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
-  const unsignedTx = await txBuilder
-    .txOut(scriptAddress, [{ unit: "lovelace", quantity: lovelaceAmount }])
-    .txOutDatumHashValue(datum)
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(utxos)
-    .complete();
-
-  const signedTx = await wallet.signTx(unsignedTx);
-  return wallet.submitTx(signedTx);
+  await built.sign();
+  await built.submit({ submitter: wallet });
+  return built.txHash;
 }
 
 // Redeem assets from script address
-export async function redeemAssets(wallet: MeshCardanoBrowserWallet): Promise<string> {
+export async function redeemAssets(wallet: BrowserWallet): Promise<string> {
   const { script, scriptAddress } = getScript();
   const { address, hash } = await getWalletInfo(wallet);
 
@@ -402,56 +386,39 @@ export async function redeemAssets(wallet: MeshCardanoBrowserWallet): Promise<st
     throw new Error("No locked UTXO found");
   }
 
-  const walletUtxos = await wallet.getUtxos();
-  const changeAddress = await wallet.getChangeAddress();
-  const collateral = await wallet.getCollateral();
+  // The builder picks collateral from the wallet's UTXOs
+  const built = await builder.build(
+    [
+      spend.plutus({
+        utxo: assetUtxo,
+        script,
+        datum: { data: datum },
+        redeemer: { data: redeemer },
+      }),
+      output({ address, value: assetUtxo.output.amount }),
+      guard.pubKey({ keyHash: hash }),
+    ],
+    { payer: wallet },
+  );
 
-  if (!collateral?.length) {
-    throw new Error("Set collateral in your wallet");
-  }
-
-  const txBuilder = new MeshTxBuilder({ fetcher: provider });
-  const unsignedTx = await txBuilder
-    .spendingPlutusScriptV3()
-    .txIn(assetUtxo.input.txHash, assetUtxo.input.outputIndex)
-    .txInDatumValue(datum)
-    .txInRedeemerValue(redeemer)
-    .txInScript(script.code)
-    .txOut(address, assetUtxo.output.amount)
-    .requiredSignerHash(hash)
-    .txInCollateral(
-      collateral[0].input.txHash,
-      collateral[0].input.outputIndex,
-      collateral[0].output.amount,
-      collateral[0].output.address
-    )
-    .changeAddress(changeAddress)
-    .selectUtxosFrom(walletUtxos)
-    .complete();
-
-  const signedTx = await wallet.signTx(unsignedTx, true);
-  return wallet.submitTx(signedTx);
+  await built.sign();
+  await built.submit({ submitter: wallet });
+  return built.txHash;
 }
 ```
 
 ## API Reference
 
-### MeshTxBuilder Methods
+### TxBuilder Parts
 
-| Method | Description |
+| Part or call | Description |
 |--------|-------------|
-| `txOut(address, assets)` | Add an output to the transaction |
-| `txOutDatumHashValue(datum)` | Attach a datum hash to the previous output |
-| `spendingPlutusScriptV3()` | Indicate next input is a Plutus V3 script |
-| `txIn(txHash, index)` | Add a UTXO input |
-| `txInDatumValue(datum)` | Provide datum value for script input |
-| `txInRedeemerValue(redeemer)` | Provide redeemer value for script input |
-| `txInScript(code)` | Attach the script code |
-| `requiredSignerHash(hash)` | Add required signer (for signature checks) |
-| `txInCollateral(...)` | Set collateral UTXO for script execution |
-| `changeAddress(address)` | Set change output address |
-| `selectUtxosFrom(utxos)` | Provide UTXOs for coin selection |
-| `complete()` | Build the transaction |
+| `new TxBuilder({ network, provider })` | Create one builder for every transaction |
+| `output({ address, value, datum })` | Add an output; `datum: { type: "hash", data }` holds the datum's hash |
+| `spend.plutus({ utxo, script, datum, redeemer })` | Spend a script UTXO: the script (its version is in `script`), the datum value and the redeemer value |
+| `guard.pubKey({ keyHash })` | Add required signer (for signature checks) |
+| `builder.build(parts, { payer })` | Build the transaction: the payer's UTXOs pay the fee and give the collateral, and the change goes to its address |
+| `built.sign()`, `built.submit({ submitter: wallet })` | Sign as the payer, and submit through the wallet |
 
 ### Data Format
 
@@ -466,9 +433,9 @@ interface Data {
 
 ## Troubleshooting
 
-### "No collateral available"
+### "INSUFFICIENT_COLLATERAL"
 
-Set collateral in your wallet settings. Most wallets require 5 ADA as collateral.
+The builder takes collateral from the wallet's UTXOs, and asks the wallet for its own collateral when they do not cover it. Keep a few ADA in the wallet beyond what you lock, or set collateral in your wallet settings.
 
 ### "Script validation failed"
 
@@ -489,7 +456,7 @@ Ensure your wallet has extra ADA beyond what's being locked. Script transactions
 
 ## Related Links
 
-- <Link href="/docs/aiken/first-script">Write a Smart Contract</Link> - Create the validator used in this guide
-- <Link href="/apis/transaction">Transaction Builder API</Link> - Complete MeshTxBuilder reference
+- <Link href="/aiken/first-script">Write a Smart Contract</Link> - Create the validator used in this guide
+- <Link href="/apis/txbuilder">Transaction Builder API</Link> - Complete TxBuilder reference
 - <Link href="/apis/wallets/browserwallet">Browser Wallet API</Link> - Wallet methods reference
 - <Link href="https://aiken-lang.org/example--hello-world">Aiken Hello World</Link> - Official tutorial

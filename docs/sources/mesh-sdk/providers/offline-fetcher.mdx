@@ -1,6 +1,6 @@
 ---
 title: "Offline Fetcher"
-description: "Test and develop Cardano applications without network connectivity"
+description: "Use OfflineFetcher as a drop-in Mesh provider that serves UTxOs, protocol parameters and assets from local data, for tests without a network."
 ---
 
 import Link from "fumadocs-core/link";
@@ -22,7 +22,7 @@ The OfflineFetcher implements the same interface as online providers like <Link 
 Install the MeshJS package:
 
 ```bash
-npm install @meshsdk/core
+npm install @meshsdk/core @meshsdk/wallet
 ```
 
 Create and populate the fetcher:
@@ -551,30 +551,33 @@ await fetcher.fetchGovernanceProposal(txHash: string, certIndex: number): Promis
 ## Complete Example
 
 ```tsx
-import { OfflineFetcher, MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { castProtocol, OfflineFetcher, output, TxBuilder } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/wallet";
 
 // Create and populate fetcher
 const fetcher = new OfflineFetcher("preprod");
 
-// Add protocol parameters
-fetcher.addProtocolParameters({
-  epoch: 290,
-  minFeeA: 44,
-  minFeeB: 155381,
-  maxBlockSize: 73728,
-  maxTxSize: 16384,
-  maxBlockHeaderSize: 1100,
-  keyDeposit: 2000000,
-  poolDeposit: 500000000,
-  minPoolCost: "340000000",
-  priceMem: 0.0577,
-  priceStep: 0.0000721,
-  maxValSize: 5000,
-  collateralPercent: 150,
-  maxCollateralInputs: 3,
-  coinsPerUtxoSize: "4310",
-});
+// Add protocol parameters: the builder takes them whole, and castProtocol
+// fills the fields left out with Mesh's default values
+fetcher.addProtocolParameters(
+  castProtocol({
+    epoch: 290,
+    minFeeA: 44,
+    minFeeB: 155381,
+    maxBlockSize: 73728,
+    maxTxSize: 16384,
+    maxBlockHeaderSize: 1100,
+    keyDeposit: 2000000,
+    poolDeposit: 500000000,
+    minPoolCost: "340000000",
+    priceMem: 0.0577,
+    priceStep: 0.0000721,
+    maxValSize: 5000,
+    collateralPercent: 150,
+    maxCollateralInputs: 3,
+    coinsPerUtxoSize: "4310",
+  }),
+);
 
 // Add test UTxOs
 fetcher.addUTxOs([
@@ -592,25 +595,25 @@ fetcher.addUTxOs([
 
 // Use in tests
 async function testTransaction() {
-  const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+  const wallet = new MeshWallet({
     networkId: 0,
-    walletAddressType: AddressType.Base,
     fetcher: fetcher,
-    mnemonic: ["test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test"],
+    key: { type: "mnemonic", words: ["test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test", "test"] },
   });
+  await wallet.init();
 
-  const utxos = await wallet.getUtxosMesh();
+  const utxos = await wallet.getUtxos();
   console.log(`Wallet has ${utxos.length} UTxOs`);
 
-  const txBuilder = new MeshTxBuilder({
-    fetcher: fetcher,
+  const builder = new TxBuilder({
+    network: "preprod",
+    provider: fetcher,
   });
 
-  const unsignedTx = await txBuilder
-    .txOut("addr_test1...", [{ unit: "lovelace", quantity: "5000000" }])
-    .changeAddress(await wallet.getChangeAddressBech32())
-    .selectUtxosFrom(utxos)
-    .complete();
+  const built = await builder.build(
+    output({ address: "addr_test1...", value: { lovelace: 5_000_000n } }),
+    { payer: wallet },
+  );
 
   console.log("Transaction built successfully");
 }
@@ -649,5 +652,5 @@ console.log("State saved:", state.length, "bytes");
 ## Related Links
 
 - [Offline Evaluator](/providers/offline-evaluator) - Evaluate Plutus scripts offline
-- [MeshJS Transaction Builder](/transaction/basics)
-- [MeshJS Testing Guide](/guides/testing)
+- [MeshJS Transaction Builder](/apis/txbuilder/basics)
+- [Testing on the Emulator](/apis/txbuilder/testing)

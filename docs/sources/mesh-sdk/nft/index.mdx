@@ -34,25 +34,31 @@ Create NFTs using native scripts without deploying smart contracts. Mesh handles
 - Membership tokens
 
 ```tsx
-import { MeshTxBuilder, ForgeScript } from '@meshsdk/core';
+import { ForgeScript, TxBuilder, metadata, mint, resolveScriptHash, stringToHex } from '@meshsdk/core';
 
-// Create a time-locked minting policy
-const forgingScript = ForgeScript.withPubKeyHash(walletAddress);
+// Create a minting policy that the wallet's key signs
+const forgingScript = ForgeScript.withOneSignature(walletAddress);
+const policyId = resolveScriptHash(forgingScript);
 
-const tx = new MeshTxBuilder({ fetcher, submitter });
-await tx
-  .mint('1', policyId, 'MyNFT')
-  .mintingScript(forgingScript)
-  .metadataValue(721, {
-    [policyId]: {
-      MyNFT: {
-        name: 'My First NFT',
-        image: 'ipfs://...',
-        description: 'Minted with Mesh'
+const builder = new TxBuilder({ network: 'preprod', provider });
+const built = await builder.build(
+  [
+    mint.native({ script: forgingScript, assets: { [stringToHex('MyNFT')]: 1n } }),
+    metadata({
+      metadataLabel: 721n,
+      value: {
+        [policyId]: {
+          MyNFT: {
+            name: 'My First NFT',
+            image: 'ipfs://...',
+            description: 'Minted with Mesh'
+          }
+        }
       }
-    }
-  })
-  .complete();
+    }),
+  ],
+  { payer: wallet },
+);
 ```
 
 ### Plutus NFT Contracts

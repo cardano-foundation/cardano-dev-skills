@@ -1,6 +1,6 @@
 ---
 title: "Payment Splitter Contract"
-description: "Automatically split payments equally among multiple recipients"
+description: "Split lovelace equally among a fixed list of payees with the Mesh payment splitter contract: lock funds, then let any payee trigger the payout."
 ---
 
 import Link from "next/link";
@@ -20,21 +20,18 @@ The Payment Splitter contract distributes funds equally among a predefined list 
 ### Install the Package
 
 ```bash
-npm install @meshsdk/contract @meshsdk/core
+npm install @meshsdk/contract @meshsdk/core @meshsdk/wallet
 ```
 
 ### Initialize the Contract
 
 ```typescript
 import { MeshPaymentSplitterContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const payees = [
   "addr_test1qp...alice_address",
@@ -45,10 +42,8 @@ const payees = [
 
 const contract = new MeshPaymentSplitterContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   payees
 );
@@ -109,15 +104,12 @@ contract.sendLovelaceToSplitter(lovelaceAmount: number): Promise<string>
 
 ```typescript
 import { MeshPaymentSplitterContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const payees = [
   "addr_test1qp...alice",
@@ -128,10 +120,8 @@ const payees = [
 
 const contract = new MeshPaymentSplitterContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: wallet,
-    networkId: 0,
   },
   payees
 );
@@ -170,15 +160,12 @@ None. The contract distributes its entire balance.
 
 ```typescript
 import { MeshPaymentSplitterContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract (must be a payee's wallet)
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const payees = [
   "addr_test1qp...alice",
@@ -189,10 +176,8 @@ const payees = [
 
 const contract = new MeshPaymentSplitterContract(
   {
-    mesh: meshTxBuilder,
-    fetcher: provider,
+    builder,
     wallet: payeeWallet, // Must be one of the payees
-    networkId: 0,
   },
   payees
 );
@@ -216,20 +201,17 @@ console.log("Payout triggered. Transaction hash:", txHash);
 
 ```typescript
 import { MeshPaymentSplitterContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 async function paymentSplitterDemo() {
   // Connect wallet
-  const wallet = await MeshCardanoBrowserWallet.enable("eternl");
+  const wallet = await BrowserWallet.enable("eternl");
 
   // Initialize provider
   const provider = new BlockfrostProvider("<Your-API-Key>");
 
-  const meshTxBuilder = new MeshTxBuilder({
-    fetcher: provider,
-    submitter: provider,
-  });
+  const builder = new TxBuilder({ network: "preprod", provider });
 
   // Define payees (4 team members)
   const payees = [
@@ -242,10 +224,8 @@ async function paymentSplitterDemo() {
   // Initialize contract
   const contract = new MeshPaymentSplitterContract(
     {
-      mesh: meshTxBuilder,
-      fetcher: provider,
+      builder,
       wallet: wallet,
-      networkId: 0,
     },
     payees
   );
@@ -342,6 +322,6 @@ console.log(`Each payee receives: ${amountPerPayee / 1000000} ADA`);
 ## Related Links
 
 - [Source Code on GitHub](https://github.com/MeshJS/mesh/tree/main/packages/mesh-contract/src/payment-splitter)
-- [MeshTxBuilder Documentation](/apis/transaction)
-- [Wallet Integration Guide](/wallets)
+- [TxBuilder Documentation](/apis/txbuilder)
+- [Wallet Integration Guide](/apis/wallets)
 - [Providers Setup Guide](/providers)

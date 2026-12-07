@@ -301,8 +301,8 @@ yaci_store_db_password=<password>
 Set up a local devnet and verify it works:
 
 ```typescript
-import { YaciProvider, MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { YaciProvider } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/wallet";
 
 async function main() {
   // Connect to local devnet
@@ -310,19 +310,19 @@ async function main() {
 
   // Verify connection
   const params = await provider.fetchProtocolParameters();
-  console.log("Devnet protocol version:", params.protocolVersion);
+  console.log("Devnet epoch:", params.epoch);
 
   // Create wallet from default mnemonic
-  const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+  const wallet = new MeshWallet({
     networkId: 0,
-    walletAddressType: AddressType.Base,
     fetcher: provider,
     submitter: provider,
-    mnemonic: "test test test test test test test test test test test test test test test test test test test test test test test sauce".split(" "),
+    key: { type: "mnemonic", words: "test test test test test test test test test test test test test test test test test test test test test test test sauce".split(" ") },
   });
+  await wallet.init();
 
   // Get wallet address
-  const address = await wallet.getChangeAddressBech32();
+  const address = await wallet.getChangeAddress();
   console.log("Wallet address:", address);
 
   // Fund wallet (use yaci-cli topup command first)
@@ -375,7 +375,7 @@ devnet:default> reset
 
 ## Related resources
 
-- [Build Transactions](/docs/yaci/transactions) - Create and submit transactions on Yaci
-- [Yaci Overview](/docs/yaci) - Introduction to Yaci DevKit
+- [Build Transactions](/yaci/transactions) - Create and submit transactions on Yaci
+- [Yaci Overview](/yaci) - Introduction to Yaci DevKit
 - [Mesh Cloud Yaci](https://cloud.meshjs.dev/yaci) - Hosted devnet service
-- [YaciProvider API](/docs/providers/yaci) - Full provider documentation
+- [YaciProvider API](/providers/yaci) - Full provider documentation

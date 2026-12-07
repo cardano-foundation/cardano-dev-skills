@@ -7,7 +7,7 @@ import Link from "fumadocs-core/link";
 
 ## Overview
 
-This guide shows you how to build and submit transactions on a Yaci devnet using Mesh SDK. The same code works on both local and hosted devnets - only the provider URL changes.
+This guide shows you how to build and submit transactions on a Yaci devnet using Mesh SDK. The same code works on both local and hosted devnets - only the provider URL and the devnet's start time change.
 
 ### What you will learn
 
@@ -27,7 +27,7 @@ Before building transactions, ensure you have:
 | **Mesh SDK** | `@meshsdk/core` package installed |
 
 ```bash
-npm install @meshsdk/core
+npm install @meshsdk/core @meshsdk/wallet
 ```
 
 ## Quick start
@@ -35,37 +35,41 @@ npm install @meshsdk/core
 Send 1 ADA to another address:
 
 ```typescript
-import { YaciProvider, MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { YaciProvider, TxBuilder, customNetwork, output } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/wallet";
 
 // Connect to devnet
 const provider = new YaciProvider("https://yaci-node.meshjs.dev/api/v1/");
 
 // Create wallet
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+const wallet = new MeshWallet({
   networkId: 0,
-  walletAddressType: AddressType.Base,
   fetcher: provider,
   submitter: provider,
-  mnemonic: "your mnemonic words here".split(" "),
+  key: { type: "mnemonic", words: "your mnemonic words here".split(" ") },
 });
+await wallet.init();
 
 // Build and submit transaction
-const utxos = await wallet.getUtxosMesh();
-const changeAddress = await wallet.getChangeAddressBech32();
+const builder = new TxBuilder({
+  // The devnet's clock: systemStart from its genesis, Yaci's default slot and epoch lengths
+  network: customNetwork({
+    systemStart: "<GENESIS_SYSTEM_START>",
+    slotLengthMs: 1_000,
+    epochLength: 500,
+  }),
+  provider,
+});
 
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+const built = await builder.build(
+  output({ address: "addr_test1...", value: { lovelace: 1_000_000n } }),
+  { payer: wallet },
+);
 
-const unsignedTx = await txBuilder
-  .txOut("addr_test1...", [{ unit: "lovelace", quantity: "1000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+await built.sign();
+await built.submit();
 
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
-
-console.log("Transaction submitted:", txHash);
+console.log("Transaction submitted:", built.txHash);
 ```
 
 ## Setup
@@ -140,30 +144,33 @@ console.log("Min fee constant:", params.minFeeB);
 ### Step 1: Set up wallet and provider
 
 ```typescript
-import { YaciProvider, MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { YaciProvider } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/wallet";
 
 const provider = new YaciProvider();
 
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+const wallet = new MeshWallet({
   networkId: 0, // testnet
-  walletAddressType: AddressType.Base,
   fetcher: provider,
   submitter: provider,
-  mnemonic: [
-    "test", "test", "test", "test", "test", "test",
-    "test", "test", "test", "test", "test", "test",
-    "test", "test", "test", "test", "test", "test",
-    "test", "test", "test", "test", "test", "sauce"
-  ],
+  key: {
+    type: "mnemonic",
+    words: [
+      "test", "test", "test", "test", "test", "test",
+      "test", "test", "test", "test", "test", "test",
+      "test", "test", "test", "test", "test", "test",
+      "test", "test", "test", "test", "test", "sauce"
+    ],
+  },
 });
+await wallet.init();
 ```
 
 ### Step 2: Get UTxOs and addresses
 
 ```typescript
-const utxos = await wallet.getUtxosMesh();
-const changeAddress = await wallet.getChangeAddressBech32();
+const utxos = await wallet.getUtxos();
+const changeAddress = await wallet.getChangeAddress();
 
 console.log("Available UTxOs:", utxos.length);
 console.log("Change address:", changeAddress);
@@ -172,26 +179,34 @@ console.log("Change address:", changeAddress);
 ### Step 3: Build the transaction
 
 ```typescript
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
+import { TxBuilder, customNetwork, output } from "@meshsdk/core";
+
+const builder = new TxBuilder({
+  // The devnet's clock: systemStart from its genesis, Yaci's default slot and epoch lengths
+  network: customNetwork({
+    systemStart: "<GENESIS_SYSTEM_START>",
+    slotLengthMs: 1_000,
+    epochLength: 500,
+  }),
+  provider,
 });
 
 const recipientAddress = "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9";
 
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "1000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+// Pay from the UTxOs of step 2, with the change to the change address
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 1_000_000n } }),
+  { payer: { changeAddress, utxos } },
+);
 ```
 
 ### Step 4: Sign and submit
 
 ```typescript
-const signedTx = await wallet.signTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign({ signers: wallet });
+await built.submit();
 
-console.log("Transaction hash:", txHash);
+console.log("Transaction hash:", built.txHash);
 ```
 
 ## Complete example
@@ -199,15 +214,16 @@ console.log("Transaction hash:", txHash);
 Full working example with error handling:
 
 ```typescript
-import { YaciProvider, MeshTxBuilder } from "@meshsdk/core";
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { YaciProvider, TxBuilder, customNetwork, output } from "@meshsdk/core";
+import { MeshWallet } from "@meshsdk/wallet";
 
 async function sendAda() {
   // Configuration
   const YACI_URL = "https://yaci-node.meshjs.dev/api/v1/";
+  const SYSTEM_START = "<GENESIS_SYSTEM_START>"; // systemStart in the devnet's genesis
   const MNEMONIC = "test test test test test test test test test test test test test test test test test test test test test test test sauce";
   const RECIPIENT = "addr_test1qpvx0sacufuypa2k4sngk7q40zc5c4npl337uusdh64kv0uafhxhu32dys6pvn6wlw8dav6cmp4pmtv7cc3yel9uu0nq93swx9";
-  const AMOUNT = "5000000"; // 5 ADA in lovelace
+  const AMOUNT = 5_000_000n; // 5 ADA in lovelace
 
   // Initialize provider
   const provider = new YaciProvider(YACI_URL);
@@ -222,17 +238,17 @@ async function sendAda() {
   }
 
   // Initialize wallet
-  const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+  const wallet = new MeshWallet({
     networkId: 0,
-    walletAddressType: AddressType.Base,
     fetcher: provider,
     submitter: provider,
-    mnemonic: MNEMONIC.split(" "),
+    key: { type: "mnemonic", words: MNEMONIC.split(" ") },
   });
+  await wallet.init();
 
   // Get wallet state
-  const changeAddress = await wallet.getChangeAddressBech32();
-  const utxos = await wallet.getUtxosMesh();
+  const changeAddress = await wallet.getChangeAddress();
+  const utxos = await wallet.getUtxos();
 
   console.log("Sender address:", changeAddress);
   console.log("Available UTxOs:", utxos.length);
@@ -252,27 +268,28 @@ async function sendAda() {
   console.log("Total available:", totalLovelace.toString(), "lovelace");
 
   // Build transaction
-  const txBuilder = new MeshTxBuilder({
-    fetcher: provider,
+  const builder = new TxBuilder({
+    // The devnet's clock: Yaci's default slot and epoch lengths
+    network: customNetwork({ systemStart: SYSTEM_START, slotLengthMs: 1_000, epochLength: 500 }),
+    provider,
   });
 
   try {
-    const unsignedTx = await txBuilder
-      .txOut(RECIPIENT, [{ unit: "lovelace", quantity: AMOUNT }])
-      .changeAddress(changeAddress)
-      .selectUtxosFrom(utxos)
-      .complete();
+    const built = await builder.build(
+      output({ address: RECIPIENT, value: { lovelace: AMOUNT } }),
+      { payer: { changeAddress, utxos } },
+    );
 
     console.log("Transaction built successfully");
 
     // Sign transaction
-    const signedTx = await wallet.signTx(unsignedTx, false);
+    await built.sign({ signers: wallet });
     console.log("Transaction signed");
 
     // Submit transaction
-    const txHash = await wallet.submitTx(signedTx);
+    await built.submit();
     console.log("Transaction submitted!");
-    console.log("Transaction hash:", txHash);
+    console.log("Transaction hash:", built.txHash);
 
     // Verify submission
     console.log("\nVerify on Yaci Viewer: http://localhost:5173");
@@ -306,37 +323,41 @@ console.log("Funded UTxOs:", utxos);
 ### Send to multiple recipients
 
 ```typescript
-const unsignedTx = await txBuilder
-  .txOut(recipient1, [{ unit: "lovelace", quantity: "1000000" }])
-  .txOut(recipient2, [{ unit: "lovelace", quantity: "2000000" }])
-  .txOut(recipient3, [{ unit: "lovelace", quantity: "3000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output } from "@meshsdk/core";
+
+const built = await builder.build(
+  [
+    output({ address: recipient1, value: { lovelace: 1_000_000n } }),
+    output({ address: recipient2, value: { lovelace: 2_000_000n } }),
+    output({ address: recipient3, value: { lovelace: 3_000_000n } }),
+  ],
+  { payer: { changeAddress, utxos } },
+);
 ```
 
 ### Send native tokens
 
 ```typescript
-const unsignedTx = await txBuilder
-  .txOut(recipient, [
-    { unit: "lovelace", quantity: "2000000" },
-    { unit: "<policy_id><asset_name>", quantity: "100" }
-  ])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
+import { output } from "@meshsdk/core";
+
+const built = await builder.build(
+  output({
+    address: recipient,
+    value: { lovelace: 2_000_000n, "<policy_id><asset_name>": 100n },
+  }),
+  { payer: { changeAddress, utxos } },
+);
 ```
 
 ### Set explicit fee
 
 ```typescript
-const unsignedTx = await txBuilder
-  .txOut(recipient, [{ unit: "lovelace", quantity: "1000000" }])
-  .changeAddress(changeAddress)
-  .selectUtxosFrom(utxos)
-  .setFee("200000") // Explicit 0.2 ADA fee
-  .complete();
+import { output } from "@meshsdk/core";
+
+const built = await builder.build(
+  output({ address: recipient, value: { lovelace: 1_000_000n } }),
+  { payer: { changeAddress, utxos }, fee: 200_000n }, // Explicit 0.2 ADA fee
+);
 ```
 
 ## Troubleshooting
@@ -354,7 +375,7 @@ devnet:default> topup <your-address> 1000
 Check your available balance:
 
 ```typescript
-const utxos = await wallet.getUtxosMesh();
+const utxos = await wallet.getUtxos();
 const total = utxos.reduce((sum, u) => {
   const lovelace = u.output.amount.find((a) => a.unit === "lovelace");
   return sum + BigInt(lovelace?.quantity || 0);
@@ -391,7 +412,7 @@ console.log("Recipient UTxOs:", recipientUtxos);
 
 ## Related resources
 
-- [Getting Started](/docs/yaci/getting-started) - Install and configure Yaci DevKit
-- [Yaci Overview](/docs/yaci) - Introduction to Yaci
-- [MeshTxBuilder](/docs/transactions/builder) - Full transaction builder documentation
+- [Getting Started](/yaci/getting-started) - Install and configure Yaci DevKit
+- [Yaci Overview](/yaci) - Introduction to Yaci
+- [TxBuilder](/apis/txbuilder) - Full transaction builder documentation
 - [Cardano Providers](/providers) - All available blockchain providers

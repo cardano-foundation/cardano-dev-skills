@@ -316,27 +316,28 @@ const stopRedeemer = mConStr1([]);
 ### Complete Transaction Example
 
 ```ts
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
-import { getScript, getScriptHash, getDatum, getRedeemer } from "./offchain";
+import { BlockfrostProvider, output, spend, TxBuilder } from "@meshsdk/core";
+import { buildRedeemer, getScript, getScriptAddress } from "./offchain";
 
 const provider = new BlockfrostProvider("YOUR_API_KEY");
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
+const builder = new TxBuilder({ network: "preprod", provider });
 
 // Get script information
 const script = getScript("spend.spending_logics_delegated");
 const scriptAddress = getScriptAddress("spend.spending_logics_delegated");
 
-// Build transaction
-const unsignedTx = await txBuilder
-  .spendingPlutusScriptV3()
-  .txIn(utxo.input.txHash, utxo.input.outputIndex)
-  .txInInlineDatumPresent()
-  .txInRedeemerValue(getRedeemer("ContinueCounting"))
-  .txInScript(script.code)
-  .txOut(outputAddress, outputValue)
-  .changeAddress(walletAddress)
-  .selectUtxosFrom(wallets)
-  .complete();
+// Build transaction: utxo is an output locked at the script
+const built = await builder.build(
+  [
+    spend.plutus({
+      utxo,
+      script: { code: script.code, version: "V3" },
+      redeemer: { data: buildRedeemer("ContinueCounting") },
+    }),
+    output({ address: outputAddress, value: outputValue }),
+  ],
+  { payer: wallet },
+);
 ```
 
 ## Complete Working Example

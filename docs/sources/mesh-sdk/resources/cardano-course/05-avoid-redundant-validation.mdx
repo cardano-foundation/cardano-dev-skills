@@ -245,22 +245,26 @@ The withdraw 0 trick provides the cleanest trigger mechanism - it does not requi
 When building transactions that use delegating scripts, include the withdrawal:
 
 ```ts
-import { MeshTxBuilder } from "@meshsdk/core";
+import { TxBuilder, withdrawal } from "@meshsdk/core";
 
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 // Include the withdrawal to trigger validation
-await txBuilder
-  // ... other transaction components
-  .withdrawalPlutusScriptV3()
-  .withdrawal(withdrawalScriptAddress, "0")  // Withdraw 0 lovelace
-  .withdrawalScript(withdrawalScriptCbor)
-  .withdrawalRedeemerValue(redeemer)
-  // ... rest of transaction
-  .complete();
+const built = await builder.build(
+  [
+    // ... other transaction parts
+    withdrawal.plutus({
+      amount: 0n, // Withdraw 0 lovelace
+      script: { code: withdrawalScriptCbor, version: "V3" },
+      redeemer: { data: redeemer },
+    }),
+    // ... rest of transaction
+  ],
+  { payer: wallet },
+);
 ```
+
+Without `rewardAddress`, the builder uses the script's own stake address. That address must be registered before the first withdrawal: see [Use a Script as the Stake Credential](/apis/txbuilder/staking#use-a-script-as-the-stake-credential).
 
 ## Complete Working Example
 
@@ -440,4 +444,4 @@ In the next lesson, you learn how to <Link href="/resources/cardano-course/06-in
 
 - <Link href="https://aiken-lang.org/fundamentals/common-design-patterns#forwarding-validation--other-withdrawal-tricks">Aiken Design Patterns: Withdraw 0 Trick</Link>
 - <Link href="https://github.com/sidan-lab/vodka">Vodka Library</Link>
-- <Link href="/apis/txbuilder">MeshTxBuilder API Reference</Link>
+- <Link href="/apis/txbuilder">TxBuilder API Reference</Link>

@@ -49,14 +49,14 @@ Deploying Cardano dApps to production requires attention to security, reliabilit
 
 **Browser wallets for users:**
 
-Let users manage their own keys through wallet extensions. The `MeshCardanoBrowserWallet` class handles CIP-30 wallet connections without your application touching private keys:
+Let users manage their own keys through wallet extensions. The `BrowserWallet` class handles CIP-30 wallet connections without your application touching private keys:
 
 ```typescript
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 // User controls their own keys
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
-const signedTx = await wallet.signTx(unsignedTx, false);
+const wallet = await BrowserWallet.enable("eternl");
+await built.sign({ signers: wallet }); // the wallet extension asks the user and signs
 ```
 
 **Server-side signing:**
@@ -64,19 +64,19 @@ const signedTx = await wallet.signTx(unsignedTx, false);
 When your application must sign transactions (automated systems, treasury):
 
 ```typescript
-import { MeshCardanoHeadlessWallet, AddressType } from "@meshsdk/wallet";
+import { MeshWallet } from "@meshsdk/wallet";
 
 // Store mnemonic in environment variables or secret manager
 const mnemonic = process.env.TREASURY_MNEMONIC;
 
 // Never log or expose the mnemonic
-const wallet = await MeshCardanoHeadlessWallet.fromMnemonic({
+const wallet = new MeshWallet({
   networkId: 1,
-  walletAddressType: AddressType.Base,
   fetcher: provider,
   submitter: provider,
-  mnemonic: mnemonic.split(" "),
+  key: { type: "mnemonic", words: mnemonic.split(" ") },
 });
+await wallet.init();
 ```
 
 **Security checklist:**
@@ -239,38 +239,49 @@ const provider = new ResilientProvider([
 
 ### Transaction Failures
 
-Handle failures gracefully with user-friendly messages:
+Handle failures gracefully with user-friendly messages. Every error of the builder has a `code`: check the code, not the message.
 
 ```typescript
-async function submitTransaction(unsignedTx: string) {
+import { TxError } from "@meshsdk/core";
+import type { BuiltTx, PartsInput } from "@meshsdk/core";
+
+async function buildTransaction(parts: PartsInput) {
   try {
-    const signedTx = await wallet.signTx(unsignedTx);
-    const txHash = await wallet.submitTx(signedTx);
-    return { success: true, txHash };
-  } catch (error: any) {
-    // Parse and categorize errors
-    if (error.message.includes("INSUFFICIENT_FUNDS")) {
+    return { success: true, built: await builder.build(parts, { payer: wallet }) };
+  } catch (error) {
+    // Nothing was signed or sent: fix the cause and build again
+    if (TxError.is(error, "INSUFFICIENT_FUNDS")) {
       return {
         success: false,
         error: "Insufficient funds. Please add more ADA to your wallet.",
       };
     }
+    throw error;
+  }
+}
 
-    if (error.message.includes("UTXO_ALREADY_SPENT")) {
+async function submitTransaction(built: BuiltTx) {
+  try {
+    await built.sign();
+    await built.submit();
+    return { success: true, txHash: built.txHash };
+  } catch (error) {
+    if (TxError.is(error, "REJECTED")) {
       return {
         success: false,
         error: "Transaction conflict. Please try again.",
       };
     }
 
-    if (error.message.includes("User rejected")) {
+    if (TxError.is(error, "SIGN_DECLINED")) {
       return {
         success: false,
         error: "Transaction cancelled.",
       };
     }
 
-    // Log technical details for debugging
+    // Log technical details for debugging. After SUBMIT_FAILED the outcome is unknown:
+    // try again with this same built, never with a new build
     console.error("Transaction failed:", error);
 
     return {
@@ -286,23 +297,29 @@ async function submitTransaction(unsignedTx: string) {
 In high-traffic applications, UTxOs may be spent between query and submission:
 
 ```typescript
+import { TxError } from "@meshsdk/core";
+import type { BuiltTx } from "@meshsdk/core";
+
 async function buildWithRetry(
-  buildFn: () => Promise<string>,
+  buildFn: () => Promise<BuiltTx>,
   maxRetries = 3
 ) {
   for (let attempt = 0; attempt < maxRetries; attempt++) {
+    const built = await buildFn(); // reads the UTxOs again
     try {
-      return await buildFn();
-    } catch (error: any) {
+      await built.sign();
+      return await built.submit();
+    } catch (error) {
       if (
-        error.message.includes("UTXO_ALREADY_SPENT") &&
+        TxError.is(error, "REJECTED") &&
         attempt < maxRetries - 1
       ) {
-        // Wait briefly and retry with fresh UTxOs
+        // The ledger refused it, for example because an input was spent meanwhile:
+        // wait briefly and build again with fresh UTxOs
         await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
         continue;
       }
-      throw error;
+      throw error; // SUBMIT_FAILED: the outcome is unknown, so never build again
     }
   }
 }
@@ -316,7 +333,7 @@ Minimize client bundle size:
 
 ```typescript
 // Import specific functions instead of entire package
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
+import { TxBuilder, BlockfrostProvider } from "@meshsdk/core";
 
 // Use dynamic imports for wallet-specific features
 const ConnectWallet = dynamic(() => import("./ConnectWallet"), {

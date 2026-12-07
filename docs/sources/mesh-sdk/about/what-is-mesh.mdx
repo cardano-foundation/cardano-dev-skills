@@ -1,0 +1,89 @@
+---
+title: "What is Mesh?"
+description: "Mesh is an open-source, Apache-2.0 TypeScript SDK for Cardano: transaction builder, wallets, providers, React and Svelte components. Packages and versions."
+---
+
+import Link from "fumadocs-core/link";
+
+Mesh (MeshJS) is an open-source TypeScript SDK for building Cardano applications. It gives you a transaction builder, browser and server-side wallets, blockchain data providers, React and Svelte components, and ready-made smart contracts, published on npm under the `@meshsdk` scope.
+
+Mesh is maintained by MeshJS Pte. Ltd. with community contributors, and is released under the Apache License 2.0. The current major version is `@meshsdk/core` 2.0.0, published on npm on 2 December 2026.
+
+## What can you build with Mesh?
+
+- **dApp frontends** that connect any [CIP-30](https://cips.cardano.org/cip/CIP-0030) browser wallet, with [React](/react) or [Svelte](/svelte) components
+- **Backends and scripts** in Node.js that hold keys, mint tokens and submit transactions: see [Mint NFTs with Node.js](/guides/minting-on-nodejs)
+- **Smart contract apps** that lock and spend from Plutus and Aiken validators: see [Smart contract transactions](/apis/txbuilder/smart-contracts) and the [Aiken guide](/guides/aiken)
+- **Staking and governance tools**: [stake delegation](/apis/txbuilder/staking), [DRep registration and voting](/apis/txbuilder/governance)
+- **Paid APIs** with [x402 payments on Cardano](/apis/x402)
+
+## Which packages make up Mesh?
+
+Install `@meshsdk/core` for most projects; it re-exports the transaction builder, wallets, providers and shared types. Add a UI package if you build a frontend.
+
+| Package | What it contains | Latest on npm | Docs |
+|---------|------------------|---------------|------|
+| `@meshsdk/core` | Everything most apps need, re-exported from the packages below | 2.0.0 | [Transaction builder](/apis/txbuilder) |
+| `@meshsdk/transaction` | `TxBuilder` and the deprecated `MeshTxBuilder` | 2.0.0 | [TxBuilder](/apis/txbuilder) |
+| `@meshsdk/wallet` | Browser (CIP-30) and headless wallets, Bitcoin wallets | 2.0.0 | [Wallets](/apis/wallets) |
+| `@meshsdk/provider` | Blockfrost, Koios, Maestro, Ogmios, UTxO RPC, Yaci and other providers | 1.9.2 | [Providers](/providers) |
+| `@meshsdk/common` | Types, constants and interfaces shared across the SDK | 2.0.0 | [Data](/apis/data) |
+| `@meshsdk/core-cst` | Serialization and utilities built on the Cardano JS SDK | 2.0.0 | [Utilities](/apis/utilities) |
+| `@meshsdk/react` | `MeshProvider`, `CardanoWallet` and wallet hooks | 2.0.0-beta.2 | [React](/react) |
+| `@meshsdk/svelte` | Svelte 5 wallet components | 1.9.0-beta.98 | [Svelte](/svelte) |
+| `@meshsdk/contract` | Open-source smart contracts with off-chain code | 2.0.0 | [Smart contracts](/smart-contracts) |
+| `@meshsdk/x402` | x402 payments (Cardano exact scheme) | 0.0.1 | [x402](/apis/x402) |
+| `@meshsdk/hydra` | Hydra head provider and instance | 1.9.0-beta.99 | [Hydra](/hydra) |
+| `@meshsdk/midnight-setup` | Midnight Network integration | 1.9.0-beta.98 | [Midnight](/midnight) |
+| `@meshsdk/tx-emulator` | `TxEmulator`, a local Cardano ledger for tests | 2.0.0 | [Testing](/apis/txbuilder/testing) |
+| `@meshsdk/scalus-emulator` | Scalus emulator utilities | 2.0.0 | [Scalus emulator](/providers/scalus-emulator) |
+
+Versions are the `latest` tag on npm, checked on 3 December 2026. `@meshsdk/core@2.0.0` depends on `@meshsdk/provider@1.9.0-beta.101`, so the provider version you get through `core` can differ from the latest standalone `provider` release.
+
+```bash
+npm install @meshsdk/core
+```
+
+## Who maintains Mesh?
+
+Mesh is maintained by MeshJS Pte. Ltd., a company registered in Singapore in 2023 (UEN 202344120W), together with open-source contributors. The source code is at [github.com/MeshJS/mesh](https://github.com/MeshJS/mesh). See [About Mesh](/about) for the team and build status.
+
+## What license does Mesh use?
+
+Mesh is licensed under the Apache License 2.0, as stated by the [GitHub repository](https://github.com/MeshJS/mesh) and the `license` field of every `@meshsdk` package listed above. You can use it in personal and commercial projects without fees.
+
+## What is the current version?
+
+`@meshsdk/core` 2.0.0 is the current release, published on npm on 2 December 2026 and tagged [v2.0.0 on GitHub](https://github.com/MeshJS/mesh/releases/tag/v2.0.0). According to the v2.0.0 release notes, version 2.0 introduced `TxBuilder`, which builds a transaction from typed parts and resolves inputs, coin selection, fees and change; multi-transaction plans; and local Plutus evaluation with Scalus. `MeshTxBuilder` remains as a deprecated compatibility adapter, and `@meshsdk/core-csl` was removed in favour of `@meshsdk/core-cst`. See [Migrating to TxBuilder](/apis/txbuilder/migration) and the [release notes on GitHub](https://github.com/MeshJS/mesh/releases).
+
+## Which Cardano standards does Mesh support?
+
+These are the Cardano Improvement Proposals (CIPs) the Mesh docs cover, with the page that shows how:
+
+| Standard | What it is | Where in the docs |
+|----------|------------|-------------------|
+| [CIP-8](https://cips.cardano.org/cip/CIP-0008) | Message signing | [Prove wallet ownership](/guides/prove-wallet-ownership) |
+| [CIP-20](https://cips.cardano.org/cip/CIP-0020) | Transaction messages | [Transaction basics](/apis/txbuilder/basics) |
+| [CIP-25](https://cips.cardano.org/cip/CIP-0025) | NFT metadata | [Minting](/apis/txbuilder/minting) |
+| [CIP-30](https://cips.cardano.org/cip/CIP-0030) | dApp-wallet web bridge | [Browser wallet](/apis/wallets/browserwallet) |
+| [CIP-45](https://cips.cardano.org/cip/CIP-0045) | Decentralized WebRTC dApp-wallet communication | [React getting started](/react/getting-started) |
+| [CIP-57](https://cips.cardano.org/cip/CIP-0057) | Plutus contract blueprints | [Blueprints](/apis/utilities/blueprints) |
+| [CIP-68](https://cips.cardano.org/cip/CIP-0068) | Datum metadata standard for tokens | [NFTs](/nft) |
+| [CIP-95](https://cips.cardano.org/cip/CIP-0095) | Wallet bridge for Conway governance | [Governance](/apis/txbuilder/governance) |
+| [CIP-1694](https://cips.cardano.org/cip/CIP-1694) | On-chain governance (DReps, votes, proposals) | [Governance](/apis/txbuilder/governance) |
+
+## How widely is Mesh used?
+
+`@meshsdk/core` was downloaded 34,874 times from npm in the 30 days from 2 November to 1 December 2026, and 380,684 times in the year from 2 December 2025 to 1 December 2026 ([npm downloads API](https://api.npmjs.org/downloads/point/last-month/@meshsdk/core)). Download counts include automated installs such as CI runs.
+
+## How does Mesh compare with other Cardano SDKs?
+
+See [Mesh vs Lucid Evolution vs Blaze](/guides/mesh-vs-lucid-evolution-blaze) for the TypeScript SDKs, and [Mesh vs alternatives](/guides/mesh-vs-alternatives) for lower-level tools such as cardano-serialization-lib, Pallas and cardano-cli.
+
+## Where do I start?
+
+- [Build your first dApp with Next.js](/guides/nextjs)
+- [Transaction builder](/apis/txbuilder)
+- [Get test ADA and set up a testnet](/guides/testnet-setup)
+- [Cardano developer glossary](/resources/glossary)
+- [FAQ](/resources/faq)

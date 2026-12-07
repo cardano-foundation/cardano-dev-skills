@@ -20,27 +20,22 @@ The Swap contract enables peer-to-peer asset exchanges. You specify what you wan
 ### Install the Package
 
 ```bash
-npm install @meshsdk/contract @meshsdk/core
+npm install @meshsdk/contract @meshsdk/core @meshsdk/wallet
 ```
 
 ### Initialize the Contract
 
 ```typescript
 import { MeshSwapContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshSwapContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: wallet,
-  networkId: 0,
 });
 ```
 
@@ -97,21 +92,16 @@ contract.initiateSwap(toProvide: Asset[], toReceive: Asset[]): Promise<string>
 
 ```typescript
 import { MeshSwapContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder, Asset } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder, Asset } from "@meshsdk/core";
 
 // Initialize provider and contract
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshSwapContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: wallet,
-  networkId: 0,
 });
 
 // Define what you're offering (10 ADA)
@@ -166,21 +156,16 @@ contract.acceptSwap(swapUtxo: UTxO): Promise<string>
 
 ```typescript
 import { MeshSwapContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract (acceptor's wallet)
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshSwapContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: acceptorWallet,
-  networkId: 0,
 });
 
 // Get the swap UTxO from the initiation transaction
@@ -221,21 +206,16 @@ contract.cancelSwap(swapUtxo: UTxO): Promise<string>
 
 ```typescript
 import { MeshSwapContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder } from "@meshsdk/core";
+import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract (initiator's wallet)
 const provider = new BlockfrostProvider("<Your-API-Key>");
 
-const meshTxBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  submitter: provider,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
 const contract = new MeshSwapContract({
-  mesh: meshTxBuilder,
-  fetcher: provider,
+  builder,
   wallet: initiatorWallet,
-  networkId: 0,
 });
 
 // Get your swap UTxO
@@ -259,20 +239,19 @@ console.log("Swap cancelled. Transaction hash:", txHash);
 
 ```typescript
 import { MeshSwapContract } from "@meshsdk/contract";
-import { BlockfrostProvider, MeshTxBuilder, Asset } from "@meshsdk/core";
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BlockfrostProvider, TxBuilder, Asset } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 async function swapDemo() {
   const provider = new BlockfrostProvider("<Your-API-Key>");
+  const builder = new TxBuilder({ network: "preprod", provider }); // one builder for both parties
 
   // Party A wants to trade 10 ADA for an NFT
-  const partyAWallet = await MeshCardanoBrowserWallet.enable("eternl");
+  const partyAWallet = await BrowserWallet.enable("eternl");
 
   const contractA = new MeshSwapContract({
-    mesh: new MeshTxBuilder({ fetcher: provider, submitter: provider }),
-    fetcher: provider,
+    builder,
     wallet: partyAWallet,
-    networkId: 0,
   });
 
   // Step 1: Party A initiates swap
@@ -297,13 +276,11 @@ async function swapDemo() {
   await new Promise((r) => setTimeout(r, 60000));
 
   // Step 2: Party B accepts the swap
-  const partyBWallet = await MeshCardanoBrowserWallet.enable("nami");
+  const partyBWallet = await BrowserWallet.enable("lace");
 
   const contractB = new MeshSwapContract({
-    mesh: new MeshTxBuilder({ fetcher: provider, submitter: provider }),
-    fetcher: provider,
+    builder,
     wallet: partyBWallet,
-    networkId: 0,
   });
 
   const swapUtxo = await contractB.getUtxoByTxHash(initTxHash);
@@ -409,6 +386,6 @@ const lovelace = "lovelace";
 
 - [Source Code on GitHub](https://github.com/MeshJS/mesh/tree/main/packages/mesh-contract/src/swap)
 - [Successful Swap Example](https://preprod.cardanoscan.io/transaction/e266fc6b0b2481988f9742a28b914dabf7da5403a3893d5ba4b05530d2519f3a)
-- [Escrow Contract](/docs/smart-contracts/escrow) - For private two-party agreements
-- [MeshTxBuilder Documentation](/apis/transaction)
-- [Wallet Integration Guide](/wallets)
+- [Escrow Contract](/smart-contracts/escrow) - For private two-party agreements
+- [TxBuilder Documentation](/apis/txbuilder)
+- [Wallet Integration Guide](/apis/wallets)

@@ -1,33 +1,35 @@
 ---
 title: "Browser Wallet (CIP-30)"
-description: "Connect to CIP-30 compatible browser wallets like Eternl, Nami, Lace, and Flint."
+description: "Connect to CIP-30 compatible browser wallets like Eternl, Lace, Vespr, Typhon, and Yoroi."
 ---
 
 import Link from "fumadocs-core/link";
 
 ## Overview
 
-`MeshCardanoBrowserWallet` enables your dApp to connect with users' browser extension wallets following the [CIP-30](https://cips.cardano.org/cip/CIP-30) standard. This provides a consistent interface for wallet discovery, connection, transaction signing, and data queries across all compatible wallets.
+`BrowserWallet` enables your dApp to connect with users' browser extension wallets following the [CIP-30](https://cips.cardano.org/cip/CIP-30) standard. This provides a consistent interface for wallet discovery, connection, transaction signing, and data queries across all compatible wallets.
 
-**Supported wallets include:** Eternl, Nami, Lace, Flint, Typhon, GeroWallet, and any CIP-30 compliant wallet.
+**Supported wallets include:** Eternl, Lace, Vespr, Typhon, Yoroi, GeroWallet, and any CIP-30 compliant wallet.
 
 ## Quick Start
 
 ```tsx
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
+import { BrowserWallet } from "@meshsdk/wallet";
 
 // 1. Get installed wallets on user's device
-const wallets = MeshCardanoBrowserWallet.getInstalledWallets();
+const wallets = BrowserWallet.getInstalledWallets();
 
 // 2. Connect to a wallet
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
+const wallet = await BrowserWallet.enable("eternl");
 
 // 3. Get wallet balance
-const balance = await wallet.getBalanceMesh();
+const balance = await wallet.getBalance();
 
 // 4. Get wallet address
-const address = await wallet.getChangeAddressBech32();
+const address = await wallet.getChangeAddress();
 ```
+
+`@meshsdk/core` re-exports everything in `@meshsdk/wallet`, so `import { BrowserWallet } from "@meshsdk/core"` works too.
 
 ## Wallet Discovery
 
@@ -36,7 +38,7 @@ const address = await wallet.getChangeAddressBech32();
 Retrieve all CIP-30 compatible wallets installed on the user's device.
 
 ```tsx
-const wallets = MeshCardanoBrowserWallet.getInstalledWallets();
+const wallets = BrowserWallet.getInstalledWallets();
 ```
 
 **Returns:**
@@ -50,10 +52,10 @@ const wallets = MeshCardanoBrowserWallet.getInstalledWallets();
     version: "0.1.0"
   },
   {
-    id: "nami",
-    name: "Nami",
+    id: "lace",
+    name: "Lace",
     icon: "data:image/png;base64,...",
-    version: "3.0.0"
+    version: "1.0.0"
   }
 ]
 ```
@@ -65,6 +67,12 @@ const wallets = MeshCardanoBrowserWallet.getInstalledWallets();
 | `icon` | `string` | Base64-encoded wallet icon for UI display |
 | `version` | `string` | Wallet extension version |
 
+`BrowserWallet.getAvailableWallets()` is the async variant: it returns the same list as a promise, and takes an optional `injectFn` that runs before the wallets are read, for wallets injected later.
+
+```tsx
+const wallets = await BrowserWallet.getAvailableWallets();
+```
+
 ## Connection
 
 ### enable
@@ -72,14 +80,14 @@ const wallets = MeshCardanoBrowserWallet.getInstalledWallets();
 Connect to a specific wallet. This prompts the user to grant permission.
 
 ```tsx
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
+const wallet = await BrowserWallet.enable("eternl");
 ```
 
 **With CIP extensions:**
 
 ```tsx
 // Enable CIP-95 (governance) support
-const wallet = await MeshCardanoBrowserWallet.enable("eternl", [{ cip: 95 }]);
+const wallet = await BrowserWallet.enable("eternl", [{ cip: 95 }]);
 ```
 
 | Parameter | Type | Required | Description |
@@ -100,55 +108,55 @@ const networkId = await wallet.getNetworkId();
 
 ---
 
-### getChangeAddressBech32
+### getChangeAddress
 
-Get the address where transaction change should be sent.
+Get the address where transaction change should be sent, in bech32.
 
 ```tsx
-const changeAddress = await wallet.getChangeAddressBech32();
+const changeAddress = await wallet.getChangeAddress();
 // "addr_test1qz..."
 ```
 
 ---
 
-### getUsedAddressesBech32
+### getUsedAddresses
 
 Get all addresses that have received funds.
 
 ```tsx
-const usedAddresses = await wallet.getUsedAddressesBech32();
+const usedAddresses = await wallet.getUsedAddresses();
 // ["addr_test1qz...", "addr_test1qr..."]
 ```
 
 ---
 
-### getUnusedAddressesBech32
+### getUnusedAddresses
 
 Get addresses that have never received funds.
 
 ```tsx
-const unusedAddresses = await wallet.getUnusedAddressesBech32();
+const unusedAddresses = await wallet.getUnusedAddresses();
 ```
 
 ---
 
-### getRewardAddressesBech32
+### getRewardAddresses
 
 Get stake addresses associated with the wallet.
 
 ```tsx
-const stakeAddresses = await wallet.getRewardAddressesBech32();
+const stakeAddresses = await wallet.getRewardAddresses();
 // ["stake_test1uz..."]
 ```
 
 ## Balance & Assets
 
-### getBalanceMesh
+### getBalance
 
 Get the complete balance including ADA and all native assets.
 
 ```tsx
-const balance = await wallet.getBalanceMesh();
+const balance = await wallet.getBalance();
 ```
 
 **Returns:**
@@ -160,14 +168,25 @@ const balance = await wallet.getBalanceMesh();
 ]
 ```
 
+---
+
+### getLovelace and getAssets
+
+```tsx
+const lovelace = await wallet.getLovelace(); // "796105407"
+const assets = await wallet.getAssets(); // every asset except lovelace
+const policyIds = await wallet.getPolicyIds();
+const policyAssets = await wallet.getPolicyIdAssets("<policy-id>");
+```
+
 ## UTXOs & Collateral
 
-### getUtxosMesh
+### getUtxos
 
 Get all unspent transaction outputs controlled by the wallet.
 
 ```tsx
-const utxos = await wallet.getUtxosMesh();
+const utxos = await wallet.getUtxos();
 ```
 
 **Returns:**
@@ -192,46 +211,50 @@ const utxos = await wallet.getUtxosMesh();
 
 ---
 
-### getCollateralMesh
+### getCollateral
 
 Get UTXOs suitable for use as collateral in Plutus script transactions.
 
 ```tsx
-const collateral = await wallet.getCollateralMesh();
+const collateral = await wallet.getCollateral();
 ```
 
 Collateral UTXOs must contain only ADA (no native assets) and meet minimum value requirements.
+
+---
+
+### Raw CIP-30 Formats
+
+The methods above return Mesh formats: bech32 addresses, `UTxO` objects and `Asset` arrays. For the raw CIP-30 responses, hex addresses and CBOR, call the wallet's CIP-30 API on `wallet.walletInstance`:
+
+```tsx
+const utxosCbor = await wallet.walletInstance.getUtxos(); // CBOR hex strings
+const balanceCbor = await wallet.walletInstance.getBalance(); // CBOR hex
+const changeAddressHex = await wallet.walletInstance.getChangeAddress(); // hex
+```
 
 ## Transaction Operations
 
 ### signTx
 
-Sign a transaction with the wallet's private keys. Returns a witness set in CBOR hex format.
+Sign a transaction with the wallet's private keys. Returns the full signed transaction in CBOR hex, with the wallet's witnesses merged.
 
 ```tsx
 // Single signature
-const witnessSet = await wallet.signTx(unsignedTx, false);
+const signedTx = await wallet.signTx(unsignedTx);
 
 // Partial signing (for multi-sig transactions)
-const witnessSet = await wallet.signTx(unsignedTx, true);
+const signedTx = await wallet.signTx(unsignedTx, true);
+
+// Return only the witness set instead of the full transaction
+const witnessSet = await wallet.signTx(unsignedTx, true, false);
 ```
 
 | Parameter | Type | Required | Description |
 |-----------|------|----------|-------------|
-| `tx` | `string` | Yes | Unsigned transaction CBOR hex |
-| `partialSign` | `boolean` | Yes | Set `true` for multi-signature transactions |
-
----
-
-### signTxReturnFullTx
-
-Sign a transaction and return the full signed transaction with witnesses merged.
-
-```tsx
-const signedTx = await wallet.signTxReturnFullTx(unsignedTx, false);
-```
-
-This is useful when you need the complete transaction CBOR rather than just the witness set.
+| `unsignedTx` | `string` | Yes | Unsigned transaction CBOR hex |
+| `partialSign` | `boolean` | No | Set `true` for multi-signature transactions (default `false`) |
+| `returnFullTx` | `boolean` | No | `false` returns only the witness set (default `true`) |
 
 ---
 
@@ -248,11 +271,11 @@ const txHash = await wallet.submitTx(signedTx);
 
 ### signData
 
-Sign arbitrary data using CIP-8 message signing. Useful for authentication and proof of wallet ownership.
+Sign arbitrary data using CIP-8 message signing. Useful for authentication and proof of wallet ownership. The payload comes first; the address is optional, and the wallet's first used address is used when it is left out.
 
 ```tsx
-const address = await wallet.getChangeAddressBech32();
-const signature = await wallet.signData(address, "Hello, Mesh!");
+const address = await wallet.getChangeAddress();
+const signature = await wallet.signData("Hello, Mesh!", address);
 ```
 
 **Returns:**
@@ -264,53 +287,49 @@ const signature = await wallet.signData(address, "Hello, Mesh!");
 }
 ```
 
+**Payload encoding:** an even-length string of hex digits is signed as the bytes it encodes; any other string is signed as its UTF-8 bytes. `checkSignature` reads its `data` the same way, so pass it the exact string you signed. `generateNonce` returns even-length hex, so nonces work. Avoid odd-length hex strings such as `"abc"`: `BrowserWallet` signs them as text, but `checkSignature` reads them as hex, and verification fails. To send a hex payload to the wallet unchanged, pass `false` as the third argument: `signData(payload, address, false)`.
+
 See <Link href="/guides/prove-wallet-ownership">Prove Wallet Ownership</Link> to verify signatures server-side.
 
 ## Complete Example
 
 ```tsx
-import { MeshCardanoBrowserWallet } from "@meshsdk/wallet";
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
+import { BrowserWallet } from "@meshsdk/wallet";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 
 // Setup provider
 const provider = new BlockfrostProvider("<YOUR_API_KEY>");
 
 // Check installed wallets
-const installedWallets = MeshCardanoBrowserWallet.getInstalledWallets();
+const installedWallets = BrowserWallet.getInstalledWallets();
 console.log("Installed wallets:", installedWallets.map(w => w.name));
 
 // Connect to wallet
-const wallet = await MeshCardanoBrowserWallet.enable("eternl");
+const wallet = await BrowserWallet.enable("eternl");
 
 // Check connection
 const networkId = await wallet.getNetworkId();
 console.log("Connected to:", networkId === 0 ? "Testnet" : "Mainnet");
 
 // Get wallet info
-const address = await wallet.getChangeAddressBech32();
-const balance = await wallet.getBalanceMesh();
+const address = await wallet.getChangeAddress();
+const balance = await wallet.getBalance();
 const lovelace = balance.find(a => a.unit === 'lovelace')?.quantity || '0';
 console.log(`Address: ${address}`);
 console.log(`Balance: ${Number(lovelace) / 1_000_000} ADA`);
 
 // Build and send transaction
-const txBuilder = new MeshTxBuilder({
-  fetcher: provider,
-  verbose: true,
-});
+const builder = new TxBuilder({ network: "preprod", provider });
 
-const utxos = await wallet.getUtxosMesh();
+const built = await builder.build(
+  output({ address: "addr_test1qz...", value: { lovelace: 5_000_000n } }),
+  { payer: wallet }, // its UTxOs and change address are read
+);
 
-const unsignedTx = await txBuilder
-  .txOut("addr_test1qz...", [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(address)
-  .selectUtxosFrom(utxos)
-  .complete();
+await built.sign(); // the wallet signs
+await built.submit({ submitter: wallet }); // the wallet submits
 
-const signedTx = await wallet.signTxReturnFullTx(unsignedTx, false);
-const txHash = await wallet.submitTx(signedTx);
-
-console.log(`Transaction submitted: ${txHash}`);
+console.log(`Transaction submitted: ${built.txHash}`);
 ```
 
 ## React Integration
@@ -339,26 +358,25 @@ See <Link href="/react/getting-started">React Getting Started</Link> for full in
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `getInstalledWallets()` | `Wallet[]` | Static - Get installed wallets |
-| `enable(walletName, extensions?)` | `Promise<MeshCardanoBrowserWallet>` | Static - Connect to wallet |
+| `getAvailableWallets({ injectFn? })` | `Promise<Wallet[]>` | Static - Get installed wallets, async |
+| `enable(walletName, extensions?)` | `Promise<BrowserWallet>` | Static - Connect to wallet |
 | `getNetworkId()` | `Promise<number>` | Network ID (0=testnet, 1=mainnet) |
-| `getUtxos()` | `Promise<string[]>` | UTXOs in CBOR hex format |
-| `getUtxosMesh()` | `Promise<UTxO[]>` | UTXOs in Mesh format |
-| `getCollateral()` | `Promise<string[]>` | Collateral UTXOs in CBOR hex format |
-| `getCollateralMesh()` | `Promise<UTxO[]>` | Collateral UTXOs in Mesh format |
-| `getBalance()` | `Promise<string>` | Balance in CBOR hex format |
-| `getBalanceMesh()` | `Promise<Asset[]>` | Balance as Asset array |
-| `getUsedAddresses()` | `Promise<string[]>` | Used addresses in hex format |
-| `getUsedAddressesBech32()` | `Promise<string[]>` | Used addresses in Bech32 |
-| `getUnusedAddresses()` | `Promise<string[]>` | Unused addresses in hex format |
-| `getUnusedAddressesBech32()` | `Promise<string[]>` | Unused addresses in Bech32 |
-| `getChangeAddress()` | `Promise<string>` | Change address in hex format |
-| `getChangeAddressBech32()` | `Promise<string>` | Change address in Bech32 |
-| `getRewardAddresses()` | `Promise<string[]>` | Reward addresses in hex format |
-| `getRewardAddressesBech32()` | `Promise<string[]>` | Reward addresses in Bech32 |
-| `signTx(tx, partialSign)` | `Promise<string>` | Sign transaction, return witness set |
-| `signTxReturnFullTx(tx, partialSign)` | `Promise<string>` | Sign and return full transaction |
-| `signData(address, data)` | `Promise<DataSignature>` | Sign arbitrary data |
+| `getUtxos()` | `Promise<UTxO[]>` | UTXOs in Mesh format |
+| `getCollateral()` | `Promise<UTxO[]>` | Collateral UTXOs in Mesh format |
+| `getBalance()` | `Promise<Asset[]>` | Balance as Asset array |
+| `getLovelace()` | `Promise<string>` | Lovelace balance |
+| `getAssets()` | `Promise<AssetExtended[]>` | Assets other than lovelace |
+| `getUsedAddresses()` | `Promise<string[]>` | Used addresses in bech32 |
+| `getUnusedAddresses()` | `Promise<string[]>` | Unused addresses in bech32 |
+| `getChangeAddress()` | `Promise<string>` | Change address in bech32 |
+| `getRewardAddresses()` | `Promise<string[]>` | Reward addresses in bech32 |
+| `getExtensions()` | `Promise<number[]>` | CIPs the wallet supports |
+| `getDRep()` | `Promise<object \| undefined>` | The wallet's DRep key and id (CIP-95) |
+| `signTx(tx, partialSign?, returnFullTx?)` | `Promise<string>` | Sign; the full transaction by default |
+| `signTxs(txs, partialSign?)` | `Promise<string[]>` | Sign several transactions (experimental) |
+| `signData(payload, address?)` | `Promise<DataSignature>` | Sign arbitrary data |
 | `submitTx(tx)` | `Promise<string>` | Submit transaction |
+| `walletInstance` | `WalletInstance` | The wallet's raw CIP-30 API |
 
 ## Troubleshooting
 
@@ -372,7 +390,7 @@ The user declined the connection or signing prompt. Handle this gracefully:
 
 ```tsx
 try {
-  const wallet = await MeshCardanoBrowserWallet.enable("eternl");
+  const wallet = await BrowserWallet.enable("eternl");
 } catch (error) {
   if (error.message.includes("rejected")) {
     console.log("User declined connection");
@@ -384,9 +402,9 @@ try {
 The wallet is locked or no account is selected. Prompt the user to unlock their wallet.
 
 ### Transaction signing fails
-- Ensure UTXOs are up to date (call `getUtxosMesh()` before building)
+- Ensure UTXOs are up to date: build right before signing, as `payer: wallet` reads the wallet's UTXOs at each build
 - Verify the transaction has sufficient funds for outputs + fees
-- For Plutus transactions, ensure collateral is set
+- For Plutus transactions, the builder adds collateral from the wallet's UTXOs
 
 ### Multi-signature transaction issues
 - Set `partialSign: true` when calling `signTx()`

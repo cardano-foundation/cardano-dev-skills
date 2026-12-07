@@ -1,0 +1,77 @@
+---
+title: "Cardano Developer Glossary"
+description: "Short definitions of Cardano developer terms such as UTxO, eUTxO, lovelace, datum, redeemer, collateral, policy ID, CIP-30, CIP-68 and DRep, with Mesh links."
+---
+
+This glossary defines the Cardano terms you meet when building with Mesh, in one or two sentences each. Every entry links to the Mesh docs page where the concept is used in code.
+
+## UTxO
+
+A UTxO (unspent transaction output) is an output of a past transaction that has not been spent yet: an amount of ada and tokens locked at an address. A transaction spends whole UTxOs as inputs and creates new ones as outputs, and your balance is the sum of the UTxOs you control. See [UTxO model](/resources/challenges/utxo-model) and [Inputs and UTxOs](/apis/txbuilder/utxos).
+
+## eUTxO
+
+The extended UTxO (eUTxO) model is Cardano's version of the UTxO model, in which an output can also carry a datum and be locked by a script that validates how it is spent. It lets smart contracts run with results that depend only on the transaction itself. See [UTxO model](/resources/challenges/utxo-model#extended-utxo-eutxo).
+
+## Lovelace
+
+Lovelace is the smallest unit of ada: 1 ada equals 1,000,000 lovelace. Mesh amounts are given in lovelace as `bigint`, for example `{ lovelace: 5_000_000n }` for 5 ada. See [Transaction basics](/apis/txbuilder/basics).
+
+## Datum
+
+A datum is data stored with an output so that the script locking that output can read it when the output is spent. It typically holds contract state, such as an owner or a deadline. See [Lock assets at a script](/apis/txbuilder/smart-contracts#lock-assets-at-a-script).
+
+## Inline datum
+
+An inline datum is a datum stored in full inside the output, instead of only its hash. A spender then does not need to supply the datum, and Mesh's `TxBuilder` reads it from the output. See [Lock assets at a script](/apis/txbuilder/smart-contracts#lock-assets-at-a-script).
+
+## Redeemer
+
+A redeemer is the data you give a script when you spend, mint or withdraw with it, such as the action a user wants to take. The script uses the redeemer, the datum and the transaction to decide whether to allow it. See [Spend from a script](/apis/txbuilder/smart-contracts#spend-from-a-script).
+
+## Collateral
+
+Collateral is ada in a transaction that the network takes if a Plutus script in that transaction fails validation on chain. Mesh's `TxBuilder` picks collateral from the payer's UTxOs for you. See [Choose the collateral](/apis/txbuilder/utxos#choose-the-collateral).
+
+## Policy ID
+
+A policy ID is the hash of the minting policy script that controls a token; every token minted under that script shares it. Together with the asset name it identifies a token, written as one hex string called the unit. See [Minting](/apis/txbuilder/minting).
+
+## Asset name
+
+An asset name distinguishes tokens under the same policy ID, and is up to 32 bytes, usually given in hex. In Mesh you convert a readable name with `stringToHex("MeshToken")`. See [Mint with a native script](/apis/txbuilder/minting#mint-with-a-native-script).
+
+## Native script
+
+A native script is a simple script made of signature and time conditions, such as "signed by this key" or "before this slot", that needs no Plutus execution. It is commonly used as a minting policy or a multisig address. See [Mint with a native script](/apis/txbuilder/minting#mint-with-a-native-script) and [Spend from a native script](/apis/txbuilder/smart-contracts#spend-from-a-native-script).
+
+## Plutus script
+
+A Plutus script is a smart contract compiled to Untyped Plutus Core that runs on chain to validate spending, minting, withdrawals, certificates or votes. You can write one in languages such as [Aiken](/aiken), then use it from Mesh. See [Smart contract transactions](/apis/txbuilder/smart-contracts).
+
+## Reference script
+
+A reference script is a script stored in an output on chain, so later transactions can point to it instead of including its code. This makes those transactions smaller and cheaper. See [Deploy and use a reference script](/apis/txbuilder/smart-contracts#deploy-and-use-a-reference-script).
+
+## CIP-30
+
+[CIP-30](https://cips.cardano.org/cip/CIP-0030) is the standard API that Cardano browser wallets inject into web pages so dApps can read addresses and UTxOs and ask the user to sign. Mesh's browser wallet and React components work with any CIP-30 wallet. See [Browser wallet](/apis/wallets/browserwallet).
+
+## CIP-68
+
+[CIP-68](https://cips.cardano.org/cip/CIP-0068) is a token metadata standard that keeps metadata in the datum of a reference token, so it can be updated and read by scripts. It pairs each user token with a reference NFT under the same policy. See [NFTs](/nft) and [Minting](/apis/txbuilder/minting).
+
+## Stake address
+
+A stake address (also called a reward address) holds staking rewards and controls delegation; it starts with `stake1` on mainnet and `stake_test1` on test networks. You register it, delegate it to a pool or DRep, and withdraw rewards from it. See [Staking](/apis/txbuilder/staking).
+
+## DRep
+
+A DRep (delegated representative) votes on Cardano governance actions on behalf of the ada holders who delegate their voting power to it. DReps register with a deposit and have ids starting with `drep1`. See [Manage a DRep](/apis/txbuilder/governance#manage-a-drep).
+
+## Related
+
+- [What is Mesh?](/about/what-is-mesh)
+- [Get test ADA and set up a testnet](/guides/testnet-setup)
+- [Data formats](/apis/data/overview) - how datums and redeemers are written in Mesh
+- [FAQ](/resources/faq)

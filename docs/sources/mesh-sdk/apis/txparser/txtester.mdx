@@ -1,6 +1,6 @@
 ---
 title: "Transaction Unit Testing"
-description: "Test and validate Cardano transactions with a fluent testing API."
+description: "Unit test Cardano transactions with Mesh TxTester: assert on inputs, outputs, mints, validity ranges and required signers of a parsed transaction."
 ---
 
 import Link from "fumadocs-core/link";
@@ -20,11 +20,11 @@ import Link from "fumadocs-core/link";
 
 ```tsx
 import { BlockfrostProvider, TxParser, MeshValue } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 // Initialize and parse
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 const txHex = "84a400818258...";
@@ -339,10 +339,10 @@ Verify outputs at specific addresses:
 
 ```tsx
 import { BlockfrostProvider, TxParser, MeshValue } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 await txParser.parse(txHex, utxos);
@@ -375,10 +375,10 @@ Verify token minting behavior:
 
 ```tsx
 import { BlockfrostProvider, TxParser } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 await txParser.parse(txHex, utxos);
@@ -406,10 +406,10 @@ Verify token burning:
 
 ```tsx
 import { BlockfrostProvider, TxParser } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 await txParser.parse(txHex, utxos);
@@ -432,10 +432,10 @@ Verify transaction time bounds:
 
 ```tsx
 import { BlockfrostProvider, TxParser } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 await txParser.parse(txHex, utxos);
@@ -460,10 +460,10 @@ Verify required signatures:
 
 ```tsx
 import { BlockfrostProvider, TxParser, deserializeAddress } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 await txParser.parse(txHex, utxos);
@@ -492,10 +492,10 @@ Verify input consumption:
 
 ```tsx
 import { BlockfrostProvider, TxParser, MeshValue } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 await txParser.parse(txHex, utxos);
@@ -536,10 +536,10 @@ Verify inline datum in outputs:
 
 ```tsx
 import { BlockfrostProvider, TxParser } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 
 await txParser.parse(txHex, utxos);
@@ -568,10 +568,10 @@ import {
   MeshValue,
   deserializeAddress
 } from "@meshsdk/core";
-import { CSLSerializer } from "@meshsdk/core-csl";
+import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 const provider = new BlockfrostProvider("<YOUR_API_KEY>");
-const serializer = new CSLSerializer();
+const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, provider);
 
 // Test a swap transaction

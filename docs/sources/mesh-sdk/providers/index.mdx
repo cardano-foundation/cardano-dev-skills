@@ -1,6 +1,6 @@
 ---
 title: "Blockchain Providers"
-description: "Connect to Cardano with Blockfrost, Koios, Nexus, Ogmios, UTxO RPC, and Bitcoin with Blockstream. Unified provider interface for data fetching and transaction submission."
+description: "Mesh providers fetch chain data and submit transactions: Blockfrost, Koios, Maestro, Nexus, Ogmios, UTxO RPC and Yaci for Cardano, Blockstream for Bitcoin."
 icon: CloudIcon
 ---
 
@@ -12,9 +12,9 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
-Providers are the bridge between your application and the blockchain. They handle data fetching, transaction submission, and blockchain queries so you can focus on building your application.
+A Mesh provider is the object that connects your application to a blockchain: it fetches UTxOs and protocol parameters, evaluates scripts and submits transactions. Every Cardano provider implements the same interfaces, so you can swap Blockfrost for Koios, Maestro or your own node without changing transaction code.
 
-## Overview
+## Which provider should I use?
 
 MeshJS supports multiple blockchain data providers, each with different strengths:
 
@@ -24,6 +24,7 @@ MeshJS supports multiple blockchain data providers, each with different strength
 |----------|----------|--------------|
 | [Blockfrost](/providers/blockfrost) | Production apps | 100+ APIs, reliable infrastructure |
 | [Koios](/providers/koios) | Open-source projects | Free tier, distributed architecture |
+| [Maestro](/providers/maestro) | Hosted API | Submit, turbo submit and script evaluation |
 | [Nexus](/providers/nexus) | Hosted or self-hosted Cardano API | REST queries, submit, and script evaluation |
 | [UTxORPC](/providers/utxorpc) | High performance | gRPC protocol, minimal overhead |
 | [Ogmios](/providers/ogmios) | Self-hosted nodes | WebSocket API, local deployment |
@@ -40,7 +41,7 @@ MeshJS supports multiple blockchain data providers, each with different strength
 | [Blockstream](/providers/bitcoin-blockstream) | Development & prototyping | No API key, free public Esplora API |
 | [Blockstream Enterprise](/providers/bitcoin-blockstream-enterprise) | Production applications | OAuth API keys, authenticated Esplora hosts |
 
-## Quick Start
+## How do I set up a provider?
 
 Install MeshJS and choose a provider:
 
@@ -100,7 +101,7 @@ interface IEvaluator {
 ## Choosing a Provider
 
 **For production applications:**
-- Use [Blockfrost](/providers/blockfrost) or [Nexus](/providers/nexus) for reliable, managed infrastructure
+- Use [Blockfrost](/providers/blockfrost), [Maestro](/providers/maestro) or [Nexus](/providers/nexus) for managed infrastructure
 - Consider [UTxORPC](/providers/utxorpc) if you need maximum performance
 
 **For development and testing:**
@@ -133,6 +134,6 @@ interface IEvaluator {
 
 ## Related Resources
 
-- [Transaction Builder](/transaction/basics) - Build transactions using provider data
-- [Wallets](/wallets) - Connect wallets and sign transactions
+- [Transaction Builder](/apis/txbuilder/basics) - Build transactions using provider data
+- [Wallets](/apis/wallets) - Connect wallets and sign transactions
 - [Smart Contracts](/smart-contracts) - Deploy and interact with Plutus scripts

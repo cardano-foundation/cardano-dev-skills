@@ -4,7 +4,7 @@
     "cov@5": 0.126437,
     "file@10": 0.293103,
     "file@5": 0.189655,
-    "mrr": 0.138008,
+    "mrr": 0.137578,
     "n": 58,
     "sec@10": 0.155172,
     "sec@5": 0.086207
@@ -15,7 +15,7 @@
       "cov@5": 0.230769,
       "file@10": 0.307692,
       "file@5": 0.307692,
-      "mrr": 0.240258,
+      "mrr": 0.240237,
       "n": 13,
       "sec@10": 0.307692,
       "sec@5": 0.230769
@@ -35,7 +35,7 @@
       "cov@5": 0.076923,
       "file@10": 0.307692,
       "file@5": 0.230769,
-      "mrr": 0.098715,
+      "mrr": 0.098093,
       "n": 13,
       "sec@10": 0.076923,
       "sec@5": 0.076923
@@ -45,7 +45,7 @@
       "cov@5": 0.125,
       "file@10": 0.333333,
       "file@5": 0.083333,
-      "mrr": 0.068384,
+      "mrr": 0.068216,
       "n": 12,
       "sec@10": 0.166667,
       "sec@5": 0.083333
@@ -55,7 +55,7 @@
       "cov@5": 0.208333,
       "file@10": 0.5,
       "file@5": 0.0,
-      "mrr": 0.316964,
+      "mrr": 0.313492,
       "n": 4,
       "sec@10": 0.25,
       "sec@5": 0.0
@@ -65,7 +65,7 @@
       "cov@5": 0.0,
       "file@10": 0.0,
       "file@5": 0.0,
-      "mrr": 0.028346,
+      "mrr": 0.028233,
       "n": 6,
       "sec@10": 0.0,
       "sec@5": 0.0
@@ -77,7 +77,7 @@
       "cov@5": 0.025,
       "file@10": 0.35,
       "file@5": 0.1,
-      "mrr": 0.076996,
+      "mrr": 0.076112,
       "n": 20,
       "sec@10": 0.15,
       "sec@5": 0.0
@@ -87,7 +87,7 @@
       "cov@5": 0.179825,
       "file@10": 0.263158,
       "file@5": 0.236842,
-      "mrr": 0.17012,
+      "mrr": 0.169929,
       "n": 38,
       "sec@10": 0.157895,
       "sec@5": 0.131579
@@ -120,7 +120,7 @@
         "cov@5": 0.0,
         "file@10": 0.666667,
         "file@5": 0.333333,
-        "mrr": 0.032695,
+        "mrr": 0.031433,
         "n": 3,
         "sec@10": 0.0,
         "sec@5": 0.0
@@ -140,7 +140,7 @@
         "cov@5": 0.166667,
         "file@10": 0.666667,
         "file@5": 0.0,
-        "mrr": 0.255952,
+        "mrr": 0.251323,
         "n": 3,
         "sec@10": 0.333333,
         "sec@5": 0.0
@@ -162,7 +162,7 @@
         "cov@5": 0.375,
         "file@10": 0.375,
         "file@5": 0.375,
-        "mrr": 0.335952,
+        "mrr": 0.335918,
         "n": 8,
         "sec@10": 0.375,
         "sec@5": 0.375
@@ -182,7 +182,7 @@
         "cov@5": 0.1,
         "file@10": 0.2,
         "file@5": 0.2,
-        "mrr": 0.118521,
+        "mrr": 0.118091,
         "n": 10,
         "sec@10": 0.1,
         "sec@5": 0.1
@@ -192,7 +192,7 @@
         "cov@5": 0.25,
         "file@10": 0.333333,
         "file@5": 0.166667,
-        "mrr": 0.104677,
+        "mrr": 0.10434,
         "n": 6,
         "sec@10": 0.166667,
         "sec@5": 0.166667
@@ -212,7 +212,7 @@
         "cov@5": 0.0,
         "file@10": 0.0,
         "file@5": 0.0,
-        "mrr": 0.027955,
+        "mrr": 0.027819,
         "n": 5,
         "sec@10": 0.0,
         "sec@5": 0.0
@@ -220,9 +220,9 @@
     }
   },
   "identity": {
-    "corpus_id": "fccc396b7a1e64e2f81972bedbb9f987d728025df8fe9a5a3c951321e80553f1",
+    "corpus_id": "72ba7b88a2779a9fbf831b90f069f0479f92980703d70c30c6c75decfc86d5ff",
     "corpus_mismatch_allowed": false,
-    "frozen_corpus_id": "fccc396b7a1e64e2f81972bedbb9f987d728025df8fe9a5a3c951321e80553f1",
+    "frozen_corpus_id": "72ba7b88a2779a9fbf831b90f069f0479f92980703d70c30c6c75decfc86d5ff",
     "labels_sha256": "e07a4cdb440b2e4a85049a25a7b9eee00200b86ad186499c9c4f81cbbd1c6a0e",
     "questions_sha256": "55895fc28b405838853182f30d9c6d32073fe264e1da8e76b11ed90c8fc355c3",
     "scorer_version": "kb-eval-scorer/1"
@@ -861,7 +861,7 @@
         "cov@5": 0.0,
         "file@10": 1.0,
         "file@5": 0.0,
-        "mrr": 0.125,
+        "mrr": 0.1111111111111111,
         "sec@10": 1.0,
         "sec@5": 0.0
       },
@@ -893,6 +893,12 @@
           "start_line": 2419
         },
         {
+          "end_line": 363,
+          "path": "docs/sources/cardano-init/contributing/adding-a-tool.md",
+          "score": 0.5263,
+          "start_line": 277
+        },
+        {
           "end_line": 91,
           "path": "docs/sources/cardano-node-wiki/Cardano-Haskell-Node-Capabilities.md",
           "score": 0.5263,
@@ -921,12 +927,6 @@
           "path": "docs/sources/hydra/docs/how-to/incremental-decommit.md",
           "score": 0.5263,
           "start_line": 5
-        },
-        {
-          "end_line": 39,
-          "path": "docs/sources/cips/CIP-0137/README.md",
-          "score": 0.5263,
-          "start_line": 30
         }
       ]
     },
@@ -938,7 +938,7 @@
         "cov@5": 0.0,
         "file@10": 0.0,
         "file@5": 0.0,
-        "mrr": 0.045454545454545456,
+        "mrr": 0.041666666666666664,
         "sec@10": 0.0,
         "sec@5": 0.0
       },
@@ -950,6 +950,12 @@
           "path": "docs/sources/scalus/docs/superpowers/specs/2026-11-02-emulator-ledger-rules-design.md",
           "score": 0.4,
           "start_line": 1344
+        },
+        {
+          "end_line": 363,
+          "path": "docs/sources/cardano-init/contributing/adding-a-tool.md",
+          "score": 0.4,
+          "start_line": 277
         },
         {
           "end_line": 73,
@@ -968,6 +974,12 @@
           "path": "docs/sources/scalus/docs/superpowers/specs/2026-11-02-emulator-ledger-rules-design.md",
           "score": 0.35,
           "start_line": 993
+        },
+        {
+          "end_line": 101,
+          "path": "docs/sources/cardano-init/contributing/adding-a-tool.md",
+          "score": 0.35,
+          "start_line": 12
         },
         {
           "end_line": 456,
@@ -992,18 +1004,6 @@
           "path": "docs/sources/ouroboros-leios/leios-design/README.md",
           "score": 0.35,
           "start_line": 1135
-        },
-        {
-          "end_line": 67,
-          "path": "docs/sources/yaci-devkit/known-issues.mdx",
-          "score": 0.35,
-          "start_line": 57
-        },
-        {
-          "end_line": 789,
-          "path": "docs/sources/mithril/website/versioned_docs/version-maintained/manual/develop/nodes/mithril-aggregator.md",
-          "score": 0.3,
-          "start_line": 538
         }
       ]
     },
@@ -1888,6 +1888,12 @@
           "start_line": 1344
         },
         {
+          "end_line": 363,
+          "path": "docs/sources/cardano-init/contributing/adding-a-tool.md",
+          "score": 0.625,
+          "start_line": 277
+        },
+        {
           "end_line": 217,
           "path": "docs/sources/developer-portal/operators/monitoring/new-tracing-system/cardano-tracer.md",
           "score": 0.5625,
@@ -1918,16 +1924,10 @@
           "start_line": 1
         },
         {
-          "end_line": 13,
-          "path": "docs/sources/developer-portal/developers/curriculum/production/network-protocol.md",
+          "end_line": 177,
+          "path": "docs/sources/cardano-init/contributing/adding-a-tool.md",
           "score": 0.5625,
-          "start_line": 1
-        },
-        {
-          "end_line": 28,
-          "path": "docs/sources/dolos/content/architecture/serving-layer.mdx",
-          "score": 0.5625,
-          "start_line": 17
+          "start_line": 134
         }
       ]
     },
@@ -2478,7 +2478,7 @@
         "cov@5": 0.0,
         "file@10": 0.0,
         "file@5": 0.0,
-        "mrr": 0.041666666666666664,
+        "mrr": 0.04,
         "sec@10": 0.0,
         "sec@5": 0.0
       },
@@ -2786,7 +2786,7 @@
         "cov@5": 0.0,
         "file@10": 0.0,
         "file@5": 0.0,
-        "mrr": 0.05263157894736842,
+        "mrr": 0.05,
         "sec@10": 0.0,
         "sec@5": 0.0
       },
@@ -2818,6 +2818,12 @@
           "start_line": 200
         },
         {
+          "end_line": 363,
+          "path": "docs/sources/cardano-init/contributing/adding-a-tool.md",
+          "score": 0.7692,
+          "start_line": 277
+        },
+        {
           "end_line": 114,
           "path": "docs/sources/cardano-client-lib/preview/txflow/txstream-contracts.mdx",
           "score": 0.7692,
@@ -2844,12 +2850,6 @@
         {
           "end_line": 80,
           "path": "docs/sources/cardano-use-case-templates/bet/offchain/evolutionsdk/bet.ts",
-          "score": 0.7692,
-          "start_line": 1
-        },
-        {
-          "end_line": 80,
-          "path": "docs/sources/cardano-use-case-templates/htlc/offchain/pycardano/htlc.py",
           "score": 0.7692,
           "start_line": 1
         }
@@ -3325,7 +3325,7 @@
         "cov@5": 0.0,
         "file@10": 0.0,
         "file@5": 0.0,
-        "mrr": 0.027777777777777776,
+        "mrr": 0.02631578947368421,
         "sec@10": 0.0,
         "sec@5": 0.0
       },
@@ -3416,6 +3416,12 @@
           "start_line": 74
         },
         {
+          "end_line": 363,
+          "path": "docs/sources/cardano-init/contributing/adding-a-tool.md",
+          "score": 0.6,
+          "start_line": 277
+        },
+        {
           "end_line": 48,
           "path": "docs/sources/evolution-sdk/devnet/index.mdx",
           "score": 0.6,
@@ -3426,6 +3432,12 @@
           "path": "docs/sources/mithril/website/root/manual/develop/nodes/mithril-aggregator.md",
           "score": 0.5333,
           "start_line": 561
+        },
+        {
+          "end_line": 101,
+          "path": "docs/sources/cardano-init/contributing/adding-a-tool.md",
+          "score": 0.5333,
+          "start_line": 12
         },
         {
           "end_line": 1124,
@@ -3456,18 +3468,6 @@
           "path": "docs/sources/scalus/docs/superpowers/plans/2026-08-30-ts-emulator-provider-parity.md",
           "score": 0.4667,
           "start_line": 511
-        },
-        {
-          "end_line": 145,
-          "path": "docs/sources/developer-portal/developers/curriculum/start-building/local-testing.md",
-          "score": 0.4667,
-          "start_line": 106
-        },
-        {
-          "end_line": 141,
-          "path": "docs/sources/cip-113-sdk-typescript/docs/devnet.md",
-          "score": 0.4667,
-          "start_line": 108
         }
       ]
     },
@@ -3479,7 +3479,7 @@
         "cov@5": 0.0,
         "file@10": 0.0,
         "file@5": 0.0,
-        "mrr": 0.015384615384615385,
+        "mrr": 0.014705882352941176,
         "sec@10": 0.0,
         "sec@5": 0.0
       },
@@ -4172,7 +4172,7 @@
         "cov@5": 0.0,
         "file@10": 0.0,
         "file@5": 0.0,
-        "mrr": 0.011764705882352941,
+        "mrr": 0.011494252873563218,
         "sec@10": 0.0,
         "sec@5": 0.0
       },
@@ -4634,7 +4634,7 @@
         "cov@5": 0.0,
         "file@10": 1.0,
         "file@5": 0.0,
-        "mrr": 0.01694915254237288,
+        "mrr": 0.01639344262295082,
         "sec@10": 0.0,
         "sec@5": 0.0
       },

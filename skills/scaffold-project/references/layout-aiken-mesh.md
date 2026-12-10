@@ -304,7 +304,7 @@ Each non-devnet network needs its own Blockfrost project ID from https://blockfr
 
 ## Frontend (optional, default ON in the scaffold)
 
-When the developer opts in, scaffold a Next.js App Router app under `frontend/` (same monorepo as off-chain). Mesh's `<CardanoWallet />` React component handles wallet discovery and connection out of the box; tx building can use the backend’s legacy `MeshTxBuilder` flow or the parts-based `TxBuilder` in `build-transaction`.
+When the developer opts in, scaffold a Next.js App Router app under `frontend/` (same monorepo as off-chain). Mesh's `<CardanoWallet />` React component handles wallet discovery and connection. The frontend pins both Mesh packages to the same 1.9 release so `useWallet()` and the browser-side `MeshTxBuilder` use matching wallet and transaction packages. Keep the off-chain Mesh 2.0 `TxBuilder` in `offchain/`.
 
 `frontend/package.json` essentials:
 
@@ -319,8 +319,8 @@ When the developer opts in, scaffold a Next.js App Router app under `frontend/` 
     "start": "next start"
   },
   "dependencies": {
-    "@meshsdk/core": "2.0.0",                   // PIN: exact, same version as the off-chain code
-    "@meshsdk/react": "1.9.0-beta.98",          // PIN: React release used by this scaffold
+    "@meshsdk/core": "1.9.0-beta.98",          // PIN: matches the React package's Mesh dependencies
+    "@meshsdk/react": "1.9.0-beta.98",          // PIN: provides the Mesh 1.9 browser wallet
     "next": "15.5.26",                          // PIN: exact
     "react": "^19.3.0",                         // Next 15 requires React 19 (its upgrade guide)
     "react-dom": "^19.3.0"

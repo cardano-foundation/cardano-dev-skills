@@ -195,23 +195,31 @@ export function getValidator(title: string) {
 // requires explicit opt-in via the env var.
 
 import "dotenv/config";
-import { BlockfrostProvider } from "@meshsdk/core";
+import { BlockfrostProvider, customNetwork, networkConfig, YaciProvider } from "@meshsdk/core";
 
-export function getProvider() {
+export async function getProvider() {
   const network = process.env.CARDANO_NETWORK ?? "devnet";
 
   if (network === "devnet") {
-    // Yaci Store exposes a Blockfrost-compatible API under /api/v1. Passing a
-    // URL instead of a project ID points the provider at it.
     const url = process.env.YACI_STORE_URL ?? "http://localhost:8080";
-    return new BlockfrostProvider(url + "/api/v1");
+    const admin = process.env.YACI_ADMIN_URL ?? "http://localhost:10000";
+    const response = await fetch(admin + "/local-cluster/api/admin/devnet/genesis/shelley");
+    if (!response.ok) throw new Error(`Yaci genesis lookup failed: HTTP ${response.status}`);
+    const { systemStart, slotLength, epochLength, networkMagic } = await response.json();
+    return {
+      provider: new YaciProvider(url + "/api/v1", admin),
+      network: customNetwork({ systemStart, slotLengthMs: slotLength * 1000, epochLength, magic: networkMagic }),
+    };
   }
 
+  if (network !== "preview" && network !== "preprod" && network !== "mainnet") {
+    throw new Error(`Unsupported CARDANO_NETWORK: ${network}`);
+  }
   const projectId = process.env.BLOCKFROST_PROJECT_ID;
   if (!projectId) {
     throw new Error("BLOCKFROST_PROJECT_ID required when CARDANO_NETWORK is not devnet");
   }
-  return new BlockfrostProvider(projectId);
+  return { provider: new BlockfrostProvider(projectId), network: networkConfig(network) };
 }
 ```
 
@@ -236,12 +244,10 @@ import {
 import { getProvider } from "../provider.js";
 import { getValidator } from "../blueprint.js";
 
-const NETWORK_ID = 0;                    // 0 = testnet/devnet, 1 = mainnet
-
 async function main() {
-  const provider = getProvider();
+  const { provider, network } = await getProvider();
   const wallet = new MeshWallet({
-    networkId: NETWORK_ID,
+    networkId: network.networkId,
     fetcher: provider,
     submitter: provider,
     key: { type: "mnemonic", words: process.env.DEV_WALLET_MNEMONIC!.split(" ") },
@@ -255,13 +261,13 @@ async function main() {
   const scriptAddr = serializePlutusScript(
     { code: script, version: "V3" },
     undefined,
-    NETWORK_ID,
+    network.networkId,
   ).address;
 
   const senderAddr = await wallet.getChangeAddress();
   const ownerHash = resolvePaymentKeyHash(senderAddr);
 
-  const builder = new TxBuilder({ network: "preview", provider });
+  const builder = new TxBuilder({ network, provider });
   const { tx: unsignedTx } = await builder.build(
     output({
       address: scriptAddr,
@@ -290,11 +296,9 @@ For fast local tests, add `@meshsdk/tx-emulator` as a dev dependency. In `test/h
 
 ## Network config patterns
 
-Three places to flip when switching networks:
-
-1. `CARDANO_NETWORK` in `.env` (devnet | preview | preprod | mainnet). Default to a testnet; never mainnet.
-2. The provider factory in `provider.ts` (already shown above) switches the Blockfrost URL based on the env var. On devnet the URL points at Yaci Store; on preview/preprod/mainnet, at the matching Blockfrost endpoint.
-3. `MeshWallet.networkId`: 0 for any testnet (devnet, preview, preprod); 1 for mainnet.
+Set `CARDANO_NETWORK` in `.env` (devnet | preview | preprod | mainnet). The
+provider factory supplies the matching Mesh network to the builder and wallet.
+For devnet, it reads Shelley genesis from `YACI_ADMIN_URL`.
 
 Each non-devnet network needs its own Blockfrost project ID from https://blockfrost.io (each has a distinct prefix: `preview...`, `preprod...`, `mainnet...`). Faucets for preview and preprod live at https://docs.cardano.org/cardano-testnets/tools/faucet — pick the matching selector on the page. On Yaci DevKit, fund an address with `topup <address> <ada>` at the yaci-cli prompt.
 

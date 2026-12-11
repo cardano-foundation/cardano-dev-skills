@@ -310,24 +310,24 @@ Yaci DevKit devnet (`setup-devnet`) gives the fastest build→submit→confirm l
 
 ## SDK Quick Reference
 
-### Mesh SDK -- Transaction Builder
+### Mesh transaction builder
 
 ```typescript
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<BLOCKFROST_KEY>");
-const txBuilder = new MeshTxBuilder({ fetcher: provider, submitter: provider });
+const provider = new BlockfrostProvider(previewProjectId);
+const builder = new TxBuilder({ network: "preview", provider });
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+  { payer: wallet },
+);
 
-// Build, sign, submit pattern
-const unsignedTx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(senderAddress)
-  .selectUtxosFrom(utxos)
-  .complete();
-
-const signedTx = await wallet.signTx(unsignedTx);
-const txHash = await wallet.submitTx(signedTx);
+await built.sign();
+await built.submit();
+const txHash = built.txHash;
 ```
+
+Use the parts-based `TxBuilder` for new code. Existing `MeshTxBuilder` calls remain supported through the deprecated adapter.
 
 ### Evolution SDK -- Composable Builder
 

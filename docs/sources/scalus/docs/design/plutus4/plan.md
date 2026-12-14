@@ -101,28 +101,50 @@ follow yet.
 
 - **Scope:**
   - the scope check before evaluation looks inside `constr` and `case` from protocol version 12
-    ([plutus #7968](https://github.com/IntersectMBO/plutus/pull/7968), 1.72). `DeBruijn.checkScope`
-    skips them at every version, after [plutus
-    #7965](https://github.com/IntersectMBO/plutus/issues/7965);
+    ([plutus #7968](https://github.com/IntersectMBO/plutus/pull/7968), 1.72). Done:
+    `DeBruijn.checkScope(term, protocolVersion)`, which the ledger evaluator calls; before
+    protocol version 12 it still skips them, after [plutus
+    #7965](https://github.com/IntersectMBO/plutus/issues/7965). The conformance cases of #7968
+    (`term/free-vars`) are about decoding, not this check: they come with the 1.73 corpus;
   - builtin semantics variants F (V1, V2) and G (V3, V4) from protocol version 12 (plutus
-    `cd50b6dff1`, 1.71), where Scalus uses D and E. F and G drop the integer bounds that D and E
-    enforce (`ensurableInteger`); plutus master after 1.73 also drops the bytestring bounds
-    (`b0393e61e0`, [plutus #8059](https://github.com/IntersectMBO/plutus/pull/8059));
+    `cd50b6dff1`, 1.71), where Scalus used D and E. Done, as in plutus 1.73: F and G are D and E
+    without the integer bounds (`ensurableInteger`, D and E only). They keep the bytestring bounds
+    and the other forms that D and E introduced (`ensurableByteString`, D to G), and they cost as
+    D and E. The JIT runs G at protocol version 12. Plutus master after 1.73 (`b0393e61e0`,
+    [plutus #8059](https://github.com/IntersectMBO/plutus/pull/8059)) does not drop the bytestring
+    bounds: it removes the `ensurableByteString` switch, so every variant, A to G, bounds
+    bytestring arguments and takes those forms. It is unreleased and has no changelog entry;
+    Scalus follows 1.73 until a release does. Found on the way: from D on, `writeBits` fails on an
+    input of more than 4096 bytes, which Scalus did not check at protocol version 11; fixed on its
+    own first;
   - the index type of `constrData` in each variant: an `Integer` in A to C, a `Word64` in D to G (in
     1.73; plutus master after 1.73 uses `Word64` in every variant, with no changelog yet).
-    [#421](https://github.com/scalus3/scalus/issues/421) fixed A to E; this step adds F and G;
+    [#421](https://github.com/scalus3/scalus/issues/421) fixed A to E; F and G came with the
+    variants;
   - batch 7 builtins, available in V1 to V4 from protocol version 12: `multiIndexArray`, `policies`,
     `assetCount`, `keepPolicies` and `dropPolicies` (CIP-168), with their cost model parameters. The
-    plutus source still calls batch 7 "not yet approved for release";
+    plutus source still calls batch 7 "not yet approved for release". Done, at protocol version 12
+    as plutus 1.73 has it: flat tags 101 to 105, 19 cost model parameters after `scaleValue`, the
+    `BuiltinCostModel` fields a recorded MiMa break. If the hard fork leaves batch 7 out, move it
+    in `Builtins.builtinsIntroducedIn`;
   - the cost models of the Value builtins that 1.71 to 1.73 changed (`insertCoin`, `unionValue`,
-    `scaleValue`, `unValueData`): find which protocol versions they apply to;
+    `scaleValue`, `unValueData`): find which protocol versions they apply to. Checked: 1.73
+    recalibrated their numbers only; the costing functions are those of 1.70, which
+    `BuiltinCostModel.fromPlutusParams` builds. Scalus takes the numbers from the cost models the
+    chain enacts, so those of protocol version 12 come with its parameter update, and the 1.73
+    corpus passes with them;
   - the bounds on the size of a constant's type (32) and on the fields of a `constr` (1024), which
-    plutus checks at deserialisation at every protocol version since 1.72.
-    `PlutusScript.isWellFormed` does not check them yet.
+    plutus checks at deserialisation from protocol version 11 in 1.70, and at every protocol
+    version since 1.72 (#7973). Done: `PlutusScript.isWellFormed` checks them at every protocol
+    version.
 - **Depends on:** nothing; it shares the newer test corpus with 0b. Do it before V4 scripts are
   evaluated (step 9).
 - **Done when:** the conformance cases for these items, from plutus 1.73 or the version the Dijkstra
   node uses, pass at protocol version 12, and the pinned corpus still passes at protocol version 11.
+  The corpus of plutus 1.73 is in: the `plutus-next` flake input, which
+  `PlutusConformanceNextJvmTest` runs at protocol version 12 with its reference cost models. Every
+  case passes, those of batch 7 included, and `JitConformanceNextTest` runs the batch 7 cases on
+  the JIT. Done: every item of the scope is in.
 
 ## Milestone 1: key-hash and native-script guards
 
@@ -169,6 +191,24 @@ follow yet.
   - MiMa reports no problem for `TransactionWitnessSet`. Its only problems for `AuxiliaryData`
     are those of `AlonzoFormat`, which are filtered and listed under Upgrading in the changelog
     ([01, MiMa in the Dijkstra release](01-ledger-model.md#mima-in-the-dijkstra-release)).
+- **Done.** Upstream had not changed `TxWits.hs`, `TxAuxData.hs` or `Binary/Golden.hs` since the
+  baseline. What differs from the design:
+  - `LedgerMap.readFields` reads both keyed maps, and step 3 can read the body with it.
+  - An empty redeemers map already failed, through the check of `Redeemers.Map`. `Redeemers.Array`
+    fails from protocol version 12 too, in this step rather than step 2.
+  - Repeated key and bootstrap witnesses are found by their ordering, as the ledger finds them by
+    `Ord`: two bootstrap witnesses of one key repeat, whatever they sign.
+  - Every Plutus key fails below the protocol version of its language, not only the V4 keys: in
+    the auxiliary data as the ledger's `guardPlutus` makes it, in the witness set as
+    `mkPlutusScript` does. A repeated metadata label fails from protocol version 9, as
+    `decodeMap` makes it.
+  - The JavaScript API and the bloxbean evaluator decode a transaction at the protocol version
+    they are given, not at 9, so a transaction with V4 scripts reaches them at 12.
+  - The accessors are `scriptsByHash` and `plutusScriptsByHash`. `AllWitnessesScripts` uses them;
+    the two `Pretty` instances still list the scripts by version, to keep their order.
+  - The old given of `AuxiliaryData` stays as the deprecated `given_Decoder_AuxiliaryData`, which
+    reads at protocol version 9. `StepError.UnsupportedPlutusVersion` is no longer emitted and
+    stays for binary compatibility.
 
 ### 2. Redeemer tag, native script, envelope and certificates
 
@@ -445,7 +485,9 @@ submit transactions that use it.
 
 Collected from the notes; each blocks the step in brackets.
 
-- Whether batch 7 is approved for protocol version 12 [0c].
+- Whether the hard fork of protocol version 12 approves batch 7, which plutus 1.73 enables there
+  but still calls "not yet approved for release"; if not, move it in
+  `Builtins.builtinsIntroducedIn` [0c].
 - Which release removes `requiredSigners` [14].
 - Annotation name and form for list encoding [6].
 - The final V4 cost model parameters [9].

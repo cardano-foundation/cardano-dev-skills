@@ -80,6 +80,9 @@ code; and a protocol of several validators with a thread token as the origin of 
   `minus`'s proof is the first of a statement about the run as Lean defines it, with only Lean's
   axioms (G5's check), with a big-step semantics of the CEK machine in Scalus's Lean library
   (`ScalusProofs.BigStep`).
+- M1 is done (2026-12-09): the copy without the datum check, vesting's negative control, keeps
+  the first three guarantees, proved of every context, and accepts a withdrawal that leaves the
+  rest under another datum, so only the fourth sees the missing check. G1's check is met.
 - Results today rest on what G1 lists. Of the exit criteria of §9, phase 0's is met. Phase 1's is
   met but for one part: a suite without a negative control does not fail yet. The criteria of the
   other phases are met in part.
@@ -129,9 +132,14 @@ datum check refutes the fourth guarantee, while the first three still hold. With
 unknowns, Lean's counterexample of that control is of no context (call rule, step 1), so the
 refutation is to come from a context: the sample the copy accepts, or a search with limits.
 
-Status, 2026-11-27: the four guarantees are proved of every script context, and the copy without
-the datum check accepts a sample that leaves the rest under another datum. Left of the exit: the
-statements that the first three still hold of the copy.
+Status, 2026-12-09: done. The four guarantees are proved of every script context (2026-11-27),
+and the copy without the datum check accepts a sample that leaves the rest under another datum.
+The first three hold of the copy, proved of every script context as of the validator: the first
+and the third with calls as unknowns, and the second without
+(`vesting.control.beneficiary_signed_without_datum_check`, `something_is_withdrawn_…` and
+`unvested_stays_locked_…`). On the Scalus CEK, on the sample that only the copy accepts, the
+fourth's statement is false, which replays the refutation on its own programs, and each of the
+three returns true, so none is vacuous.
 
 ### M2. The call rule beyond vesting (G2)
 
@@ -158,16 +166,80 @@ statements that the first three still hold of the copy.
    proved statements as premises of a
    statement with unknowns, which the lookup's unknown needs to be a value
    (`VerificationRequest.assuming`, 2026-12-03).
-3. `findUniqueOrFail`'s contract speaks of its predicate: it returns the one element of which the
-   predicate holds. It is stated and proved at each call, with the lambda written there in place
-   of the predicate.
+3. `findUniqueOrFail`'s contract, generic in its predicate (§7, decision 8). It is inline, but
+   its code is no loop: it calls `findUniqueOrElse`, a function of the library compiled once, with
+   the predicate and a continuation that fails. Its contract is stated in its code, of the
+   predicate: `Spec.returnsWhen(self.count(predicate) == 1)`, and
+   `.ensuring(found => predicate(found) && self.count(predicate) == 1)`. Each call inlines it
+   with its own lambda in place of the predicate, and so has its own instance of the contract.
+   The clause is one, of its place in `List.scala`, at every call: a theorem of one call's lambda
+   would be cited at a call of another, so the theorem is of every predicate. The contract holds
+   of every predicate: where the lookup returns `r`, its run applied the predicate to `r` and had
+   `true`, and to every other element and had `false`, and a run has one result; where `count` is
+   1, the predicate returned a Boolean of every element, and the lookup applies it to the same
+   ones. Partial correctness and where the call returns need no contract of the predicate. In
+   steps:
+   1. A contract stated around a walk. The `ensuring` and the head clauses of an inline
+      function whose code is a call of a function of the library that loops, as
+      `findUniqueOrElse`, are the contract of that call's unknown, as those around a loop are
+      (`Specifications.loopClauses`, `CallsAsUnknowns`), and no guarantees of the code it is
+      inlined into. Whether the callee loops is read from the definitions linked around the
+      function's code. Done (2026-12-09): `Specifications.isWalk`, of the definitions
+      `Specifications.looping` finds, which the tactic and the verifier share; the call is one
+      unknown, named after the function it calls, and a statement that it returns where its
+      `returnsWhen` says is proved assuming the clause (`CallsAsUnknownsTest`, `onlyPositive`).
+      Before the call there may be only the `let`s that bind its arguments, and the clauses must
+      be an inline function's: the compiler plugin records, on each call of `Spec`, the inline
+      calls it was inlined through (`SIRPosition.inlinedFrom`, an inline call's argument leaving
+      its call), so a clause a function writes in its own code around a walk stays its guarantee
+      (`Specifications.isInlined`). The same holds of a contract around a loop.
+   2. Statements of every function: a variable of a function type, as `A => Boolean`
+      (`Quantifiable[A => B]`), in Scala only: `Quantifiable` is a marker,
+      and what reads the binder makes the statement's Lean variable any lambda, `Term.Lam body`
+      for every `body : Term`, which the statement's programs take as they take their other
+      arguments. `lean-manual` takes such a statement where the variable stands for every
+      value, as in a `forAll` in a positive position, of runs of any number of steps, and its
+      theorem is of every closure.
+      `blaster-uplc` takes it only where no expression of it uses the variable, as where the
+      walks it was passed to are unknowns, and leaves its quantifier out; it refuses one that
+      uses it, and says why: Blaster cannot run a closure whose code it does not know (§7,
+      decision 10). `findUniqueOrFail`'s contract, stated in the code of a function that takes a
+      function, is such a statement. Done (2026-12-10): `Quantifiable.function`,
+      `UplcBlaster`'s variable of a function, and `FunctionVariables`, the check of what Blaster
+      takes (`FunctionVariablesTest`; `CallsAsUnknownsTest` proves a statement of every function
+      that only passes it to a walk).
+   3. The theorems, in Scalus's Lean library: of every list and every predicate, of runs of any
+      number of steps, about the compiled `List.find`, `findUniqueOrElse` and `count`. By hand,
+      with `ScalusProofs.BigStep`, as a list of any length needs induction, which Blaster does
+      not do, whatever its variables: `findInputOrFail`'s and `Value.minus`'s contracts take no
+      function and are proved by hand for that reason. Of the predicate, an induction needs only
+      that its application to the element at hand returned a Boolean, a `Big` of that
+      application, which is its premise: `FindInput.lean`'s `find_loop` proves `List.find`'s
+      loop so, of any closure, and `find` is compiled once, with its predicate a parameter. For
+      `findUniqueOrElse`, the statement's premise gives it: `count(predicate) == 1` is a run that
+      returns, so it applied the predicate to every element, and each application returned. To
+      read that from a run, `ScalusProofs.BigStep` needs the converse of `Big.run`: a run of the
+      machine that comes to a value has a `Big`, by induction over its steps, proved once. Done
+      (2026-12-10): `ScalusProofs.Proofs.BigOfRun`, `Big.of_reaches` and, of a program,
+      `big_of_returns` and `big_of_succeeds`; with `Big.unique`, a part computes one value, so the
+      same closure applied to the same element computes the same in the lookup as in `count`.
+   4. The callers that fix the predicate, as `TxInfo.findContinuingOutputOrFail`, cite it. Where
+      the guarantee's instance compares a value of a structured type with `===`, which is
+      `equalsData`, a solver may not use it (`findInputOrFail`'s guarantee compares fields for
+      that reason): such a caller restates it by fields, proved from the generic one.
+4. The library's contracts proved in the library (§7, decision 9). `findInputOrFail`'s theorem,
+   and its proof by hand, are the vesting suite's, and so are `Value`'s (M1, item 2): a proof of
+   another program that assumes the contract cites no theorem of it, and is no theorem. The
+   proofs move into Scalus's Lean library, beside `ledger.spending.own_input_is_found`, and every
+   verifier has the library's proved contracts as theorems. So does `findUniqueOrFail`'s (3).
 
-Decided: an inline function's contract is found by the code around its loop (§7, decision 3).
-`findInputOrFail` and `findUniqueOrFail` are inline, and state where they return with
-`Spec.returnsWhen`.
+Decided: an inline function's contract is found by the code around its loop, or around its
+call of a function of the library that loops (§7, decisions 3 and 8). `findInputOrFail` and
+`findUniqueOrFail` are inline, and state where they return with `Spec.returnsWhen`.
 
 Exit: each statement tagged `Unfinished` in the example suites finishes, or its reason names the
-lemma or the upstream issue it waits for.
+lemma or the upstream issue it waits for. The library's contracts that the suites cite are
+theorems of Scalus's library (items 3 and 4).
 
 ### M3. The call rule proved, and the run as Lean defines it (G4, G5)
 
@@ -332,6 +404,41 @@ model names.
   program starts with such a value and links a function that states a clause, the erasure of the
   clauses dropped the value. Found by the `Value` contracts of M1 (a closed statement of the HTLC
   suite) and fixed 2026-11-26, with a test in `SpecTest`.
+- **A suite's Lean modules written as its kept results are** (a refactoring, to be discussed
+  before it is built). Now only `sbt leanExport` (or `SCALUS_LEAN_EXPORT`) writes the modules
+  under `<Package>/Generated`. Any other run holds a committed module to the code: where the code
+  changed it, the test fails, or is canceled without Lean, and says to run `leanExport`; a new
+  statement gets no module, and nothing says so. The kept results, by contrast, are written by
+  every run with Lean. The setting is to be the suite's, in its source, with no flag to sbt:
+  - a suite that names a Lean workspace of its own (vesting, its probe of walks, the AMM) writes,
+    on every run, the modules of its statements and the checks of its proofs with calls as
+    unknowns, and deletes the check of a statement no longer proved so;
+  - a suite that names none runs its checks in the project's workspace and writes no module. A
+    proof by hand cites a module, so it needs a suite of the first kind.
+
+  To be decided first: whether the `leanExport` task stays beside the setting. It may be needed,
+  for one, to debug. Where it goes, `SCALUS_LEAN_EXPORT` and the comparison with the code
+  (`LeanProofs.heldToTheCode`) go with it. The Lean-Proofs workflow's check that the kept results
+  are current covers `Generated/` too. One pull request, after #531 and #532, for every writer:
+  the statements' modules, their checks, and the modules of the proofs by hand.
+- **A module for a premise named by its content** (to be discussed before it is built). The
+  module of a proof with calls as unknowns cites each premise that is proved by that premise's
+  module, and a statement named by its content (`verifier.statement(prop)`, named
+  `#<identity>`) has none: the export refuses such a proof, and says to name the premise. It
+  could have a generated name instead: `content_<the formula's show, as a Lean name may have it,
+  cut to about 40 characters>_<the 16 hex digits of its identity>`, as
+  `content_forAll_x_ninefold_x_x_x_8_3f2a9c01b7e4d2a6`.
+  - The identity (`PropIdentity`) is already of the formula without where it is written and
+    without the numbers the compiler makes names unique with, so the name changes only where the
+    statement is written otherwise.
+  - The hash keeps apart two formulas that read the same once made a Lean name (`a + b`,
+    `a * b`), and keeps a statement whose variable is renamed another statement, as it is now:
+    a counterexample's values are kept under the variable's name. Variables numbered by their
+    place would give two statements one module.
+  - The module is written only where a proof cites the statement, of its theorem's budget and
+    programs, and not for every statement named by its content.
+  - A module whose statement is written otherwise is left behind, until a cleanup of the modules
+    that no statement claims, which neither the export nor the setting above has yet.
 
 ## 5. Upstream
 
@@ -357,7 +464,7 @@ Checked on GitHub, 2026-11-26.
 | Statements harvested from `require` | overview §8.3 | no phase has it; with the call rule, a harvested statement costs little | decide (§7, decision 7) |
 | Blaster's `#kind` over a model | several transactions, open question 4 | the thread lemma covers the invariants so far | defer |
 | A blueprint's script as the scope of a UAL property; a consumer of the documents | [statements as Lean modules](verification-details/lean-export.md) | the scope fits with M5's script targets | with M5, or defer |
-| A contract of a function for every function it takes (a contract of its argument inside its own), and so obligations of calls inside a function value | [statement semantics](verification-details/prop-semantics.md#call-site-obligations) | a validator writes its lambdas at the calls, so a contract stated at each call (M2) is enough so far | defer |
+| A contract of a function for every function it takes (a contract of its argument inside its own), and so obligations of calls inside a function value | [statement semantics](verification-details/prop-semantics.md#call-site-obligations) | a contract generic in the function it takes, proved of every function (M2, item 3), needs no contract of the argument for what the call returns and where it returns | defer |
 | The Scala kernel | overview §6.7; phase 4 | no backlog of lemmas calls for it | not planned |
 | Refinement inference in the compiler; a counterexample as a runnable Scala test | the August plan, `docs/local/verification/implementation-plan.md` (not in git) | outside the phases of §9 | decide |
 
@@ -380,3 +487,27 @@ Checked on GitHub, 2026-11-26.
    open question 9). It blocks M7.
 6. `lean-direct` as a tactic of its own (M9).
 7. `scalacheck` and statements harvested from `require`: planned or dropped (§6).
+8. A contract of a function that takes a function. Decided 2026-12-09: stated in the function's
+   code, of the function it takes, and proved once of every function. Not at each call: a clause
+   is of its place, so a theorem of one call's lambda would be cited at the call of another. It
+   needs statements of a variable of a function type (M2, item 3). `findUniqueOrFail`'s is proved
+   by hand for its list of any length, not for its predicate.
+9. How a verifier has the library's theorems (M2, item 4): with the proofs in Scalus's Lean
+   library, as statements every verifier declares and whose results the library keeps, or
+   otherwise. A project's verifier checks them where it has Lean, and takes them as kept where it
+   has not.
+10. A variable of a function type. Decided 2026-12-09: any lambda, `Term.Lam body` of any
+    `body`, and not any term, as one that fails is no function; a proof by hand of a statement of
+    it is of every closure (M2, item 3, steps 2 and 3). A lambda may return a value of no type
+    of the function's result, so the variable is one only where it stands for every value, as a
+    variable with more values than its type is (2026-12-10). Blaster takes such a statement only where
+    no expression of it uses the variable (2026-12-10): it cannot run a closure whose code it does
+    not know. Where a statement for Blaster
+    needs one later, a table of the function's answers, which the program takes through a
+    closure of UPLC that looks its argument up: a run applies the function to a few values only,
+    and on them every function gives the answers of some table, with a bridge lemma from closures
+    to tables proved by hand once; of a function of data to data only. Not an oracle, a Lean
+    function that the machine applies: PlutusCore's machine has no such step, and a new one would
+    part Scalus's PlutusCore from upstream's. Blaster's rewrite rules
+    (input-output-hk/Lean-blaster#472) give none either: a rule is of every call of a Lean
+    function, and that a closure returns given answers is the premise of one statement.

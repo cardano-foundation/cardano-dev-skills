@@ -4,7 +4,7 @@
 >
 > The dev pipeline is correct, but it is also **slow, memory-hungry, single-party, and capped at 14 constraints**. This installment replaces each bottleneck with a production technique, and it does so the way the codebase actually grew: **one implementation at a time**, from the monomial baseline (Implementation 1) through the FFT engine (2), Pippenger MSM (3), the Circom adapter (4), on-the-fly QAP (5), sparse matrices (6), and h-query compression (7). Each section explains the bottleneck in plain words, shows the fix, and then hands you the exact CLI commands to see the difference for yourself — with real before/after numbers.
 >
-> After the sprint we turn to the production **trusted-setup ceremony** — why the scalars must be secret, how a known `τ` becomes a forgery factory, and how a multi-party MPC ceremony keeps `τ` unknown forever (this part is already written below). We close by surveying the landscape beyond Groth16 and where this stack goes next.
+> After the sprint we turn to the production **trusted-setup ceremony** — why the scalars must be secret, how a known `τ` becomes a forgery factory, and how a multi-party MPC ceremony keeps `τ` unknown forever — and we run the production-shaped Groth16 E2E. We then review Nova in this repo (Impl 9 = NIFS + Groth16 compression, the last in-tree impl that still uses a trusted setup) and run it E2E, run both zkVMs (OpenVM, Jolt) E2E, and close with a solid comparison table.
 >
 > We're writing this document the same way we built the code: **section by section.** Right now you're reading through Implementations 2 through 7 in full. Each section is self-contained, so you can jump in anywhere.
 
@@ -32,8 +32,13 @@
   - [Why the scalars must be secret and random](#why-the-scalars-must-be-secret-and-random)
 - [The scalars and who must not know them](#the-scalars-and-who-must-not-know-them)
 - [The ceremony in our repository](#the-ceremony-in-our-repository)
+- [E2E: production-shaped Groth16 (the sprint's end state)](#e2e-production-shaped-groth16-the-sprints-end-state)
+
+**Part Three — Nova (the last trusted-setup impl) and zkVMs**
 
 - [Nova vs Groth16 — the folding trick, up close](#nova-vs-groth16--the-folding-trick-up-close)
+- [E2E: Nova Impl 9 (the last in-tree impl that still uses a trusted setup)](#e2e-nova-impl-9-the-last-in-tree-impl-that-still-uses-a-trusted-setup)
+- [E2E: zkVMs (OpenVM and Jolt) — the no-circuit alternative](#e2e-zkvms-openvm-and-jolt--the-no-circuit-alternative)
 - [The landscape beyond Groth16 — where Nova fits](#the-landscape-beyond-groth16--where-nova-fits)
 - [Farewell — and what's next](#farewell--and-whats-next)
 
@@ -1494,6 +1499,29 @@ trusted-setup ceremony-dev \
   --h-scalar
 ```
 
+### E2E: production-shaped Groth16 (the sprint's end state)
+
+This is the full pipeline on a real `.r1cs`/`.wtns` (the 5-constraint `SumOfProducts` from Installment 1), using the Impl-7-shaped defaults (FFT/sparse/on-the-fly QAP, Pippenger, no scalars in the key):
+
+```bash
+TS=clis/trusted-setup/target/release/trusted-setup
+G=clis/groth16/target/release/groth16
+CIR=circom/SumOfProducts/sum_of_products.r1cs
+WIT=circom/SumOfProducts/witness.wtns
+
+# 1. One-time dev ceremony (group elements only, no scalars stored)
+$TS ceremony-dev --circuit $CIR --proving-key /tmp/sop.pk --verifying-key /tmp/sop.vk
+
+# 2. Prove (on-the-fly QAP + Pippenger by default)
+$G prove --circuit $CIR --witness $WIT --proving-key /tmp/sop.pk --out /tmp/sop.proof
+
+# 3. Verify (one pairing check)
+$G verify --proof /tmp/sop.proof --public /tmp/sop.pub --verifying-key /tmp/sop.vk
+# -> Verification result: VALID
+```
+
+Observed (release binaries, this machine): `14 wires / 5 constraints`, proving key `9.8K` (uncompressed), verifying key `2.0K`, proof `192 B`, public input `48 B`, verify `VALID`. (The `ceremony-dev` scalars are dev-only; production uses `phase2` below.)
+
 #### `phase2` — the production MPC ceremony
 
 The production ceremony is a **multi-party Phase-2 ceremony** that reuses a publicly verified Phase-1 SRS (e.g. the **Perpetual Powers of Tau**). Each participant contributes randomness locally; the coordinator is just a passive file host. The workflow is split into four subcommands:
@@ -1504,6 +1532,8 @@ The production ceremony is a **multi-party Phase-2 ceremony** that reuses a publ
 | `contribute` | Add your randomness contribution |
 | `verify` | Check all contributions are valid |
 | `finalize` | Convert accumulator to `.pk` / `.vk` |
+
+**Serious-ceremony checklist (minimum):** independent participants; verifiable transcript (`phase2 verify`); a final beacon/randomness source; published hashes of contributions; a circuit-specific Phase 2 bound to the audited `.r1cs`; the proving key contains group elements only (no scalars). The `groth16-prover`/`trusted-setup` code enforces the no-scalars-in-PK invariant.
 
 The full workflow, and the story it tells: the coordinator never sees randomness, only files shuffling between hands:
 
@@ -1794,26 +1824,107 @@ The trade-off ledger, stated as honestly as the sprint's:
 - **ZK cuts both ways.** Nova's step 3 (Impl 10) is genuinely zero-knowledge: the Pedersen commitments (and the sumcheck) hide the intermediate state, while Groth16 puts every public input on the cutting-room floor for the verifier to see. That is a feature for selective disclosure and a nuisance when you actually want the public state visible on-chain (you must re-expose it as a public input — the final transcript the CLI prints).
 - **Soundness moves off the ceremony, but stays in the store.** Nova removes the single most dangerous operational step Groth16 has — the trusted ceremony — because its commitment bases are deterministic and its compression (Impl 10) is transparent. But Nova is *not* post-quantum either: the Pedersen commitments are still discrete-log based, exactly the assumption Shor's algorithm dismantles. The sumcheck layer is information-theoretic, which is why the post-quantum road for both systems is the same one — swap the curve-based commitment for a lattice one (the direction this stack's `lattice-prover/` explores).
 
+### E2E: Nova Impl 9 (the last in-tree impl that still uses a trusted setup)
+
+This is the concrete review point: transparent NIFS folding, but a **Groth16-compressed** final proof (so: one small ceremony). Same 3-step `SumOfProducts` shape as above (`state_out = state_in + a*b`, `n_pub_in == n_pub_out`).
+
+```bash
+NOVA=clis/nova/target/release/nova
+TS=clis/trusted-setup/target/release/trusted-setup
+
+# compile the step circuit once (circom --prime bls12381 ... -> .r1cs/.wasm)
+# prepare step_0000.wtns ... (inputs: state_in,a,b = 0,2,3 / 6,6,6 / 42,6,8)
+
+# 1. Fold (transparent NIFS, no proving key) + emit the compression circuit
+$NOVA fold --nifs \
+  --circuit /tmp/nova-demo/sum_of_products_nova.r1cs \
+  --steps /tmp/steps --out /tmp/bundle.ivc.json \
+  --compression-r1cs /tmp/compression.r1cs
+
+# 2. ONE-TIME trusted setup for the compression circuit (the Impl 9 trust point)
+$TS ceremony-dev --sparse --circuit /tmp/compression.r1cs \
+  --proving-key /tmp/compression.pk --verifying-key /tmp/compression.vk
+
+# 3. Compress to one Groth16 proof
+$NOVA compress \
+  --circuit /tmp/nova-demo/sum_of_products_nova.r1cs \
+  --steps /tmp/steps --proving-key /tmp/compression.pk \
+  --out /tmp/compression.proof.json
+
+# 4. Verify (one pairing + commitment/state checks)
+$NOVA verify --ivc /tmp/bundle.ivc.json \
+  --compression-proof /tmp/compression.proof.json \
+  --compression-vk /tmp/compression.vk
+# -> Verified 3 steps: compression proof OK, commitments OK, state chain OK
+```
+
+Observed (this machine): step circuit `5 wires / 1 constraint`; compression circuit `9 wires / 2 constraints / 8 public`; compression pk/vk `7.0K/1.6K` (dev, sparse); compression proof `1.8K` (json); NIFS bundle `875 B`; verify `compression proof OK, commitments OK, state chain OK`. The same 3 steps via the transparent no-setup path (`compress --slim` / `verify --slim-proof`) verified as `slim sumcheck proof OK` (no pairing, no ceremony; ~1.1K slim proof on this toy).
+
 ### At a glance
 
-| Angle | Groth16 Impl 7 (this sprint) | Nova Impl 10 (transparent sumcheck) |
-|-------|-------------------------------|--------------------------------|
-| **Trusted setup** | Per-circuit MPC ceremony (Part Two above) — the whole toxic-waste dance | **None** — and none was needed at first: implementation 8 needed a ceremony per step shape (each step was a Groth16 proof), implementation 9 trimmed it to one small reusable compression circuit, and implementation 10 removed it entirely (Pedersen bases are derived deterministically, hash-to-scalar) |
-| **Proof size** | 192 bytes — three curve points + public inputs, constant | ~318 KiB (sumcheck + hash-PC) — constant in step count `N` and step width; the price of transparency |
-| **On-chain verification** | One pairing check (~20% of a Plutus script's CPU budget) | sumcheck + hash-PC — **pairing-free**. Removes the pairing (the single most expensive curve operation), but the ~318 KiB bundle is heavy |
-| **Recursive composition** | Not native — each proof stands alone; a chain of steps needs a proof per step | **Native IVC** — `N` steps fold into one instance; verifier's per-step cost is O(1) |
-| **Prover cost** | Fast (O(n log n) FFT + Pippenger); Poseidon ~624 ms/proof on this machine | Fast per fold (2 MSMs/step); 255 × 7,724-constraint steps fold in ~47 s for this circuit |
-| **Setup portability** | One proving key per circuit; a new circuit = a new ceremony | One deterministic setup reused for *any* step shape; nothing to leak |
-| **Zero-knowledge** | Not ZK on-chain — the public inputs are visible | **ZK** — Pedersen commitments hide the public inputs/state |
-| **Soundness model** | Knowledge-of-exponent (KEA) + trusting ceremony participants | Pedersen binding (curve DL) + sumcheck (information-theoretic, pairing-free) |
-| **Post-quantum** | No — discrete log / pairings | No in this implementation — the Pedersen layer is curve-based (DL). The sumcheck layer is information-theoretic, so swapping in lattice commitments is the road to PQ |
-| **Sweet spot** | Single prove→verify: one circuit, one proof, one check | Proofs about *longer computations*: many identical steps folded into one pairing-free check |
+| Angle | Groth16 Impl 7 (this sprint) | Nova Impl 9 (Groth16 compression) | Nova Impl 10 (transparent sumcheck) |
+|-------|-------------------------------|-----------------------------------|-------------------------------------|
+| **Trusted setup** | Per-circuit MPC ceremony — the toxic-waste dance | **One-time, compression circuit only** (reusable per step shape) | **None** (deterministic bases, hash-to-scalar) |
+| **Proof / bundle size** | 192 B (`A,B,C`) + public inputs, constant | Groth16 compression proof + NIFS bundle (O(step)); ~312 KiB bundle for 255×7724 | ~318 KiB (sumcheck) / ~1.5 KiB (slim), constant in steps |
+| **On-chain verification** | One pairing check (~20% script CPU) | **1 pairing** + commitment/state checks | pairing-free sumcheck + hash-PC (field ops) |
+| **Recursive composition** | Not native | **Native IVC** (NIFS fold) | **Native IVC** (NIFS fold) |
+| **ZK** | No (public inputs visible) | No | **Yes** |
+| **Soundness model** | KEA + ceremony trust | KEA + ceremony trust (smaller surface) | Pedersen binding (DL) + sumcheck (information-theoretic) |
+| **Post-quantum** | No | No | No (Pedersen/DL); sumcheck layer is information-theoretic |
 
-Which do you reach for? For a **one-shot statement** — "I own this key" and nothing more — Groth16 stays the right tool: smallest proof, one pairing, and a ceremony that Part Two above showed how to run safely. For a **step-by-step computation** — an Ed25519 signature verified limb-by-limb, a Merkle path walked one hash at a time, a serial state machine — Nova removes both the ceremony and the per-step proof blow-up, trading a much larger proof (~318 KiB) for a pairing-free verifier that fits Cardano's execution-cost model without paying for an on-chain pairing.
+Which do you reach for? For a **one-shot statement** — "I own this key" and nothing more — Groth16 stays the right tool: smallest proof, one pairing. For a **step-by-step computation** that must keep a pairing verifier, Nova Impl 9 gives the IVC fold with a *single, small* ceremony. For **no ceremony / ZK / pairing-free** verification, Nova Impl 10/11 (and `nova-slim` upstream) pays with larger proofs.
 
 The stacks share their foundation on purpose: `nova-prover` reuses the R1CS/QAP engine, ceremony, and circom adapter of `groth16-prover` / `trusted-setup` and adds the IVC layer on top — the same `.r1cs` computation can be packaged either way, and the choice is a workflow one, not a rewrite.
 
 One last word before we leave Nova. **Transparent is an endpoint for *setup*, not the end of the story.** A transparent Nova can still be *bolstered* — slimmed down to on-chain-sized proofs, and hardened for the quantum era — which is exactly what the [`paweljakubas/nova-slim`](https://github.com/paweljakubas/nova-slim) project does: the same sumcheck foundations we saw in step 3, carrying both slim proofs and post-quantum security. That belongs to a later installment of this series; for now, step 3 gives us everything needed to understand it.
+
+---
+
+## E2E: zkVMs (OpenVM and Jolt) — the no-circuit alternative
+
+The systems above all start from an R1CS/circuit. zkVMs flip that: compile a normal Rust program, prove its execution. Both in-tree zkVMs prove the same statement as the Circom reference — knowledge of a 96-byte Cardano master `XPrv` that derives the payment public key at `m/1852H/1815H/0H/0/0` (BIP32-Ed25519 / CIP-1852). Public output (both): `63658c2ec89f2fc978bd99c4ee00c6057d6a5b0baa29dc9d62beb4c5e511862c`.
+
+### OpenVM (RV32IM, STARK + Halo2/BN254 app proof)
+
+Project: [`zkVM/openvm/cardano-key-ownership-strong/`](../zkVM/openvm/cardano-key-ownership-strong).
+
+```bash
+cd zkVM/openvm/cardano-key-ownership-strong
+cargo run                              # host execution / fixture check (<1 s)
+cargo openvm build && cargo openvm keygen
+echo '"000102...5f"' > /tmp/strong_master.json    # 96-byte master hex
+cargo openvm prove app --input /tmp/strong_master.json
+cargo openvm verify app
+```
+
+Measured (README, AMD Ryzen 9 9950X3D): build ~26 s, prove **~20.8 min**, **702 KiB** app proof, 3,255,938 instructions, output matches fixture.
+
+### Jolt (RV64IMAC, Dory/BN254)
+
+Project: [`zkVM/jolt/cardano-key-ownership-strong/`](../zkVM/jolt/cardano-key-ownership-strong).
+
+```bash
+cd zkVM/jolt/cardano-key-ownership-strong
+cargo run --release    # build + preprocess + prove + verify + fixture check
+```
+
+Measured (same host): preprocessing **~80 s**, prove **~267 s**, verify **~1.05 s**, proof **~88.9 KiB**, total **~4.5 min**, output matches fixture.
+
+### Aiken/UPLC inside a zkVM (both)
+
+`zkVM/` also runs real Aiken-compiled `.flat` UPLC programs inside the guest (no_std evaluator) — see [`zkVM/E2E_DEMO.md`](../zkVM/E2E_DEMO.md) and [`zkVM/e2e-examples/`](../zkVM/e2e-examples/):
+
+```bash
+# OpenVM (hello_hash UPLC)
+cd zkVM/openvm/hello-aiken
+cargo run --bin uplc -- ../../hello-world/hello_hash.flat --data-bytes 48656c6c6f2c20776f726c6421
+
+# Jolt (hello_hash UPLC)
+cd zkVM/jolt/hello-aiken
+cargo run --release --bin uplc -- ../../hello-world/hello_hash.flat --data-bytes 48656c6c6f2c20776f726c6421
+```
+
+Trade-off: no circuit/ceremony and arbitrary Rust, but larger proofs and (today) no native Cardano verifier — a BN254→BLS12-381 wrap is needed for on-chain use (`zkVM/onchain/`).
 
 ---
 
@@ -1847,21 +1958,22 @@ Everything so far lives in the *pairing family*: proofs measured in bytes, verif
 
 ### The comparison table
 
-> **Reading the numbers.** The Groth16 and Nova rows are measured in this repo / on this machine. The other rows are representative published ranges for comparable (~1.97M-constraint) statements — treat them as orders of magnitude, not benchmarks.
+> **Reading the numbers.** Groth16/Nova/OpenVM/Jolt rows are measured in this repo (or documented with the stated host/circuit); other rows are representative published ranges for a comparable (~1.97M-constraint) statement — orders of magnitude, not benchmarks.
 
-| Approach | Trusted setup | Proof size | Verification (rough) | Post-quantum | Essence in one line |
-|---|---|---|---|---|---|
-| **Groth16 (Impl 7)** | MPC ceremony, per circuit | **192 B** · measured | one pairing · ~0.2 s off-chain | No | smallest proofs; this installment's whole sprint |
-| **Nova — trustless (Impl 10)** | **none** | ~318 KiB · measured | sumcheck + hash-PC, pairing-free · ~8 s tooling, full proof | No | IVC: fold N identical steps into one instance |
-| **nova-slim** | none | few KiB (slim) | pairing-free sumcheck | **Yes** | Nova, bolstered: slim + quantum-safe (later installment) |
-| **PLONK** | universal updatable SRS (once) | ~400–600 B | one pairing + MSM | No | universal circuit, custom gates |
-| **Bulletproofs++** | none | ~1–3 KiB | inner-product walk, no pairing | No | setup-free, logarithmic proofs |
-| **STARKs (FRI)** | none | ~45 KiB–1 MB | hash spot-checks, ~ms | **Yes** | hash-committed trace, many random checks |
-| **JOLT** | none | ~100 KB–1 MB | lookup + hash checks, fast | **Yes** | lookup-based zkVM over execution traces |
-| **zkVMs (RISC Zero)** | none | ~70 KB–1 MB | recursive STARK verify, ~ms | **Yes** | prove a whole program, not a circuit |
-| **Quantum-era folding** | none | moderate | folded lattice checks (heavier field work) | **Yes** | Nova's fold on lattice commitments — installment 5's settlement |
+| Approach | Trusted setup | Proof / artifact size | Verification (shape) | Prover cost (reported) | ZK | Post-quantum | Cardano on-chain path |
+|---|---|---:|---|---:|---|---|---|
+| **Groth16 (Impl 7)** | MPC ceremony, per circuit | **192 B** + public inputs | **1 pairing** (constant) | ~1.7 min (1.97M-constraint ownership) | No | No | Native (Aiken Groth16) |
+| **Nova Impl 9 (NIFS + Groth16 compression)** | **one-time, compression circuit only** | Groth16 proof + NIFS bundle (O(step); ~312 KiB / 255×7724) | **1 pairing** + commitment/state checks | ~185 ms/step fold (7.7K) + 1 Groth16 compress | No | No | Native pairing path |
+| **Nova Impl 10/11 (transparent / slim)** | **none** | ~318 KiB (sumcheck) / **~1.5 KiB** (slim), constant | sumcheck + hash-PC, **pairing-free** | ~8 s compress (7.7K×255, slim) | Yes | No (DL; sumcheck is IT) | Pairing-free (Aiken slim verifier) |
+| **OpenVM zkVM (RV32IM, STARK+Halo2/BN254)** | none | **702 KiB** app proof (strong) | zkVM/STARK verify; no native Aiken verifier | **~20.8 min** (3.26M instr) | program-dependent | partial (STARK) / depends | needs BN254→BLS12-381 wrap |
+| **Jolt zkVM (RV64IMAC, Dory/BN254)** | none (reusable VM setup) | **~88.9 KiB** (strong) | ~1.05 s off-chain; no native Aiken verifier | **~4.5 min** total (267 s prove) | program-dependent | No (BN254/Dory) | needs BN254→BLS12-381 wrap |
+| **nova-slim** | none | few KiB (slim) | pairing-free sumcheck | (see upstream) | Yes | **Yes** (lattice direction) | pairing-free |
+| **PLONK** | universal updatable SRS (once) | ~400–600 B | 1 pairing + MSM | (circuit-dependent) | Yes (variants) | No | pairing (if SRS-compatible) |
+| **Bulletproofs++** | none | ~1–3 KiB | inner-product walk, no pairing | (circuit-dependent) | Yes | No | no pairing, but DL + size |
+| **STARKs (FRI)** | none | ~45 KiB–1 MB | hash spot-checks, ~ms | fast prover | can be | **Yes** | no pairing; large proof |
+| **zkVMs (RISC Zero class)** | none | ~70 KB–1 MB | recursive STARK verify, ~ms | (program-dependent) | program-dependent | **Yes** | no pairing; large proof |
 
-Three axes decide between the rows. **Proof size and trust go together**: the pairing family (Groth16, PLONK) delivers sub-KB proofs and pays with a ceremony; the transparent family forfeits size instead. **Post-quantum is a hard divide**: only the hash/lattice lines — STARKs, JOLT, zkVMs, quantum-era folding, and nova-slim — survive Shor's algorithm; Groth16, PLONK, and Bulletproofs++ do not. **The Nova line turns on one pivot**: trusted at step 1, transparent at step 3, and via nova-slim quantum-safe *and* slim afterwards. The mechanics for that pivot are exactly the step-3 sumcheck, and that is where installment 5 of this series lands.
+Three axes decide between the rows. **Proof size and trust go together**: the pairing family (Groth16/PLONK) delivers sub-KB proofs and pays with a ceremony; transparent families trade size for no setup. **Post-quantum is a hard divide**: only hash/lattice lines (STARKs, some zkVMs, nova-slim/lattice folding) survive Shor; Groth16/PLONK/Bulletproofs and the in-tree Pedersen-Nova/Jolt-BN254 do not. **The Nova line turns on one pivot**: trusted at step 8, one small ceremony at step 9, transparent at step 10/11 — and (via nova-slim) slim + quantum-safe.
 
 ---
 

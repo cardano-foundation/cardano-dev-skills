@@ -485,7 +485,7 @@ func forEachRawMapValue(data []byte, fn func([]byte) error) error {
 		return nil
 	}
 	body := data[headerSize:]
-	sd, err := cbor.NewStreamDecoder(body)
+	sd, err := cbor.NewImmutableCursor(body)
 	if err != nil {
 		return err
 	}
@@ -505,7 +505,7 @@ func forEachRawMapValue(data []byte, fn func([]byte) error) error {
 // encoded bytes; ok is false at an indefinite map's break or on malformed
 // input.
 func nextRawMapValue(
-	sd *cbor.StreamDecoder,
+	sd *cbor.ImmutableCursor,
 	body []byte,
 	indefinite bool,
 ) ([]byte, bool) {
@@ -522,7 +522,7 @@ func nextRawMapValue(
 	if err != nil {
 		return nil, false
 	}
-	return sd.RawBytes(offset, length), true
+	return body[offset : offset+length : offset+length], true
 }
 
 func validateMultiAssetCompactRepresentationSize[T int64 | uint64 | *big.Int](
@@ -1276,17 +1276,29 @@ func (e *ExUnits) UnmarshalCBOR(cborData []byte) error {
 	}
 	var encoded struct {
 		cbor.StructAsArray
-		Memory uint64
-		Steps  uint64
+		Memory cbor.RawMessage
+		Steps  cbor.RawMessage
 	}
 	if _, err := cbor.Decode(cborData, &encoded); err != nil {
 		return err
 	}
-	if encoded.Memory > math.MaxInt64 || encoded.Steps > math.MaxInt64 {
+	var memory, steps uint64
+	for _, field := range []struct {
+		raw []byte
+		dst *uint64
+	}{{encoded.Memory, &memory}, {encoded.Steps, &steps}} {
+		if err := requireUnsignedCBOR(field.raw, "execution units"); err != nil {
+			return err
+		}
+		if _, err := cbor.Decode(field.raw, field.dst); err != nil {
+			return err
+		}
+	}
+	if memory > math.MaxInt64 || steps > math.MaxInt64 {
 		return errors.New("execution units exceed int64 range")
 	}
-	e.Memory = int64(encoded.Memory)
-	e.Steps = int64(encoded.Steps)
+	e.Memory = int64(memory)
+	e.Steps = int64(steps)
 	return nil
 }
 
@@ -1370,7 +1382,7 @@ func ExtractAndSetTransactionCbor(
 		return nil // Block doesn't have separated components
 	}
 
-	blockDecoder, err := cbor.NewStreamDecoder(cborData[blockHeaderSize:])
+	blockDecoder, err := cbor.NewImmutableCursor(cborData[blockHeaderSize:])
 	if err != nil {
 		return err
 	}
@@ -1437,7 +1449,7 @@ func setArrayItemCbor(
 			itemCount,
 		)
 	}
-	dec, err := cbor.NewStreamDecoder(arrayData[headerSize:])
+	dec, err := cbor.NewImmutableCursor(arrayData[headerSize:])
 	if err != nil {
 		return err
 	}
@@ -2004,7 +2016,7 @@ func extractDijkstraTransactionOffsets(
 		)
 	}
 
-	blockDecoder, err := cbor.NewStreamDecoder(cborData[topHeaderSize:])
+	blockDecoder, err := cbor.NewImmutableCursor(cborData[topHeaderSize:])
 	if err != nil {
 		return nil, err
 	}
@@ -2031,7 +2043,7 @@ func extractDijkstraTransactionOffsets(
 		)
 	}
 
-	bodyDecoder, err := cbor.NewStreamDecoder(bodyRaw[bodyHeaderSize:])
+	bodyDecoder, err := cbor.NewImmutableCursor(bodyRaw[bodyHeaderSize:])
 	if err != nil {
 		return nil, err
 	}
@@ -2102,7 +2114,7 @@ func extractDijkstraTransactionOffsets(
 	// Walk each transaction
 	// [transaction_body, transaction_witness_set, aux/nil] plus, for a block
 	// transaction, the trailing is_valid flag.
-	txsDecoder, err := cbor.NewStreamDecoder(txsRaw[txsHeaderSize:])
+	txsDecoder, err := cbor.NewImmutableCursor(txsRaw[txsHeaderSize:])
 	if err != nil {
 		return nil, err
 	}
@@ -2163,7 +2175,7 @@ func extractDijkstraTransactionOffsets(
 			)
 		}
 
-		txDecoder, err := cbor.NewStreamDecoder(rawTx[txHeaderSize:])
+		txDecoder, err := cbor.NewImmutableCursor(rawTx[txHeaderSize:])
 		if err != nil {
 			return nil, err
 		}
@@ -2287,7 +2299,7 @@ func extractDijkstraSubTransactionOffsets(
 	if count < 0 && !indefinite {
 		return errors.New("invalid Dijkstra transaction body map")
 	}
-	bodyDecoder, err := cbor.NewStreamDecoder(bodyData[headerSize:])
+	bodyDecoder, err := cbor.NewImmutableCursor(bodyData[headerSize:])
 	if err != nil {
 		return fmt.Errorf("create transaction-body decoder: %w", err)
 	}
@@ -2352,7 +2364,7 @@ func extractDijkstraSubTransactionOffsets(
 				len(rawSubTxs),
 			)
 		}
-		setDecoder, err := cbor.NewStreamDecoder(rawSet[setHeaderSize:])
+		setDecoder, err := cbor.NewImmutableCursor(rawSet[setHeaderSize:])
 		if err != nil {
 			return fmt.Errorf("create sub-transaction set decoder: %w", err)
 		}
@@ -2386,7 +2398,7 @@ func extractDijkstraSubTransactionOffsets(
 			if subCount < 0 && !subIndefinite {
 				return fmt.Errorf("invalid sub-transaction %d array", subIdx)
 			}
-			subDecoder, err := cbor.NewStreamDecoder(rawSubTx[subHeaderSize:])
+			subDecoder, err := cbor.NewImmutableCursor(rawSubTx[subHeaderSize:])
 			if err != nil {
 				return fmt.Errorf(
 					"create sub-transaction %d decoder: %w",
@@ -2682,7 +2694,7 @@ func extractOutputOffsets(
 	}
 
 	// Create a stream decoder for the body content (after map header)
-	bodyStream, err := cbor.NewStreamDecoder(bodyData[headerSize:])
+	bodyStream, err := cbor.NewImmutableCursor(bodyData[headerSize:])
 	if err != nil {
 		return
 	}
@@ -2799,7 +2811,7 @@ func extractWitnessComponentOffsets(
 	}
 
 	// Use streaming decoder starting after the map header
-	dec, err := cbor.NewStreamDecoder(witnessData[headerSize:])
+	dec, err := cbor.NewImmutableCursor(witnessData[headerSize:])
 	if err != nil {
 		return
 	}
@@ -2900,7 +2912,7 @@ func extractDatumOffsets(
 	}
 
 	// Use streaming decoder starting after the array header
-	dec, err := cbor.NewStreamDecoder(datumArrayData[headerSize:])
+	dec, err := cbor.NewImmutableCursor(datumArrayData[headerSize:])
 	if err != nil {
 		return
 	}
@@ -2976,7 +2988,7 @@ func extractRedeemerMapOffsets(
 		return
 	}
 
-	dec, err := cbor.NewStreamDecoder(redeemerData[headerSize:])
+	dec, err := cbor.NewImmutableCursor(redeemerData[headerSize:])
 	if err != nil {
 		return
 	}
@@ -3015,7 +3027,7 @@ func extractRedeemerMapOffsets(
 		if int(valueHeaderSize) >= len(valueBytes) {
 			continue
 		}
-		valueDec, err := cbor.NewStreamDecoder(valueBytes[valueHeaderSize:])
+		valueDec, err := cbor.NewImmutableCursor(valueBytes[valueHeaderSize:])
 		if err != nil {
 			continue
 		}
@@ -3047,7 +3059,7 @@ func extractRedeemerArrayOffsets(
 		return
 	}
 
-	dec, err := cbor.NewStreamDecoder(redeemerData[headerSize:])
+	dec, err := cbor.NewImmutableCursor(redeemerData[headerSize:])
 	if err != nil {
 		return
 	}
@@ -3074,7 +3086,7 @@ func extractRedeemerArrayOffsets(
 		if int(innerHeaderSize) >= len(elemBytes) {
 			continue
 		}
-		elemDec, err := cbor.NewStreamDecoder(elemBytes[innerHeaderSize:])
+		elemDec, err := cbor.NewImmutableCursor(elemBytes[innerHeaderSize:])
 		if err != nil {
 			continue
 		}
@@ -3234,7 +3246,7 @@ func extractMetadataOffsets(
 	}
 
 	// Use streaming decoder starting after the map header
-	dec, err := cbor.NewStreamDecoder(mapData[headerSize:])
+	dec, err := cbor.NewImmutableCursor(mapData[headerSize:])
 	if err != nil {
 		return err
 	}

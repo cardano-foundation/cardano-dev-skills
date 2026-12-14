@@ -660,7 +660,7 @@ const (
 	// carry the IsValid boolean.
 	txTypeAlonzo = 4
 	// txTypeConway is the last era that uses the Alonzo transaction size
-	// encoding. Dijkstra has its own three-component envelope.
+	// encoding. Dijkstra adds a block envelope that carries IsValid last.
 	txTypeConway = 6
 )
 
@@ -678,8 +678,9 @@ const (
 // CBOR may additionally carry IsValid as a fourth component, and the received
 // outer array may use another valid framing. Neither changes the size used by
 // the ledger: the three retained components keep their received bytes and get
-// a canonical one-byte array header. Dijkstra uses its own three-component
-// envelope.
+// a canonical one-byte array header. Dijkstra is measured the same way from
+// its mempool envelope, with or without IsValid before the auxiliary data, or
+// from its block envelope, which carries IsValid last.
 //
 // Every rule expressed against a transaction's size must use this, not
 // len(tx.Cbor()). The two can differ when the received envelope carries
@@ -703,27 +704,31 @@ func TxSize(tx Transaction) (int, error) {
 			)
 		}
 	}
+	return TxSizeFromCbor(tx.Type(), cborData), nil
+}
+
+// TxSizeFromCbor returns the size TxSize reports for a transaction of the
+// given type (era ID) with the given CBOR, without decoding the transaction.
+// For Byron, and for CBOR that does not have its era's transaction envelope,
+// it is the length of cborData.
+func TxSizeFromCbor(txType int, cborData []byte) int {
 	fullSize := len(cborData)
-	if tx.Type() >= txTypeShelley && tx.Type() <= txTypeMary {
+	if txType >= txTypeShelley && txType <= txTypeMary {
 		if size, ok := shelleyFamilyTransactionSize(cborData); ok {
-			return size, nil
+			return size
 		}
 	}
-	if tx.Type() >= txTypeAlonzo && tx.Type() <= txTypeConway {
+	if txType >= txTypeAlonzo && txType <= txTypeConway {
 		if size, ok := alonzoFamilyTransactionSize(cborData); ok {
-			return size, nil
+			return size
 		}
 	}
-	if tx.Type() > txTypeConway {
-		dec, err := cbor.NewStreamDecoder(cborData)
-		if err == nil {
-			arrayLen, _, _, decodeErr := dec.DecodeArrayHeader()
-			if decodeErr == nil && arrayLen == 4 {
-				return fullSize - 1, nil
-			}
+	if txType > txTypeConway {
+		if size, ok := dijkstraTransactionSize(cborData); ok {
+			return size
 		}
 	}
-	return fullSize, nil
+	return fullSize
 }
 
 // shelleyFamilyTransactionSize reports false when cborData is not exactly one
@@ -743,6 +748,19 @@ func alonzoFamilyTransactionSize(cborData []byte) (int, bool) {
 		return 0, false
 	}
 	_, auxiliaryData, err := envelope.DecodeValidityAndAuxiliaryData()
+	if err != nil {
+		return 0, false
+	}
+	return 1 + len(envelope.Body) + len(envelope.WitnessSet) +
+		len(auxiliaryData), true
+}
+
+func dijkstraTransactionSize(cborData []byte) (int, bool) {
+	envelope, err := transactionwire.DecodeAlonzoFamilyEnvelope(cborData)
+	if err != nil || envelope.WireSize != len(cborData) {
+		return 0, false
+	}
+	auxiliaryData, err := envelope.DijkstraAuxiliaryData()
 	if err != nil {
 		return 0, false
 	}
@@ -1921,6 +1939,42 @@ func ValidateExactExtraneousRedeemers(
 	return nil
 }
 
+// ValidateSpendingDatums applies the UTXOW datum checks of Alonzo through
+// Conway: the datums Plutus spending inputs require, and the datums the
+// witness set may carry. Alonzo Rules/Utxow.hs reports a missing datum and an
+// unjustified one independently, so when both fail the result joins both
+// errors.
+func ValidateSpendingDatums(tx Transaction, ls LedgerState) error {
+	requiredErr := ValidateRequiredSpendingDatums(tx, ls)
+	var missing MissingDatumForSpendingScriptError
+	if requiredErr != nil && !errors.As(requiredErr, &missing) {
+		// The script requirements could not be derived, and the
+		// supplemental check would fail on the same derivation.
+		return requiredErr
+	}
+	return joinFailures(requiredErr, ValidateSupplementalDatums(tx, ls))
+}
+
+// joinFailures returns nil, the one non-nil error, or all of them joined. A
+// rule that reports independent failures keeps the concrete type of a single
+// failure, which callers may switch on.
+func joinFailures(errs ...error) error {
+	var failures []error
+	for _, err := range errs {
+		if err != nil {
+			failures = append(failures, err)
+		}
+	}
+	switch len(failures) {
+	case 0:
+		return nil
+	case 1:
+		return failures[0]
+	default:
+		return errors.Join(failures...)
+	}
+}
+
 // ValidateRequiredSpendingDatums checks datum-hash spending inputs locked by
 // Plutus scripts. These datums are required by UTXOW regardless of the
 // transaction's phase-2 validity flag.
@@ -1957,6 +2011,11 @@ func ValidateRequiredSpendingDatumsWithAvailableScripts(
 			witnessDatums[datum.Hash()] = struct{}{}
 		}
 	}
+	// Alonzo Rules/Utxow.hs missingRequiredDatums reports an input with no
+	// datum hash (UnspendableUTxONoDatumHash) and a datum hash with no
+	// witness datum (MissingRequiredDatums) as separate failures, so the
+	// first input of each kind is reported.
+	var noDatumHash, missingWitness error
 	for _, input := range tx.Inputs() {
 		utxo, err := ResolveInputUtxo(ls, input)
 		if err != nil || utxo.Output == nil {
@@ -1980,22 +2039,24 @@ func ValidateRequiredSpendingDatumsWithAvailableScripts(
 		}
 		datumHash := utxo.Output.DatumHash()
 		if datumHash == nil {
-			if version > 1 {
+			if version > 1 || noDatumHash != nil {
 				continue
 			}
-			return MissingDatumForSpendingScriptError{
+			noDatumHash = MissingDatumForSpendingScriptError{
 				ScriptHash: scriptHash,
 				Input:      input,
 			}
+			continue
 		}
-		if _, found := witnessDatums[*datumHash]; !found {
-			return MissingDatumForSpendingScriptError{
+		if _, found := witnessDatums[*datumHash]; !found &&
+			missingWitness == nil {
+			missingWitness = MissingDatumForSpendingScriptError{
 				ScriptHash: scriptHash,
 				Input:      input,
 			}
 		}
 	}
-	return nil
+	return joinFailures(noDatumHash, missingWitness)
 }
 
 // ValidateSupplementalDatums checks that witness datums are justified by a

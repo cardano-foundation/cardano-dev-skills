@@ -75,7 +75,9 @@ const tx = await lucid.newTx().payToAddress(...).complete();
 import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 import { BrowserWallet } from "@meshsdk/wallet";
 
-const provider = new BlockfrostProvider("key");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const wallet = await BrowserWallet.enable("eternl");
 const builder = new TxBuilder({ network: "preprod", provider }); // holds no wallet: each build names its payer
 ```
@@ -113,16 +115,22 @@ const lucid = await Lucid.new(
 import { BlockfrostProvider } from "@meshsdk/core";
 
 // Preprod
-const provider = new BlockfrostProvider("project_key_preprod");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 // Mainnet
-const providerMainnet = new BlockfrostProvider("project_key_mainnet");
+const providerMainnet = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-mainnet.blockfrost-m1.dmtr.host/api/v0",
+);
 
 // Preview
-const providerPreview = new BlockfrostProvider("project_key_preview");
+const providerPreview = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preview.blockfrost-m1.dmtr.host/api/v0",
+);
 ```
 
-Mesh auto-detects the network from your API key prefix. Alternative providers:
+Hosted Blockfrost is shutting down, so these use the Blockfrost API on [Demeter](https://demeter.run/docs/blockfrost). Each Demeter port serves one network: put that port's key in the host for the same network. Alternative providers:
 
 ```typescript
 import { KoiosProvider, MaestroProvider, OgmiosProvider } from "@meshsdk/core";
@@ -452,7 +460,9 @@ import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 import { BrowserWallet } from "@meshsdk/wallet";
 
 async function sendPayment() {
-  const provider = new BlockfrostProvider("key_preprod");
+  const provider = new BlockfrostProvider(
+    "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+  );
   const wallet = await BrowserWallet.enable("eternl");
 
   const builder = new TxBuilder({ network: "preprod", provider });

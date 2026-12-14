@@ -363,7 +363,9 @@ Integrate [Mesh Web3 Services](https://utxos.dev/) for enhanced features:
 import { CardanoWallet } from "@meshsdk/react";
 import { BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_BLOCKFROST_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 export default function Page() {
   return (
@@ -410,7 +412,9 @@ Enable temporary wallets for development and testing:
 import { CardanoWallet } from "@meshsdk/react";
 import { BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_BLOCKFROST_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 export default function Page() {
   return (

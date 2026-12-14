@@ -1,6 +1,6 @@
 ---
 title: Provider Types
-description: Compare and configure Blockfrost, Kupmios, Maestro, and Koios providers
+description: Compare and configure Blockfrost, Kupmios, Koios, and Blockchain Applied providers
 ---
 
 # Provider Types
@@ -165,66 +165,6 @@ Organizations requiring full control over infrastructure, data sovereignty, and 
 
 ---
 
-## Maestro
-
-Hosted API service with advanced features and analytics capabilities.
-
-### Configuration
-
-```typescript twoslash
-import { mainnet, Client } from "@evolution-sdk/evolution"
-
-const client = Client.make(mainnet)
-  .withMaestro({
-    baseUrl: "https://mainnet.gomaestro-api.org/v1",
-    apiKey: process.env.MAESTRO_API_KEY!
-  })
-```
-
-### Network Endpoints
-
-```typescript
-// Mainnet
-baseUrl: "https://mainnet.gomaestro-api.org/v1"
-
-// Preprod testnet
-baseUrl: "https://preprod.gomaestro-api.org/v1"
-
-// Preview testnet
-baseUrl: "https://preview.gomaestro-api.org/v1"
-```
-
-### Getting API Key
-
-1. Sign up at [gomaestro.org](https://gomaestro.org)
-2. Create API key
-3. Store in environment variable
-
-```bash
-# .env
-MAESTRO_API_KEY="your-api-key-here"
-```
-
-### Best For
-
-Applications requiring advanced blockchain analytics, extended historical data, or specialized indexing features.
-
-**Advantages:**
-
-- Advanced analytics
-- Extended historical data
-- Specialized indexing
-- WebSocket support
-- Enterprise features
-
-**Considerations:**
-
-- Pricing tiers
-- API rate limits
-- Third-party dependency
-
----
-
 ## Koios
 
 Community-driven distributed API infrastructure.
@@ -276,19 +216,65 @@ Applications prioritizing decentralization, community infrastructure, or wanting
 
 ---
 
+## Blockchain Applied
+
+Hosted REST API by [Blockchain Applied](https://blockchain-applied.com), backed by cardano-db-sync and a Cardano node.
+
+### Configuration
+
+```typescript twoslash
+import { mainnet, Client } from "@evolution-sdk/evolution"
+
+const client = Client.make(mainnet)
+  .withBlockchainApplied({
+    baseUrl: "https://api.blockchain-applied.com/api_ada/v1",
+    token: process.env.BCA_API_KEY!
+  })
+```
+
+### Network Endpoints
+
+```typescript
+// Mainnet
+baseUrl: "https://api.blockchain-applied.com/api_ada/v1"
+
+// Preprod testnet
+baseUrl: "https://api.blockchain-applied.com/api_preprod/v1"
+
+// Preview testnet
+baseUrl: "https://api.blockchain-applied.com/api_preview/v1"
+```
+
+### Best For
+
+Applications that want a hosted REST API with a bearer token.
+
+**Advantages:**
+
+- Simple setup
+- UTxO queries by address or payment credential
+- Transaction submission and script evaluation included
+
+**Considerations:**
+
+- API token required for every endpoint
+- Rate limits per token
+
+---
+
 ## Provider Comparison Matrix
 
-| Feature               | Blockfrost       | Kupmios              | Maestro    | Koios            |
-| --------------------- | ---------------- | -------------------- | ---------- | ---------------- |
-| **Setup Complexity**  | Low              | High                 | Low        | Low              |
-| **Infrastructure**    | Hosted           | Self-hosted          | Hosted     | Community-hosted |
-| **API Key Required**  | Yes              | No                   | Yes        | No               |
-| **Rate Limits**       | Yes              | No                   | Yes        | Varies           |
-| **Cost**              | Free tier + paid | Infrastructure costs | Paid tiers | Free             |
-| **Data Sovereignty**  | No               | Yes                  | No         | No               |
-| **Decentralization**  | Low              | High                 | Low        | Medium           |
-| **Advanced Features** | Standard         | Full control         | Extended   | Standard         |
-| **Uptime SLA**        | Commercial       | Self-managed         | Commercial | Best effort      |
+| Feature               | Blockfrost       | Kupmios              | Koios            | Blockchain Applied |
+| --------------------- | ---------------- | -------------------- | ---------------- | ------------------ |
+| **Setup Complexity**  | Low              | High                 | Low              | Low                |
+| **Infrastructure**    | Hosted           | Self-hosted          | Community-hosted | Hosted             |
+| **API Key Required**  | Yes              | No                   | No               | Yes                |
+| **Rate Limits**       | Yes              | No                   | Varies           | Yes                |
+| **Cost**              | Free tier + paid | Infrastructure costs | Free             | Paid tiers         |
+| **Data Sovereignty**  | No               | Yes                  | No               | No                 |
+| **Decentralization**  | Low              | High                 | Medium           | Low                |
+| **Advanced Features** | Standard         | Full control         | Standard         | Standard           |
+| **Uptime SLA**        | Commercial       | Self-managed         | Best effort      | Commercial         |
 
 ## Switching Providers
 
@@ -331,9 +317,8 @@ const client =
         kupoUrl: process.env.KUPO_URL!
       })
     : environment === "staging"
-      ? Client.make(preprod).withMaestro({
-          baseUrl: "https://preprod.gomaestro-api.org/v1",
-          apiKey: process.env.MAESTRO_STAGING_API_KEY!
+      ? Client.make(preprod).withKoios({
+          baseUrl: "https://preprod.koios.rest/api/v1"
         })
       : Client.make(preprod).withBlockfrost({
           baseUrl: "https://cardano-preprod.blockfrost.io/api/v0",

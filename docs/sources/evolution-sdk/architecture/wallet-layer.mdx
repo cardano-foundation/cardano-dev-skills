@@ -80,7 +80,7 @@ graph LR
     
     Assembly --> WalletStep
     Assembly --> ProviderStep
-    ProviderStep -->|withBlockfrost / withKoios / withKupmios / withMaestro| RC["[2] ReadClient"]
+    ProviderStep -->|withBlockfrost / withKoios / withKupmios / withBlockchainApplied| RC["[2] ReadClient"]
     WalletStep -->|withAddress| AC["[3] AddressClient"]
     WalletStep -->|withSeed / withPrivateKey / withCip30| OSC["[4] OfflineSignerClient"]
     

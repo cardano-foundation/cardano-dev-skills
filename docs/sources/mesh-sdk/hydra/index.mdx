@@ -41,7 +41,9 @@ import { HydraProvider, HydraInstance } from "@meshsdk/hydra";
 import { BlockfrostProvider } from "@meshsdk/core";
 
 // Initialize the blockchain provider for L1 operations
-const blockfrost = new BlockfrostProvider("<YOUR_BLOCKFROST_KEY>");
+const blockfrost = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 // Connect to your Hydra node
 const hydraProvider = new HydraProvider({

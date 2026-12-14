@@ -29,7 +29,9 @@ npm install @meshsdk/contract @meshsdk/core @meshsdk/wallet
 import { MeshSwapContract } from "@meshsdk/contract";
 import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<Your-API-Key>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 const builder = new TxBuilder({ network: "preprod", provider });
 
@@ -95,7 +97,9 @@ import { MeshSwapContract } from "@meshsdk/contract";
 import { BlockfrostProvider, TxBuilder, Asset } from "@meshsdk/core";
 
 // Initialize provider and contract
-const provider = new BlockfrostProvider("<Your-API-Key>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 const builder = new TxBuilder({ network: "preprod", provider });
 
@@ -159,7 +163,9 @@ import { MeshSwapContract } from "@meshsdk/contract";
 import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract (acceptor's wallet)
-const provider = new BlockfrostProvider("<Your-API-Key>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 const builder = new TxBuilder({ network: "preprod", provider });
 
@@ -209,7 +215,9 @@ import { MeshSwapContract } from "@meshsdk/contract";
 import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract (initiator's wallet)
-const provider = new BlockfrostProvider("<Your-API-Key>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 const builder = new TxBuilder({ network: "preprod", provider });
 
@@ -243,7 +251,9 @@ import { BlockfrostProvider, TxBuilder, Asset } from "@meshsdk/core";
 import { BrowserWallet } from "@meshsdk/wallet";
 
 async function swapDemo() {
-  const provider = new BlockfrostProvider("<Your-API-Key>");
+  const provider = new BlockfrostProvider(
+    "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+  );
   const builder = new TxBuilder({ network: "preprod", provider }); // one builder for both parties
 
   // Party A wants to trade 10 ADA for an NFT

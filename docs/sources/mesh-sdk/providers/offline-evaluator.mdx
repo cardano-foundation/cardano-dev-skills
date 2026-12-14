@@ -86,7 +86,9 @@ const offlineFetcher = new OfflineFetcher();
 const offlineEvaluator = new OfflineEvaluator(offlineFetcher, "preprod");
 
 // With online fetcher (hybrid mode)
-const onlineFetcher = new BlockfrostProvider("<API_KEY>");
+const onlineFetcher = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const hybridEvaluator = new OfflineEvaluator(onlineFetcher, "preprod");
 ```
 

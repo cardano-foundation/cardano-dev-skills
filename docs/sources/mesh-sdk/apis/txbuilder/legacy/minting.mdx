@@ -30,7 +30,9 @@ import {
 } from "@meshsdk/core";
 
 // Initialize
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -157,7 +159,9 @@ import {
   stringToHex
 } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -209,7 +213,9 @@ import {
   stringToHex
 } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -261,7 +267,9 @@ import {
   stringToHex
 } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -302,7 +310,9 @@ import {
   NativeScript
 } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -368,7 +378,9 @@ import {
   UTxO
 } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -434,7 +446,9 @@ import {
   UTxO
 } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -519,7 +533,9 @@ import {
   RoyaltiesStandard
 } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -636,7 +652,9 @@ async function mintNFTCollection(
 }
 
 // Usage
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const result = await mintNFTCollection(wallet, provider, 100);
 console.log(`Minted collection with policy: ${result.policyId}`);
 console.log(`Transaction: ${result.txHash}`);

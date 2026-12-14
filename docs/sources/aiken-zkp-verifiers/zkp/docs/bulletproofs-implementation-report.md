@@ -3,7 +3,7 @@
 - **Module:** `zkp/lib/bullet/bullet.ak`
 - **Status:** Functional, tested, unaudited
 - **Test results:** 
-  - `aiken check` 17/17 in `bullet/bullet`, plus 7/7 property tests in `tests/bullet_props` (part of 89/89 across the package)
+  - `aiken check` 17/17 in `bullet/bullet`, plus 7/7 property tests in `tests/bullet_props` (part of 93/93 across the package)
   - `aiken fmt` clean
   - `aiken build` succeeds
 
@@ -22,7 +22,7 @@ This report covers the implementation as it stands: what was built, how it works
 | `lib/groth` | Groth16 | Trusted, circuit-specific | Pairings (`bls12_381_miller_loop`, `bls12_381_final_verify`) |
 | `lib/plonk` | PLONK | Universal, trusted | Kate commitments, permutation argument |
 | `lib/bullet` | Bulletproofs | Public, trustless | Discrete-log / Pedersen commitments, no pairings |
-| `lib/common` | — | — | Shared field/point scaffolding, superseded in this module (see §4) |
+| `lib/common` | — | — | Shared constants, hashing and sums, affine point checks, the public-input and proof-scalar range checks |
 
 All 3 modules follow the same conventions (error handling, test structure) adopted here.
 

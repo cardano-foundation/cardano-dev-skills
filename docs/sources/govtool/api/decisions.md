@@ -5938,6 +5938,44 @@ the directory, though the registration form refuses one. On mainnet on 2026-11-0
   on the contract, and absent means the provider cannot count.
 - The Haskell backend sent no count, so the field is an addition, not a restored one.
 
+## D178 — Accounts serve their delegation history
+
+**Date:** 2026-12-01
+**Evidence:** issue 1658 asks for a delegator's own delegation history. The contract has had
+`AccountsApi.listDelegationHistory` since its first version and db-sync implements it; the
+backend declared `account.delegationHistory` unavailable only because no route called it.
+
+- `GET /account/{stakeKey}/delegation-history?page=&pageSize=` lists the account's governance
+  delegation certificates, newest first: `{ elements, page, pageSize, total }`, each row
+  `{ target: { type: drep | abstain | noConfidence, dRepId }, at: { epoch, time }, txHash }`.
+- The newest row is the latest certificate, not necessarily the delegation that stands: an
+  account that deregisters its stake key, or whose DRep retires (the ledger clears that
+  delegation from protocol 10), loses it without a new certificate. The current delegation is
+  `GET /ada-holder/get-current-delegation/{stakeKey}`, which checks both.
+- Pages count from 1, as in the contract, with a default of page 1 of 10 and at most
+  `MAX_PAGE_SIZE` rows. `page=0` or `pageSize=0` answers 400 rather than being read as 1: the
+  legacy lists answer the same envelope from page 0, and a caller paging this route like them
+  would otherwise get the first page twice. `dRepId` is the CIP-129 id and null for the
+  predefined targets; `time` is null where the provider does not date the event. `stakeKey`
+  takes the forms the ada-holder routes take, and is checked before anything else: a malformed
+  one answers 400 under every provider.
+- The backend reads the whole history (`readAll`, `kind: 'governance'`) and orders and pages it
+  itself: the contract fixes no order, and a provider may omit `total`. Pool delegations are
+  left out even if a provider returns them.
+- One read stops at `MAX_DELEGATION_CERTIFICATES`, 1,000 certificates (two provider pages);
+  re-delegating every mainnet epoch takes over thirteen years to pass it. An account with more
+  answers 422 `LimitExceededError`, found from the provider's `total` on the first page, or,
+  without one, once 1,001 rows are read. The refusal is cached like an answer, so such an
+  account costs one read per cache entry, not one per request: one provider page when the
+  provider reports `total`, three without.
+- The feature follows the provider, as `survey.linkedVoting` does: `ProviderSurface` reads
+  `chain.accounts.listDelegationHistory`, so db-sync serves it and Koios, Blockfrost and the
+  fixture, which do not implement the method, declare it unavailable with cause `noSource`. The
+  route answers 501 there for a well-formed key.
+- The cache namespace is wallet state: a new block clears it with the current delegation, so
+  the wallet's own delegation shows on its next read. It is keyed by the stake address the key
+  names, so every spelling of one account (hex in either case, bech32) shares one entry.
+
 ## D179 — `/network/total-stake` reports a missing figure as null
 
 **Date:** 2026-12-02

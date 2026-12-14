@@ -2835,7 +2835,6 @@ For information on how to use and filter these traces, see [monitoring/README.md
 | --- | --- | --- | --- | --- | --- | --- |
 | `forging` | `event` | info | public | Block forging is configured from key files. | pool_id, sequence, kes_period |  |
 | `ledger_opened` | `event` | info | public | Opened the ledger state; reports the ledger tip at startup | tip |  |
-| `stake_dist_notify_failed` | `event` | warn | public | Failed to notify the peer tracker of a stake distribution update |  |  |
 
 <details><summary>event: `forging`</summary>
 
@@ -2958,6 +2957,7 @@ For information on how to use and filter these traces, see [monitoring/README.md
 | `child_stopped` | `event` | info | public | A mini-protocol stage running on a connection stopped upon request | peer, conn_id, child |  |
 | `handshake_query_reply` | `event` | info | public | The handshake ended with a version query instead of a negotiation | peer, conn_id, role, version_table |  |
 | `handshake_refused` | `event` | error | public | The handshake ended without an agreed version. \`reason\` is our refusal as responder, and the peer's refusal (or why we rejected its acceptance) as initiator. | peer, conn_id, role, reason |  |
+| `inbound_idle` | `event` | warn | public | An inbound bearer had no running responder protocol for 5s and was closed. Reason ∈ {no_remote_protocol}. | peer, conn_id, reason |  |
 
 <details><summary>event: `accept_failed`</summary>
 
@@ -3006,6 +3006,16 @@ For information on how to use and filter these traces, see [monitoring/README.md
 | `peer` | `string` | ✓ |
 | `conn_id` | `integer` | ✓ |
 | `role` | `string` | ✓ |
+| `reason` | `string` | ✓ |
+
+</details>
+
+<details><summary>event: `inbound_idle`</summary>
+
+| field | type | required |
+| --- | --- | --- |
+| `peer` | `string` | ✓ |
+| `conn_id` | `integer` | ✓ |
 | `reason` | `string` | ✓ |
 
 </details>
@@ -3095,7 +3105,8 @@ For information on how to use and filter these traces, see [monitoring/README.md
 | `disconnecting` | `event` | debug, info | public | A connection is being closed on request. Direction ∈ {inbound, outbound}. | peer, conn_id, direction |  |
 | `duplicate_terminated` | `event` | info | public | A duplicate connection is terminated after its handshake completed | peer, conn_id |  |
 | `handshake_completed` | `event` | info | public | The handshake completed on a connection. \`peer_sharing\` ∈ {Enabled, Disabled}. \`full_duplex\` is the inverse of \`initiator_only_diffusion_mode\`. | peer, conn_id, role, full_duplex, advertisable, n2n_version, initiator_only_diffusion_mode, peer_sharing |  |
-| `inbound_refused` | `event` | info | public | An inbound handshake was refused because the inbound cap is full | peer, conn_id |  |
+| `inbound_refused` | `event` | info | public | An inbound handshake was refused because the hard inbound limit is full | peer, conn_id |  |
+| `inbound_transient` | `event` | debug | public | An inbound handshake was kept only long enough to answer. The downstream soft limit is full. The bearer is initiator-only and closes after 1s. | peer, conn_id |  |
 | `local_use_applied` | `event` | info | public | The connection finished converging to this local use | peer, conn_id, local_use |  |
 | `remove` | `span` |  | public | A peer was removed from the manager | peer |  |
 | `set_local_use` | `event` | info | public | A change of local use was requested on a connection | peer, conn_id, local_use |  |
@@ -3234,6 +3245,15 @@ For information on how to use and filter these traces, see [monitoring/README.md
 
 </details>
 
+<details><summary>event: `inbound_transient`</summary>
+
+| field | type | required |
+| --- | --- | --- |
+| `peer` | `string` | ✓ |
+| `conn_id` | `integer` | ✓ |
+
+</details>
+
 <details><summary>event: `local_use_applied`</summary>
 
 | field | type | required |
@@ -3267,7 +3287,7 @@ For information on how to use and filter these traces, see [monitoring/README.md
 | name | kind | levels | public | description | required fields | optional fields |
 | --- | --- | --- | --- | --- | --- | --- |
 | `empty_segment` | `event` | info | public | A segment header announcing an empty payload was received | role, peer |  |
-| `failed` | `event` | warn, error | public | The muxer failed while moving data between a protocol and the network. Operation ∈ {send, recv_header, decode_header, recv_data, muxing, after_done}. | role, peer, operation, error |  |
+| `failed` | `event` | warn, error | public | The muxer failed while moving data between a protocol and the network. Operation ∈ {send, recv_header_leading_edge, recv_header_rest, decode_header, recv_data, muxing, after_done, first_segment, reset}. | role, peer, operation, error |  |
 
 <details><summary>event: `empty_segment`</summary>
 
@@ -3361,11 +3381,13 @@ For information on how to use and filter these traces, see [monitoring/README.md
 | `address_rejected` | `event` | warn | public | A candidate address was rejected and will not be used as a Peer. | address, reason |  |
 | `connected` | `span` |  | public | A connection has been established and the handshake completed successfully. local_use ∈ {none, maintenance, diffusion}. | peer, conn_id, direction, full_duplex, local_use |  |
 | `demoted` | `event` | info | public | Local use dropped to Maintenance. Reason ∈ {churn, uninteresting}. | peer, conn_id, reason |  |
-| `disconnected` | `span` |  | public | A connection has been terminated (graceful disconnect, error, handshake refusal, or network error). | peer, conn_id, direction | reason |
+| `disconnected` | `event` | debug | public | A connection has been terminated (graceful disconnect, error, handshake refusal, or network error). | peer, conn_id, direction | reason |
 | `remote_use` | `event` | info | public | The derived remote temperature of a bearer changed. remote_use ∈ {none, maintenance, diffusion}. | peer, conn_id, remote_use |  |
 | `removed` | `event` | warn | public | A peer was removed after behaving adversarially | peer, direction, peer_state, is_static |  |
 | `resolve_failed` | `event` | warn | public | Name resolution for a bootstrap candidate failed (no viable address). | candidate, reason |  |
-| `resolved` | `event` | info | public | A selected bootstrap name resolved to a single peer, ready to dial. | candidate, origin, peer |  |
+| `resolved` | `event` | info | public | A selected bootstrap name resolved to one peer. | candidate, origin, peer |  |
+| `static_ignored` | `event` | warn | public | A \`static\` term in \`--peers-mix\` is ignored for slot allotment. Kept \`--peer\` addresses are always connected and do not count toward the upstream cap. | term |  |
+| `static_truncated` | `event` | warn | public | \`static!n\` kept the first \`kept\` configured peers and dropped the rest. | kept, configured |  |
 
 <details><summary>event: `add_skipped`</summary>
 
@@ -3416,7 +3438,7 @@ For information on how to use and filter these traces, see [monitoring/README.md
 
 </details>
 
-<details><summary>span: `disconnected`</summary>
+<details><summary>event: `disconnected`</summary>
 
 | field | type | required |
 | --- | --- | --- |
@@ -3464,6 +3486,23 @@ For information on how to use and filter these traces, see [monitoring/README.md
 | `candidate` | `string` | ✓ |
 | `origin` | `string` | ✓ |
 | `peer` | `string` | ✓ |
+
+</details>
+
+<details><summary>event: `static_ignored`</summary>
+
+| field | type | required |
+| --- | --- | --- |
+| `term` | `string` | ✓ |
+
+</details>
+
+<details><summary>event: `static_truncated`</summary>
+
+| field | type | required |
+| --- | --- | --- |
+| `kept` | `integer` | ✓ |
+| `configured` | `integer` | ✓ |
 
 </details>
 

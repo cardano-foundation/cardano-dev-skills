@@ -61,6 +61,30 @@ Every request series carries `surface`: `minibf`, `minikupo`, `grpc` or `trp`.
 - A **dropped** request is one whose client went away before the node answered it: it adds one to the dropped counter and records no duration.
 - Active requests count the requests the node is answering now; a request leaves the count once answered or dropped.
 
+MiniKupo also counts the matches it refuses:
+
+| series | meter | type, unit | labels | meaning |
+| ------ | ----- | ---------- | ------ | ------- |
+| `dolos.minikupo.match.refused`<br />`dolos_minikupo_match_refused_total` | `dolos-minikupo` | counter, `{request}` | `surface` | Matches answered `400` for finding more than `max_match_items` outputs ([heavy matches](../apis/minikupo#heavy-matches)) |
+
+Each refusal also logs one INFO line on the `dolos::minikupo` target, with the limit.
+
+MiniBF counts the requests it makes to the token registry (`token_registry_url`) for `/assets/{asset}` metadata and `/addresses/{address}/extended` decimals. A unit answered from the [cache](../operations/cache) makes no request and counts nothing.
+
+| series | meter | type, unit | labels | meaning |
+| ------ | ----- | ---------- | ------ | ------- |
+| `dolos.minibf.token_registry.answered`<br />`dolos_minibf_token_registry_answered_total` | `dolos-minibf` | counter, `{request}` | `surface` | Requests the registry answered: an entry, or "not registered" (`204` or `404`) |
+| `dolos.minibf.token_registry.failed`<br />`dolos_minibf_token_registry_failed_total` | `dolos-minibf` | counter, `{request}` | `surface`, `kind` | Requests that gave the unit no metadata, by kind |
+
+`kind` is one of:
+
+- `send`: no answer was read, for a connection, DNS, TLS or body error, or the 10-second request limit.
+- `status`: the registry answered a status other than `200`, `204` or `404`.
+- `parse`: the registry answered `200` with a body that is no registry entry.
+- `incomplete`: the entry has no `name` or no `description`, which Blockfrost needs; the unit is served, and cached, as not registered.
+
+Each failure also logs one WARN line, `token registry request failed`, on the `dolos_minibf::token_registry` target, with `kind`, `status` when the registry answered one, `unit` and `error`, which carries the causes under the error, such as a refused connection or a timeout. At most one line per kind is logged a minute; the rest are counted only, and the next line of the kind gives their number as `left_out`. The response still serves `metadata` and `decimals` as `null`, and the request does not fail.
+
 ### gRPC
 
 | series | meter | type, unit | labels | meaning |
@@ -181,7 +205,7 @@ Under the `dolos-core` meter; [Cache](../operations/cache#metrics) explains how 
 | `dolos.cache.entries`<br />`dolos_cache_entries` | `dolos-core` | gauge, `{entry}` | `namespace`, `tier` | Entries held |
 | `dolos.cache.bytes`<br />`dolos_cache_bytes` | `dolos-core` | gauge, `By` | `namespace`, `tier` | Bytes held |
 
-- `namespace` is a registered cache namespace: `totals`, `assets`, `pool-registrations`, `pool-blocks`, `live-stake`, and the `drep-offchain`, `proposal-offchain` and `pool-offchain` namespaces and their `-failures` namespaces.
+- `namespace` is a registered cache namespace: `totals`, `assets`, `pool-registrations`, `pool-blocks`, `live-stake`, `token-registry`, `token-registry-failures`, and the `drep-offchain`, `proposal-offchain` and `pool-offchain` namespaces and their `-failures` namespaces.
 - `tier` is `memory` or `disk`. Evictions are the memory tier's; the disk tier's own are not counted.
 - A fill is the computation of an answer after a miss on every tier, a failed one included; its duration is how long the computation took.
 

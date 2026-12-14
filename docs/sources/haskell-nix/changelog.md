@@ -1,6 +1,67 @@
 This file contains a summary of changes to Haskell.nix and `nix-tools`
 that will impact users.
 
+## December 11, 2026
+
+  * aarch64-darwin with GHC 9.10 and later: the rts is built without the
+    large address space again, as it was up to 9.8 and is for `ghc914-sh`
+    (`disableLargeAddressSpace` defaults to true there, for iOS apps).
+    Since 9.10 the setting had not reached the rts, so programs reserved
+    1 TiB of address space at start-up.  To keep the large address space,
+    use the compiler's `.override { disableLargeAddressSpace = false; }`.
+
+  * Android targets are reported to Cabal as Android again with GHC 9.10
+    and later (hadrian and `ghc914-sh`), as they were up to 9.8:
+    `os(android)` and, on armv7a, `arch(arm)` are now true and `os(linux)`
+    is false.  The compilers had been reporting `armv7-unknown-linux` /
+    `aarch64-unknown-linux`.  An Android project whose dependencies
+    have been taking their `os(linux)` branches will now take their
+    Android ones, which may change what they build.
+  * armv7a-android with GHC 9.12.3 and later: module initializers run
+    again.  Foreign exports are registered and cost-centre, IPE and HPC
+    data are set up.
+  * armv7a-android with GHC 9.14: bytestring's UTF-8 validation no longer
+    crashes (SIGBUS) on unaligned input.
+  * Android with GHC 9.10 and later: `disableLargeAddressSpace` (and so
+    `.smallAddressSpace`) takes effect again on 64-bit targets.
+  * Android with GHC 9.14: libraries are passed to the linker in a
+    deterministic order, so builds are reproducible across machines.
+
+## December 10, 2026
+
+  * Ready-made CI shells ("devx"): a GHC (its `.small` variant), cabal,
+    the common C libraries and optionally HLS and hlint, the IOG
+    libraries, or a static (musl) or JavaScript toolchain.  Hydra builds
+    them and they are published to `ghcr.io/ican-group/devx` for each
+    master commit; the `ican-group/haskell.nix/.github/actions/devx`
+    action installs one in a GitHub Actions job (`shell: devx {0}`).
+    They are also flake outputs
+    (`nix develop .#devx.x86_64-linux.shells.ghc912-iog`).  See
+    [devx shells](https://ican-group.github.io/haskell.nix/reference/devx.html).
+  * devx shells for aarch64-linux (GitHub's `ubuntu-24.04-arm` runners):
+    native `ghc914` and `ghc914-sh` shells for now.  Hydra builds them
+    (`hydraJobs.aarch64-linux.devx`) although CI does not otherwise cover
+    aarch64-linux.
+  * The flake's `devShells` are now those of the compilers CI tests
+    (`ghc967`, `ghc984`, `ghc9103`, `ghc9124`, `ghc9142`, `ghc9142llvm`,
+    `ghc914-sh`), all with the default compiler's cabal-install.  Every
+    `nix develop` of the flake used to fail evaluating the shells of
+    older GHCs.
+
+## December 7, 2026
+
+  * Hadrian-built GHCs (9.4 and later) now put their profiling libraries
+    in a separate `prof` output, and their `out` output no longer refers
+    to `prof` or `doc`.  `haskell-nix.compiler.<ghc>` is still the whole
+    GHC: a small derivation that merges `out` and `prof` with symlinks
+    (docs in `doc`), with the same closure as before.  `.small` is now
+    that build's `out` (1.2 GiB instead of 3.2 GiB for ghc9142 on
+    x86_64-linux), so it no longer needs a second GHC build, and it keeps
+    the profiled RTS ways in its `settings` (`-prof` fails for want of
+    the libraries).  The JavaScript and WebAssembly GHCs, which have no
+    profiling libraries, are not split.  `splitOutputs = false` restores
+    the old single build.  Every hadrian GHC is rebuilt once.
+
 ## December 6, 2026
 
   * The GHCs haskell.nix builds itself (all but `ghc914-sh`) have a

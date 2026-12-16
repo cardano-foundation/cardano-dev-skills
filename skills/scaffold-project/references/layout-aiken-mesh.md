@@ -195,23 +195,31 @@ export function getValidator(title: string) {
 // requires explicit opt-in via the env var.
 
 import "dotenv/config";
-import { BlockfrostProvider } from "@meshsdk/core";
+import { BlockfrostProvider, customNetwork, networkConfig, YaciProvider } from "@meshsdk/core";
 
-export function getProvider() {
+export async function getProvider() {
   const network = process.env.CARDANO_NETWORK ?? "devnet";
 
   if (network === "devnet") {
-    // Yaci Store exposes a Blockfrost-compatible API under /api/v1. Passing a
-    // URL instead of a project ID points the provider at it.
     const url = process.env.YACI_STORE_URL ?? "http://localhost:8080";
-    return new BlockfrostProvider(url + "/api/v1");
+    const admin = process.env.YACI_ADMIN_URL ?? "http://localhost:10000";
+    const response = await fetch(admin + "/local-cluster/api/admin/devnet/genesis/shelley");
+    if (!response.ok) throw new Error(`Yaci genesis lookup failed: HTTP ${response.status}`);
+    const { systemStart, slotLength, epochLength, networkMagic } = await response.json();
+    return {
+      provider: new YaciProvider(url + "/api/v1", admin),
+      network: customNetwork({ systemStart, slotLengthMs: slotLength * 1000, epochLength, magic: networkMagic }),
+    };
   }
 
+  if (network !== "preview" && network !== "preprod" && network !== "mainnet") {
+    throw new Error(`Unsupported CARDANO_NETWORK: ${network}`);
+  }
   const projectId = process.env.BLOCKFROST_PROJECT_ID;
   if (!projectId) {
     throw new Error("BLOCKFROST_PROJECT_ID required when CARDANO_NETWORK is not devnet");
   }
-  return new BlockfrostProvider(projectId);
+  return { provider: new BlockfrostProvider(projectId), network: networkConfig(network) };
 }
 ```
 
@@ -225,7 +233,8 @@ export function getProvider() {
 
 import "dotenv/config";
 import {
-  MeshTxBuilder,
+  TxBuilder,
+  output,
   MeshWallet,
   applyParamsToScript,
   mConStr0,
@@ -235,12 +244,10 @@ import {
 import { getProvider } from "../provider.js";
 import { getValidator } from "../blueprint.js";
 
-const NETWORK_ID = 0;                    // 0 = testnet/devnet, 1 = mainnet
-
 async function main() {
-  const provider = getProvider();
+  const { provider, network } = await getProvider();
   const wallet = new MeshWallet({
-    networkId: NETWORK_ID,
+    networkId: network.networkId,
     fetcher: provider,
     submitter: provider,
     key: { type: "mnemonic", words: process.env.DEV_WALLET_MNEMONIC!.split(" ") },
@@ -254,21 +261,21 @@ async function main() {
   const scriptAddr = serializePlutusScript(
     { code: script, version: "V3" },
     undefined,
-    NETWORK_ID,
+    network.networkId,
   ).address;
 
   const senderAddr = await wallet.getChangeAddress();
   const ownerHash = resolvePaymentKeyHash(senderAddr);
 
-  const utxos = await wallet.getUtxos();
-
-  const txBuilder = new MeshTxBuilder({ fetcher: provider, submitter: provider });
-  const unsignedTx = await txBuilder
-    .txOut(scriptAddr, [{ unit: "lovelace", quantity: "5000000" }])
-    .txOutInlineDatumValue(mConStr0([ownerHash]))    // HelloDatum { owner }: constructor 0, one field
-    .changeAddress(senderAddr)
-    .selectUtxosFrom(utxos)
-    .complete();
+  const builder = new TxBuilder({ network, provider });
+  const { tx: unsignedTx } = await builder.build(
+    output({
+      address: scriptAddr,
+      value: { lovelace: 5_000_000n },
+      datum: { type: "inline", data: mConStr0([ownerHash]) },
+    }),
+    { payer: wallet },
+  );
 
   const signedTx = await wallet.signTx(unsignedTx);
   const txHash = await wallet.submitTx(signedTx);
@@ -283,19 +290,21 @@ main().catch((err) => {
 
 A matching `redeem.ts` queries the script address for UTxOs and spends the locked one back to the wallet, providing the datum and an empty redeemer. The body follows the standard Mesh spend pattern; the developer fills it in by handing off to `build-transaction`.
 
+### Off-chain tests with Mesh
+
+For fast local tests, add `@meshsdk/tx-emulator` as a dev dependency. In `test/hello.test.ts`, create a fresh `TxEmulator` with `validator: "scalus"` and `network: "preview"`, fund a test wallet, and pass the emulator as the `TxBuilder` provider. Reuse the lock and spend builders to check that the lock creates the expected inline datum, the owner can spend it, and a different signer is rejected. Run `aiken check` for validator unit tests and use Yaci DevKit to verify the real provider and node integration.
+
 ## Network config patterns
 
-Three places to flip when switching networks:
-
-1. `CARDANO_NETWORK` in `.env` (devnet | preview | preprod | mainnet). Default to a testnet; never mainnet.
-2. The provider factory in `provider.ts` (already shown above) switches the Blockfrost URL based on the env var. On devnet the URL points at Yaci Store; on preview/preprod/mainnet, at the matching Blockfrost endpoint.
-3. `MeshWallet.networkId`: 0 for any testnet (devnet, preview, preprod); 1 for mainnet.
+Set `CARDANO_NETWORK` in `.env` (devnet | preview | preprod | mainnet). The
+provider factory supplies the matching Mesh network to the builder and wallet.
+For devnet, it reads Shelley genesis from `YACI_ADMIN_URL`.
 
 Each non-devnet network needs its own Blockfrost project ID from https://blockfrost.io (each has a distinct prefix: `preview...`, `preprod...`, `mainnet...`). Faucets for preview and preprod live at https://docs.cardano.org/cardano-testnets/tools/faucet — pick the matching selector on the page. On Yaci DevKit, fund an address with `topup <address> <ada>` at the yaci-cli prompt.
 
 ## Frontend (optional, default ON in the scaffold)
 
-When the developer opts in, scaffold a Next.js App Router app under `frontend/` (same monorepo as off-chain). Mesh's `<CardanoWallet />` React component handles wallet discovery and connection out of the box; tx building uses the same `MeshTxBuilder` pattern as the backend code.
+When the developer opts in, scaffold a Next.js App Router app under `frontend/` (same monorepo as off-chain). Mesh's `<CardanoWallet />` React component handles wallet discovery and connection. The frontend pins both Mesh packages to the same 1.9 release so `useWallet()` and the browser-side `MeshTxBuilder` use matching wallet and transaction packages. Keep the off-chain Mesh 2.0 `TxBuilder` in `offchain/`.
 
 `frontend/package.json` essentials:
 
@@ -310,8 +319,8 @@ When the developer opts in, scaffold a Next.js App Router app under `frontend/` 
     "start": "next start"
   },
   "dependencies": {
-    "@meshsdk/core": "1.9.1",                   // PIN: exact, same version as the off-chain code
-    "@meshsdk/react": "1.9.0-beta.98",          // PIN: the 1.9 line; `latest` is a 2.0 beta
+    "@meshsdk/core": "1.9.0-beta.98",          // PIN: matches the React package's Mesh dependencies
+    "@meshsdk/react": "1.9.0-beta.98",          // PIN: provides the Mesh 1.9 browser wallet
     "next": "15.5.26",                          // PIN: exact
     "react": "^19.3.0",                         // Next 15 requires React 19 (its upgrade guide)
     "react-dom": "^19.3.0"

@@ -212,7 +212,7 @@ When you flip `CARDANO_NETWORK` between scaffolded environments, update only the
     "tx:redeem": "tsx src/hello/redeem.ts"
   },
   "dependencies": {
-    "@meshsdk/core": "1.9.1",                  // PIN: exact; check `npm view @meshsdk/core version`.
+    "@meshsdk/core": "2.0.0",                  // PIN: exact; check `npm view @meshsdk/core version`.
     "dotenv": "^16.4.5"
   },
   "devDependencies": {

@@ -210,7 +210,7 @@ Suggest practices to avoid the error in the future:
 
 Most SDKs support evaluating a transaction without submitting:
 
-- **Mesh SDK:** Use Ogmios `evaluateTx` endpoint
+- **Mesh SDK 2.0.0:** `TxBuilder.build()` evaluates Plutus locally by default using Scalus. Inspect `details.failures` on `EVALUATION_FAILED` for redeemer pointers, logs, and budgets. To replay existing CBOR, import `OfflineFetcher` and `OfflineEvaluator` from `@meshsdk/core`. Create a fetcher and load the transaction’s UTxOs with `fetcher.addUTxOs(knownUtxos)`, then call `await new OfflineEvaluator(fetcher, network).evaluateTx(txCbor)`. Use the target chain’s network and supply its slot configuration and cost models when they differ from the evaluator’s defaults.
 - **Evolution SDK:** Use `client.newTx()...buildEither()` for non-throwing inspection (`result._tag === "Left"` carries a tagged error). On Plutus failure, `EvaluationError` exposes `failures[]` with per-script `purpose`, `label`, `validationError`, and `traces` for trace-message-level debugging
 - **PyCardano:** `context.evaluate_tx(tx)`
 - **cardano-cli:** `cardano-cli latest transaction calculate-plutus-script-cost` (there is no `transaction evaluate` subcommand; `transaction build` also evaluates implicitly)

@@ -281,10 +281,7 @@ const utxos = await wallet.getUtxos();           // Decoded UTxO objects
 const addresses = await wallet.getUsedAddresses(); // Bech32 addresses
 ```
 
-> Note: these Mesh examples target the released `@meshsdk/*` 1.9.x (npm
-> `latest`). Mesh 2.0 (currently beta-only) renames the wallet API
-> (`MeshCardanoBrowserWallet`, `getBalanceMesh()`, `getChangeAddressBech32()`,
-> …) — don't mix the two API generations.
+> These examples use the `BrowserWallet` adapter supported by Mesh 2.0.0. Check the method names if your project uses the separate `MeshCardanoBrowserWallet` API.
 
 ### Step 6: Building, signing, and submitting transactions
 

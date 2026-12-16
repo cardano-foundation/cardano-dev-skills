@@ -41,16 +41,18 @@ npm install @meshsdk/core
 
 **Basic send-ADA pattern:**
 ```typescript
-import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
+import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("YOUR_KEY");
-const txBuilder = new MeshTxBuilder({ fetcher: provider, submitter: provider });
+const provider = new BlockfrostProvider(previewProjectId);
+const builder = new TxBuilder({ network: "preview", provider });
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+  { payer: wallet },
+);
 
-const unsignedTx = await txBuilder
-  .txOut(recipient, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(sender)
-  .selectUtxosFrom(utxos)
-  .complete();
+await built.sign();
+await built.submit();
+const txHash = built.txHash;
 ```
 
 ---

@@ -49,7 +49,10 @@ a single final verification. Circuit size does not affect this cost: the proof i
 points whether the circuit has five constraints or five million. What grows the cost is the **number
 of public inputs**, so keep them few and commit bulky data with a single hash.
 
-Read a real implementation rather than reconstructing one. One is bundled:
+Read a real implementation rather than reconstructing one. Two are bundled.
+`../../docs/sources/bls12-381-examples-and-standards/aiken/groth16/` is a generic Groth16 verifier that
+takes any verification key, public-input list, and proof; its README walks the pairing equation, the
+parameterized API, batch verification, and the costs the repository measured.
 `../../docs/sources/aiken-zkp-verifiers/` carries Groth16, PLONK, and Bulletproofs verifiers in Aiken with
 protocol walkthroughs under `zkp/docs/`; its README says the PLONK verifier is still being optimised to
 fit resource limits and marks Bulletproofs early-stage. Others are listed in the ZK/BLS section of the
@@ -72,9 +75,19 @@ The end-to-end steps:
 4. Compress the verification key and proof to Cardano's compressed-point format.
 5. The Aiken validator verifies the proof as its spending condition.
 
-The `ZK-from-zero-on-Cardano` eBook walks the whole path — circuit to Aiken verifier, with the password
-example. It is not bundled and its README marks it in progress; the ecosystem map has the link. Generic
-verifier implementations are in the ZK/BLS ecosystem map.
+The Cardano Foundation's BLS repository runs this whole path with its own tools, and its walkthroughs
+are bundled under `../../docs/sources/bls12-381-examples-and-standards/`:
+
+- `aiken/groth16/README.md`: the end-to-end Circom pipeline (compile, witness, ceremony, prove, export
+  the verification key, run the Aiken test) and the verifier it ends in.
+- `circom/README.md`: what each Circom tool produces, and the example circuits with their constraint counts.
+- `clis/groth16/README.md` and `clis/trusted-setup/README.md`: the proving, verification, key-export,
+  and ceremony commands.
+
+Two written walkthroughs of the same path are not bundled: the Cardano Foundation blog post "Zero
+Knowledge Proof from First Principles to Production", which builds a Groth16 proof by hand with that
+repository's code, and the `ZK-from-zero-on-Cardano` eBook, whose README marks it in progress. The
+ecosystem map has both links.
 
 ## The builtins and the CIPs
 
@@ -104,7 +117,11 @@ publish their own benchmarks.
   *any one* participant was honest. Phase 1 ("powers of tau") is circuit-independent and reusable;
   Groth16's phase 2 must be redone per circuit. A single-party setup is fine for a demo and unsafe
   for a real deployment. Transparent systems (Bulletproofs, STARKs) remove the ceremony entirely —
-  the trade is proof size and verification cost, not trust.
+  the trade is proof size and verification cost, not trust. The bundled
+  `../../docs/sources/bls12-381-examples-and-standards/clis/trusted-setup/README.md` runs both kinds,
+  a single-party ceremony for development and a multi-party Phase 2 on a public Phase 1, and
+  `tutorials/optimization.md` in the same source explains why the setup scalars must stay secret and how
+  the multi-party ceremony keeps them unknown.
 - **Use circuit-friendly hashes, on the right curve.** SHA-256 or Blake2b inside a circuit costs tens
   of thousands of constraints; **Poseidon** and **MiMC** are built for circuits. Standard Poseidon
   parameters are generated for other curves — if you hash over BLS12-381 in-circuit, generate matching
@@ -120,6 +137,9 @@ publish their own benchmarks.
   — the full catalog of verifiers, toolkits, and shipped applications.
 - Bundled: `../../docs/sources/aiken-zkp-verifiers/` — Groth16, PLONK, and Bulletproofs verifiers in Aiken,
   with the protocol math worked step by step in `zkp/docs/step-by-step.md`.
+- Bundled: `../../docs/sources/bls12-381-examples-and-standards/`: a full Groth16 toolchain (Rust prover,
+  ceremony and proving CLIs, Circom circuits, a generic Aiken verifier) with a README for each part.
+  Start at `aiken/groth16/README.md` for the end-to-end pipeline.
 - Toolchains and libraries: see the ZK/BLS section of `suggest-tooling/references/ecosystem-map.md`.
 - The CIPs: CIP-0381 (pairing builtins), CIP-0133 (multi-scalar multiplication), CIP-0109 (modular
   exponentiation) under `../../docs/sources/cips/`.

@@ -285,8 +285,31 @@ func (s PlutusV1Script) EvaluateContext(
 	budget ExUnits,
 	evalContext *cek.EvalContext,
 ) (ExUnits, error) {
+	usedExUnits, _, err := s.EvaluateContextWithLogs(
+		ctx,
+		datum,
+		redeemer,
+		scriptContext,
+		budget,
+		evalContext,
+	)
+	return usedExUnits, err
+}
+
+// EvaluateContextWithLogs is EvaluateContext that also returns the messages
+// the script emitted with the trace builtin, in emission order. The messages
+// are returned whether or not the script succeeds, and are nil when it traced
+// nothing.
+func (s PlutusV1Script) EvaluateContextWithLogs(
+	ctx context.Context,
+	datum data.PlutusData,
+	redeemer data.PlutusData,
+	scriptContext data.PlutusData,
+	budget ExUnits,
+	evalContext *cek.EvalContext,
+) (ExUnits, []string, error) {
 	if err := ctx.Err(); err != nil {
-		return ExUnits{}, err
+		return ExUnits{}, nil, err
 	}
 	// Normalize the script-visible arguments rather than trusting every
 	// caller to do it. Decode preserves each container's definite/indefinite
@@ -307,7 +330,7 @@ func (s PlutusV1Script) EvaluateContext(
 	// Decode raw script as bytestring to get actual script bytes
 	innerScript, err := decodePlutusScript([]byte(s), false)
 	if err != nil {
-		return usedExUnits, fmt.Errorf("decode cbor: %w", err)
+		return usedExUnits, nil, fmt.Errorf("decode cbor: %w", err)
 	}
 	// Decode program
 	program, err = decodePreparedPlutusProgram(
@@ -316,7 +339,7 @@ func (s PlutusV1Script) EvaluateContext(
 		evalContext,
 	)
 	if err != nil {
-		return usedExUnits, fmt.Errorf("decode script: %w", err)
+		return usedExUnits, nil, fmt.Errorf("decode script: %w", err)
 	}
 	// Apply ledger data as trusted arguments so it does not count against the
 	// structural limit on the UPLC program itself.
@@ -325,7 +348,7 @@ func (s PlutusV1Script) EvaluateContext(
 		trustedArguments = append(trustedArguments, datum)
 	}
 	trustedArguments = append(trustedArguments, redeemer, scriptContext)
-	consumedBudget, _, runErr := runPooledPreparedContext(
+	consumedBudget, logs, _, runErr := runPooledPreparedContext(
 		ctx,
 		cek.LanguageVersionV1,
 		evalContext,
@@ -336,9 +359,9 @@ func (s PlutusV1Script) EvaluateContext(
 	usedExUnits.Memory = consumedBudget.Mem
 	usedExUnits.Steps = consumedBudget.Cpu
 	if runErr != nil {
-		return usedExUnits, fmt.Errorf("execute script: %w", runErr)
+		return usedExUnits, logs, fmt.Errorf("execute script: %w", runErr)
 	}
-	return usedExUnits, nil
+	return usedExUnits, logs, nil
 }
 
 type PlutusV2Script []byte
@@ -384,8 +407,31 @@ func (s PlutusV2Script) EvaluateContext(
 	budget ExUnits,
 	evalContext *cek.EvalContext,
 ) (ExUnits, error) {
+	usedExUnits, _, err := s.EvaluateContextWithLogs(
+		ctx,
+		datum,
+		redeemer,
+		scriptContext,
+		budget,
+		evalContext,
+	)
+	return usedExUnits, err
+}
+
+// EvaluateContextWithLogs is EvaluateContext that also returns the messages
+// the script emitted with the trace builtin, in emission order. The messages
+// are returned whether or not the script succeeds, and are nil when it traced
+// nothing.
+func (s PlutusV2Script) EvaluateContextWithLogs(
+	ctx context.Context,
+	datum data.PlutusData,
+	redeemer data.PlutusData,
+	scriptContext data.PlutusData,
+	budget ExUnits,
+	evalContext *cek.EvalContext,
+) (ExUnits, []string, error) {
 	if err := ctx.Err(); err != nil {
-		return ExUnits{}, err
+		return ExUnits{}, nil, err
 	}
 	// Normalize the script-visible arguments rather than trusting every
 	// caller to do it. Decode preserves each container's definite/indefinite
@@ -406,7 +452,7 @@ func (s PlutusV2Script) EvaluateContext(
 	// Decode raw script as bytestring to get actual script bytes
 	innerScript, err := decodePlutusScript([]byte(s), false)
 	if err != nil {
-		return usedExUnits, fmt.Errorf("decode cbor: %w", err)
+		return usedExUnits, nil, fmt.Errorf("decode cbor: %w", err)
 	}
 	// Decode program
 	program, err = decodePreparedPlutusProgram(
@@ -415,7 +461,7 @@ func (s PlutusV2Script) EvaluateContext(
 		evalContext,
 	)
 	if err != nil {
-		return usedExUnits, fmt.Errorf("decode script: %w", err)
+		return usedExUnits, nil, fmt.Errorf("decode script: %w", err)
 	}
 	// Apply ledger data as trusted arguments so it does not count against the
 	// structural limit on the UPLC program itself.
@@ -424,7 +470,7 @@ func (s PlutusV2Script) EvaluateContext(
 		trustedArguments = append(trustedArguments, datum)
 	}
 	trustedArguments = append(trustedArguments, redeemer, scriptContext)
-	consumedBudget, _, runErr := runPooledPreparedContext(
+	consumedBudget, logs, _, runErr := runPooledPreparedContext(
 		ctx,
 		cek.LanguageVersionV2,
 		evalContext,
@@ -435,9 +481,9 @@ func (s PlutusV2Script) EvaluateContext(
 	usedExUnits.Memory = consumedBudget.Mem
 	usedExUnits.Steps = consumedBudget.Cpu
 	if runErr != nil {
-		return usedExUnits, fmt.Errorf("execute script: %w", runErr)
+		return usedExUnits, logs, fmt.Errorf("execute script: %w", runErr)
 	}
-	return usedExUnits, nil
+	return usedExUnits, logs, nil
 }
 
 type PlutusV3Script []byte
@@ -476,8 +522,27 @@ func (s PlutusV3Script) EvaluateContext(
 	budget ExUnits,
 	evalContext *cek.EvalContext,
 ) (ExUnits, error) {
+	usedExUnits, _, err := s.EvaluateContextWithLogs(
+		ctx,
+		scriptContext,
+		budget,
+		evalContext,
+	)
+	return usedExUnits, err
+}
+
+// EvaluateContextWithLogs is EvaluateContext that also returns the messages
+// the script emitted with the trace builtin, in emission order. The messages
+// are returned whether or not the script succeeds, and are nil when it traced
+// nothing.
+func (s PlutusV3Script) EvaluateContextWithLogs(
+	ctx context.Context,
+	scriptContext data.PlutusData,
+	budget ExUnits,
+	evalContext *cek.EvalContext,
+) (ExUnits, []string, error) {
 	if err := ctx.Err(); err != nil {
-		return ExUnits{}, err
+		return ExUnits{}, nil, err
 	}
 	var usedExUnits ExUnits
 	var err error
@@ -486,7 +551,7 @@ func (s PlutusV3Script) EvaluateContext(
 	// Decode raw script as bytestring to get actual script bytes
 	innerScript, err := decodePlutusScript([]byte(s), true)
 	if err != nil {
-		return usedExUnits, fmt.Errorf("decode cbor: %w", err)
+		return usedExUnits, nil, fmt.Errorf("decode cbor: %w", err)
 	}
 	// Decode program
 	program, err = decodePreparedPlutusProgram(
@@ -495,11 +560,11 @@ func (s PlutusV3Script) EvaluateContext(
 		evalContext,
 	)
 	if err != nil {
-		return usedExUnits, fmt.Errorf("decode script: %w", err)
+		return usedExUnits, nil, fmt.Errorf("decode script: %w", err)
 	}
 	// Execute the program with its ledger context as a trusted argument so it
 	// does not count against the structural limit on the UPLC program itself.
-	consumedBudget, isUnit, runErr := runPooledPreparedContext(
+	consumedBudget, logs, isUnit, runErr := runPooledPreparedContext(
 		ctx,
 		cek.LanguageVersionV3,
 		evalContext,
@@ -513,9 +578,9 @@ func (s PlutusV3Script) EvaluateContext(
 	usedExUnits.Memory = consumedBudget.Mem
 	usedExUnits.Steps = consumedBudget.Cpu
 	if runErr != nil {
-		return usedExUnits, fmt.Errorf("execute script: %w", runErr)
+		return usedExUnits, logs, fmt.Errorf("execute script: %w", runErr)
 	}
-	return usedExUnits, nil
+	return usedExUnits, logs, nil
 }
 
 type PlutusV4Script []byte
@@ -554,8 +619,27 @@ func (s PlutusV4Script) EvaluateContext(
 	budget ExUnits,
 	evalContext *cek.EvalContext,
 ) (ExUnits, error) {
+	usedExUnits, _, err := s.EvaluateContextWithLogs(
+		ctx,
+		scriptContext,
+		budget,
+		evalContext,
+	)
+	return usedExUnits, err
+}
+
+// EvaluateContextWithLogs is EvaluateContext that also returns the messages
+// the script emitted with the trace builtin, in emission order. The messages
+// are returned whether or not the script succeeds, and are nil when it traced
+// nothing.
+func (s PlutusV4Script) EvaluateContextWithLogs(
+	ctx context.Context,
+	scriptContext data.PlutusData,
+	budget ExUnits,
+	evalContext *cek.EvalContext,
+) (ExUnits, []string, error) {
 	if err := ctx.Err(); err != nil {
-		return ExUnits{}, err
+		return ExUnits{}, nil, err
 	}
 	var usedExUnits ExUnits
 	var err error
@@ -563,7 +647,7 @@ func (s PlutusV4Script) EvaluateContext(
 	machineBudget := exBudgetFromUnits(budget)
 	innerScript, err := decodePlutusScript([]byte(s), true)
 	if err != nil {
-		return usedExUnits, fmt.Errorf("decode cbor: %w", err)
+		return usedExUnits, nil, fmt.Errorf("decode cbor: %w", err)
 	}
 	program, err = decodePreparedPlutusProgram(
 		innerScript,
@@ -571,9 +655,9 @@ func (s PlutusV4Script) EvaluateContext(
 		evalContext,
 	)
 	if err != nil {
-		return usedExUnits, fmt.Errorf("decode script: %w", err)
+		return usedExUnits, nil, fmt.Errorf("decode script: %w", err)
 	}
-	consumedBudget, isUnit, runErr := runPooledPreparedContext(
+	consumedBudget, logs, isUnit, runErr := runPooledPreparedContext(
 		ctx,
 		cek.LanguageVersionV4,
 		evalContext,
@@ -587,9 +671,17 @@ func (s PlutusV4Script) EvaluateContext(
 	usedExUnits.Memory = consumedBudget.Mem
 	usedExUnits.Steps = consumedBudget.Cpu
 	if runErr != nil {
-		return usedExUnits, fmt.Errorf("execute script: %w", runErr)
+		return usedExUnits, logs, fmt.Errorf("execute script: %w", runErr)
 	}
-	return usedExUnits, nil
+	return usedExUnits, logs, nil
+}
+
+// PlutusScriptEvaluation is the result of one successful Plutus script run.
+type PlutusScriptEvaluation struct {
+	ExUnits ExUnits
+	// Logs holds the messages the script emitted with the trace builtin, in
+	// emission order, or nil if it traced nothing.
+	Logs []string
 }
 
 func PlutusScriptVersion(script Script) (uint, bool) {
@@ -1030,6 +1122,11 @@ func parseNativeScriptReference(
 	var threshold int64
 	if id == 3 {
 		fields = 3
+		if pos >= len(data) || data[pos]>>5 > 1 {
+			return ret, 0, errors.New(
+				"native script n-of-k threshold must be an integer",
+			)
+		}
 		thresholdLength, err := cbor.Decode(data[pos:], &threshold)
 		if err != nil {
 			return ret, 0, err
@@ -1220,6 +1317,18 @@ func validateNativeScriptConstructor(
 			constructor,
 		)
 	}
+	// Dijkstra (protocol version 12) is the first era whose maximum
+	// constructor is nativeScriptRequireGuardConstructor, and the first in
+	// which the reference ledger accepts indefinite-length byte strings
+	// (decodeBytesDefOrIndef). Earlier eras accept only the definite form.
+	if pubkey, ok := item.(*NativeScriptPubkey); ok &&
+		pubkey.hashIndefinite &&
+		maxConstructor < nativeScriptRequireGuardConstructor {
+		return errors.New(
+			"decode native script key hash: " +
+				"expected a definite-length byte string",
+		)
+	}
 	switch item := script.Item().(type) {
 	case *NativeScriptNofK:
 		for _, child := range item.Scripts {
@@ -1325,18 +1434,28 @@ type NativeScriptPubkey struct {
 	cbor.StructAsArray
 	Type uint
 	Hash []byte
+	// hashIndefinite records that Hash was encoded as an indefinite-length
+	// byte string. The reference ledger reads byte strings with
+	// decodeBytesDefOrIndef from protocol version 12 (Dijkstra) and with
+	// decodeBytesDefinite before it, so the era validation rejects this
+	// form for earlier eras (see validateNativeScriptConstructor).
+	hashIndefinite bool
 }
 
 // UnmarshalCBOR requires the signature hash to match its ledger-defined width.
+// The hash may be a definite- or an indefinite-length byte string; whether
+// the indefinite form is allowed depends on the era and is checked by
+// ValidateNativeScriptConstructors.
 func (s *NativeScriptPubkey) UnmarshalCBOR(data []byte) error {
-	// Check the declared length before decoding into a slice, which
-	// allocates in proportion to the declared item count.
-	if n, _, indefinite := cbor.ArrayInfo(data); !indefinite && n >= 0 &&
-		n != 2 {
-		return fmt.Errorf(
-			"native script pubkey must contain 2 fields, got %d",
-			n,
-		)
+	// Check the element count before decoding into a slice, which
+	// allocates in proportion to the item count. For an indefinite array
+	// this walks exactly two elements and rejects any more.
+	if err := ValidateCBORArrayLength(
+		data,
+		2,
+		"native script pubkey",
+	); err != nil {
+		return err
 	}
 	var fields []cbor.RawMessage
 	if _, err := cbor.Decode(data, &fields); err != nil {
@@ -1348,7 +1467,20 @@ func (s *NativeScriptPubkey) UnmarshalCBOR(data []byte) error {
 			len(fields),
 		)
 	}
-	if err := validateFixedLengthByteString(
+	_, _, hashIndefinite, err := byteStringHeader(fields[1])
+	if err != nil {
+		return fmt.Errorf("decode native script key hash: %w", err)
+	}
+	if hashIndefinite {
+		var hash [Blake2b224Size]byte
+		if err := unmarshalByteStringDefOrIndef(
+			fields[1],
+			hash[:],
+			"native script key hash",
+		); err != nil {
+			return err
+		}
+	} else if err := validateFixedLengthByteString(
 		fields[1],
 		Blake2b224Size,
 		"native script key hash",
@@ -1367,6 +1499,7 @@ func (s *NativeScriptPubkey) UnmarshalCBOR(data []byte) error {
 			len(decoded.Hash),
 		)
 	}
+	decoded.hashIndefinite = hashIndefinite
 	*s = NativeScriptPubkey(decoded)
 	return nil
 }
@@ -1436,10 +1569,50 @@ type NativeScriptInvalidHereafter struct {
 	Slot uint64
 }
 
+// nativeScriptRequireGuardConstructor is the Dijkstra-era script_require_guard
+// constructor, the highest native-script constructor of that era.
+const nativeScriptRequireGuardConstructor = 6
+
 type NativeScriptRequireGuard struct {
 	cbor.StructAsArray
 	Type       uint
 	Credential Credential
+}
+
+// UnmarshalCBOR decodes script_require_guard = [6, credential]. The
+// constructor exists only from Dijkstra (protocol version 12), where the
+// reference ledger reads byte strings with decodeBytesDefOrIndef, so the
+// credential hash may be a definite- or indefinite-length byte string.
+// Earlier eras reject the constructor in ValidateNativeScriptConstructors.
+func (s *NativeScriptRequireGuard) UnmarshalCBOR(data []byte) error {
+	// Bound the element count, definite or indefinite, before decoding
+	// into a slice (see NativeScriptPubkey.UnmarshalCBOR).
+	if err := ValidateCBORArrayLength(
+		data,
+		2,
+		"native script require guard",
+	); err != nil {
+		return err
+	}
+	var fields []cbor.RawMessage
+	if _, err := cbor.Decode(data, &fields); err != nil {
+		return err
+	}
+	if len(fields) != 2 {
+		return fmt.Errorf(
+			"native script require guard must contain 2 fields, got %d",
+			len(fields),
+		)
+	}
+	var decoded NativeScriptRequireGuard
+	if _, err := cbor.Decode(fields[0], &decoded.Type); err != nil {
+		return err
+	}
+	if err := decoded.Credential.unmarshalCBOR(fields[1], true); err != nil {
+		return err
+	}
+	*s = decoded
+	return nil
 }
 
 // Evaluate evaluates the native script against the given context.

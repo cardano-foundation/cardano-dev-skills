@@ -55,6 +55,30 @@ await built.submit();
 const txHash = built.txHash;
 ```
 
+### Spend an owner-locked Plutus output
+
+For the scaffold’s Hello validator, use the locked UTxO with its inline datum,
+the same script used to derive its address, and the owner’s wallet as the payer.
+The `Void` redeemer is an empty constructor. The guard adds the owner’s payment
+key hash to the required signers so Aiken sees it in `tx.extra_signatories`.
+
+```typescript
+import { guard, mConStr0, spend } from "@meshsdk/core";
+
+const redeemed = await builder.build(
+  [
+    spend.plutus({ utxo: lockedUtxo, script, redeemer: { data: mConStr0([]) } }),
+    guard.pubKey({ keyHash: ownerHash }),
+  ],
+  { payer: wallet },
+);
+
+await redeemed.sign();
+await redeemed.submit();
+```
+
+`ownerHash` is the payment key hash stored in the inline datum.
+
 ---
 
 ## Evolution SDK

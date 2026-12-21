@@ -5,7 +5,7 @@ description: Why and how providers abstract blockchain data access
 
 ## Abstract
 
-Cardano has multiple blockchain data providers (Blockfrost, Kupmios, Maestro, Koios) with different APIs, authentication methods, and data formats. The provider layer creates a unified interface over these differences—application code works identically regardless of provider choice. The abstraction is deliberately thin: it provides exactly what the SDK needs (UTxO queries, protocol parameters, transaction submission, script evaluation) without exposing provider-specific features. This focused design prevents leaky abstractions and enables transparent provider switching.
+Cardano has multiple blockchain data providers (Blockfrost, Kupmios, Koios, Blockchain Applied) with different APIs, authentication methods, and data formats. The provider layer creates a unified interface over these differences—application code works identically regardless of provider choice. The abstraction is deliberately thin: it provides exactly what the SDK needs (UTxO queries, protocol parameters, transaction submission, script evaluation) without exposing provider-specific features. This focused design prevents leaky abstractions and enables transparent provider switching.
 
 ## Purpose and Scope
 
@@ -33,27 +33,27 @@ graph TD
     
     BF["[2] Blockfrost"]
     KP["[2] Kupmios"]
-    MA["[2] Maestro"]
     KO["[2] Koios"]
+    BCA["[2] Blockchain Applied"]
     
     Client --> Interface
     
     Interface -.-> BF
     Interface -.-> KP
-    Interface -.-> MA
     Interface -.-> KO
+    Interface -.-> BCA
     
     BF --> Network[Blockchain Network]
     KP --> Network
-    MA --> Network
     KO --> Network
+    BCA --> Network
     
     style Interface fill:#8b5cf6,stroke:#4c1d95,stroke-width:3px,color:#ffffff
     style Client fill:#ecf0f1,stroke:#34495e,stroke-width:3px,color:#2c3e50
     style BF fill:#3b82f6,stroke:#1e3a8a,stroke-width:3px,color:#ffffff
     style KP fill:#3b82f6,stroke:#1e3a8a,stroke-width:3px,color:#ffffff
-    style MA fill:#3b82f6,stroke:#1e3a8a,stroke-width:3px,color:#ffffff
     style KO fill:#3b82f6,stroke:#1e3a8a,stroke-width:3px,color:#ffffff
+    style BCA fill:#3b82f6,stroke:#1e3a8a,stroke-width:3px,color:#ffffff
     style Network fill:#2ecc71,stroke:#27ae60,stroke-width:4px,color:#ffffff
 `} />
 
@@ -81,13 +81,13 @@ graph LR
     
     Type -->|blockfrost| BF[url + projectId]
     Type -->|kupmios| KP[kupoUrl + ogmiosUrl]
-    Type -->|maestro| MA[network + apiKey]
     Type -->|koios| KO[url + token?]
+    Type -->|blockchainApplied| BCA[baseUrl + token]
     
     BF --> Factory["[2] Provider Factory"]
     KP --> Factory
-    MA --> Factory
     KO --> Factory
+    BCA --> Factory
     
     Factory --> Instance["[3] Provider Instance"]
     

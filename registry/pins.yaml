@@ -21,7 +21,7 @@
 "Aiken": 7644b3879af2fc9d25df35249fb9b688c17238b1
 "Aiken BLS Signatures": 31fe5e6e0a1fa262c2d61579a41dae4cedf4eb61
 "Aiken Design Patterns": 1e8d8ce84fe8c0ed9ab3257c2076049fee86bd29
-"Aiken Examples": b298f3fe77a8f4704c79167294ab289f29c191fc
+"Aiken Examples": 932ea64bcf6077ae25affa3fedc3c986e1e127e4
 "Aiken Stdlib": 8e43f28e39f5394f9913109a75ad52054ff29c71
 "Aiken ZKP Verifiers": d0617114c93a31542e3ab0c85970b386b9c67751
 "Amaru": b9229d7e70f03a01a3b6a859d02bb32eb765524f
@@ -29,19 +29,19 @@
 "BLS12-381 Examples and Standards": 58dc197d9b8c98150412ea3ccf6acd2f11fff44f
 "Blockfrost OpenAPI": 1d4d5d8bac8f0c641eea5c6f7b1f3fbbed8d1505
 "Buildooor": 284672f467a054cd7170d8be13cd581eb19f3987
-"CHaP": daa7423dec951bde8f103879b262c0aaf999c35b
+"CHaP": f89931612de3b2e554ae38042be325c15d0f7be1
 "CIP-113 Programmable Tokens": 369e8c280609208b388c77937dc3a18e02561b0a
-"CIP-113 Programmable Tokens Platform": a4263cc9665226b03783a8b428521a954c83896f
+"CIP-113 Programmable Tokens Platform": 8abd640c1cfe6735df20051d9da5204efc9756d2
 "CIP-113 SDK (TypeScript)": 547132ccd417be670534098a8b1cb3d5d2715243
 "CIPs": 04cb130cd7003de9e19f404e69f5549b8b5b8670
 "Cardano Addresses": 381ad38c11a8c189071dd63c81f492e6fa15e49b
-"Cardano CLI": f4c574982ca68effd3887134d09e2a68026e49a0
+"Cardano CLI": 0343e9377de2ea5953303439fc31244d59097ada
 "Cardano Connect with Wallet": 83c55f4788483218d1446d02930a777921dc3b6e
 "Cardano Constitution": 3d4c0d9cc76ee4a4b02cc9742bd4d92bc408ffe2
 "Cardano Docs": 453c3de8825b3b0053b69c4f91d9f6bc8d0d1b41
 "Cardano GraphQL": fcfe3154115ef176788a60b2eae925ee42aabd7c
-"Cardano Ledger": 01b5a904593dc5360efe88478692ed9bf7e0d42f
-"Cardano Ledger API Blaster": 3dd048e3eb8619007a4bd7e2f5f9c03e18f2bf74
+"Cardano Ledger": 03f4706cd892013701c859ac433aad9de1c017b0
+"Cardano Ledger API Blaster": 3360ab4058d96d1b3bdb525676f10983d58a299d
 "Cardano Node Antithesis": 14981ee62ec21f58af4d34fcf26b140b6cc51a7f
 "Cardano Node Wiki": 2b069655b5cacda7be6c2ac21a4fa159ec6a4c09
 "Cardano Serialization Lib": 6b4253814f1831fee06cda2718fd47174960ace1
@@ -52,7 +52,7 @@
 "Charli3 Pull Oracle SDK": acc01827e66c04b7f83c801a4e63603d6e641dea
 "DB-Sync": c49b7268a2f33ed0eb2e3341ad8fa15005fddfad
 "Developer Portal": 0d77dd008bfd1414dc9461c967eb3590740cf98c
-"Developer Portal Templates": 46ee59ef5be02f8060aef3d4e7686aedfffc8372
+"Developer Portal Templates": 0d77dd008bfd1414dc9461c967eb3590740cf98c
 "Dingo": c071be68ad6c0419fe7b00b456817551811f783a
 "Dolos": 8d21c1ba0390d394e995aac3574b568db99c0105
 "Evolution SDK": 1ab6e0a30cedcd7e95fa7c4ed9752ada5fe6aa4d
@@ -69,24 +69,24 @@
 "Mithril": ef6592f9ad395fc26a773f5ad1aeda8474377c2b
 "Ogmios": 435189aea2d9a047dc395a6f1cdef737d52f1cbe
 "OpShin": 9353152af41a0cfd273ab8060ccffac8aba7be2d
-"Oura": c60a8f889527842e7dbc8ed32e41a703b5e24e6b
+"Oura": a03237370ba8b6441b0f48491603b0eafde5024a
 "Ouroboros Leios": 93e45cc61b7361db1074df8f3a4842e45a104efa
 "Pallas": 4b250ef914aa99eba7c29780b63311c515dafb16
 "Pebble": 9f40a8a6ef52875f1b24dbd6ca67a03ea59f1873
 "Plinth": ec30ff5d83cb64ad07e9e83c2e66405887953f80
 "Plutarch": 84f02d544c10d67084c8a0e304758ec8cfbc5dd7
 "PyCardano": ad026fa45a98e664ec071e23a4ff9f5c48b7578b
-"Pyth Lazer Cardano": 511def93bb69c1c0835660effb3676c90233e1ab
+"Pyth Lazer Cardano": 75aa0e3f04511bdea5b77aacb4d76d03a10d4c21
 "SanchoNet": b4ece78e1552ba4e61426fb4fa53aead0e18da4a
 "Scalus": 7d420e89a2a0c72c9e79f798e1a67e5be77ec346
 "Tx3": e831043ee4cd55eaedc28be8c3da631e713e2eb4
 "UTxORPC Go SDK": c6856c8c27fc7d3895ff27d1ab67212e32d128b0
 "Yaci DevKit": d93538a264cdf3e74d291598f46daa90d0db57b4
 "Yaci Store": b2ac68e92cce1966c930e6f59fbb1fa0c192df1e
-"Yaci Store MCP": 7e168f0aacb5270a9df1f2a5ea1a1c3c26d837a7
+"Yaci Store MCP": b2ac68e92cce1966c930e6f59fbb1fa0c192df1e
 "blockfrost-go": 7c2f324c451977a542722ebcb6ec1c70f3d26b1e
 "cardano-client-lib": 4649b91433f2c5558f5f1035df7e27c31e97a1aa
-"cardano-js-sdk": 48019e49c826ea77d81be0e2d2907f94406f5e04
+"cardano-js-sdk": 5cb7cf11631760e650eb578408d76807c5a1f6b4
 "cip30-test-wallet": 5a3d622021cc8f5b90377d0bf094d9bcfbb004f6
 "gOuroboros": 053ba6de75744926ab0a147934aff4f4e8e19447
 "haskell.nix": 87fb9b837717c634c9686f50d0d910d4df144e39

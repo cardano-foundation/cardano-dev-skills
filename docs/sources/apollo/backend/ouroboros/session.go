@@ -199,7 +199,7 @@ func (s *session) handshake(raw net.Conn) (*gouroboros.Connection, *connHealth, 
 		// The timer closed the transport, so even a handshake that finished
 		// at the same moment left an unusable connection.
 		if err == nil {
-			_ = conn.Close()
+			_ = conn.Close(context.Background())
 		}
 		return nil, nil, fmt.Errorf("node-to-client handshake: no answer within %v", s.handshakeTimeout)
 	}
@@ -230,7 +230,7 @@ func (s *session) closeLocked() error {
 	if s.conn != nil {
 		// Close returns after the connection's error channel is closed, so
 		// the health watcher has finished.
-		_ = s.conn.Close()
+		_ = s.conn.Close(context.Background())
 		<-s.health.done
 		cause = s.health.err
 	}

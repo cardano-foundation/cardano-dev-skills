@@ -1,6 +1,227 @@
 This file contains a summary of changes to Haskell.nix and `nix-tools`
 that will impact users.
 
+## December 18, 2026
+
+  * Evaluation no longer builds the `spdx-json` derivation when nixpkgs
+    ships an SPDX license list version that has no copy in `materialized/`.
+    The license list is then read straight from nixpkgs'
+    `spdx-license-list-data` output, which can be substituted from
+    cache.nixos.org, so evaluating with `--max-jobs 0` works on a cold
+    store.  A copy of SPDX 3.28.0 (nixpkgs 26.05 and unstable) is added
+    too, so those need no import from derivation for it.  No derivation
+    changes.  See #2734.
+  * Cross compilers: `haskell-nix.roots` now also links the plans of the
+    iserv-proxy projects' build-platform twins (`buildProject`).  The
+    profiled iserv-proxy-interpreter's twin has a plan of its own (its
+    `profiling: True` cabal.project with the build platform's compiler),
+    and evaluating a cross project (one with Template Haskell at least)
+    needs it, but it was in no Hydra job.
+    Evaluating with `--max-jobs 0` failed on a cold store when the binary
+    cache did not have it.  Only `roots` changes, no project derivation
+    does.  See #2734.
+
+## December 17, 2026
+
+  * v1 builder: the unit id of a library now depends on its source,
+    patches, GHC options and configure flags, as it does with
+    cabal-install and the v2 builder, not only on its version, flags and
+    dependencies.  Two different builds of a package used to get the same
+    id and shared library name, and HLS could fail with `undefined symbol`
+    when a project built one of HLS's own dependencies with other GHC
+    options (#2731).  All libraries built with the v1 builder are rebuilt.
+    If you set `--ipid` in `configureFlags` to work around this, you can
+    remove it.
+  * v2 builder: dynamically linked executables and shared libraries keep
+    the rpath to every dependency they load.  Executables used to lose
+    the rpath to the slices of their non-boot dependencies, and a library
+    whose dependencies' shared libraries shared a directory kept only one
+    of them (on macOS, a ghc914-sh executable linked with `-dynamic`
+    could not find `libHSrts-fs`).  All v2 slices and the ghc914-sh
+    compilers are rebuilt.
+
+## December 16, 2026
+
+  * v1 builder, musl: `LD_LIBRARY_PATH` (the musl libstdc++, for Template
+    Haskell code that uses C++) is now set for ghc and haddock only, not
+    for the whole build.  Build tools that are glibc C++ programs, such
+    as `protoc`, crashed when they loaded the musl libstdc++.  Test runs
+    (`haskellLib.check`) still have it.  All musl components built with
+    the v1 builder will rebuild.
+
+    Musl shells that use the v1 ghc wrapper (v1 `shellFor`, `env`, and
+    `ghcWithPackages` and `ghcWithHoogle` with either builder) now set it
+    for ghc and haddock too.  Template Haskell code that uses C++ works in
+    them now, but glibc C++ programs that ghc itself runs (`protoc` from a
+    `-pgmF` preprocessor for instance) will crash.  Running those directly
+    in the shell still works.
+
+## December 15, 2026
+
+  * GHC 9.14 cross compilers (every target, was armv7a Android only) and
+    `ghc914-sh`: when the external interpreter dies during a Template
+    Haskell splice, the build now fails at once with the real error
+    instead of hanging at the next splice (GHC #28243).
+
+## December 14, 2026
+
+These four changes make evaluating a project much cheaper without
+changing what it builds.  For cardano-node's hydra jobs, for example,
+evaluation allocates 13.4 GB instead of 23.6 GB and needs 3.1 GB of
+memory instead of 10.7 GB.  The derivations should be the same as
+before, so updating a project to them should not rebuild anything (other
+entries may).
+
+A project needs no changes unless it reads the module system's
+`options` for packages (see the third and fourth items).  Some modules
+make packages slow to evaluate again (see the fourth item): a
+per-package rule written that way loses most of the saving.  To check
+an update, compare the drvPaths of the project's jobs before and after
+it.  If they differ, also evaluate with `rawPlanPackages = false`; if that
+gives the old drvPaths, please report it with the module that makes the
+difference.
+
+  * `shellFor` no longer evaluates the project again for each call.  It
+    was `(appendModule { shell = args; }).shell`; now it merges `args`
+    into the project's `shell` option.  The shells are the same as
+    before, including the cross shells of `crossPlatforms` (which get the
+    arguments too) and the project's overlays (`extend`,
+    `appendOverlays`), which are applied to `shell` as before.  A project
+    that makes several shells with `shellFor` no longer pays for a
+    package set for each.
+
+  * Shells with `withHoogle` and no `tools.hoogle` now share one hoogle
+    per compiler (`haskell-nix.shellHoogle` and `shellHoogle'`).  Before,
+    each shell evaluated hoogle's project of its own.
+
+  * The options of `modules/component-options.nix` and
+    `modules/package-options.nix` (`ghcOptions`, `doHaddock`,
+    `configureFlags` and the rest of those that a package or component
+    inherits from the level above) are now declared only for the package
+    set, not again for every package and component.  Setting them on a
+    package or component, and reading them from `config`, works as
+    before.  Misspelt options give the same errors as before.  Evaluating
+    a package set takes about a third less time and memory.
+
+    `options.packages.<name>.<option>` and
+    `options.packages.<name>.components.<...>.<option>` no longer exist
+    for these options.  Code that reads their `definitions`, `isDefined`
+    or `highestPrio` there needs to look at the values instead.
+    Declaring one of these options again for a package (in a per-package
+    rule, for example) used to be an error ("already declared").  It is
+    now allowed, but it makes a separate option that does not inherit the
+    value of the level above.
+
+  * The packages of a cabal project (`cabalProject`, `cabalProject'`,
+    and flakes and `hix` made from them) are now made straight from its
+    plan.  The definitions the project has for `packages.<name>` (by
+    package name or by unit id) are merged into them option by option.
+    Stack projects are evaluated as before.
+
+    The package configs are the same as before.  Function modules
+    (`packages.foo = { config, ... }: { ... }`) are called with the
+    package's config, as the module system would call them, and `mkIf`,
+    `mkMerge` and priorities work as before.  A package is still
+    evaluated as a submodule (as slowly as before) when one of its
+    modules needs the module system:
+      - a module that declares options, or sets `_module`,
+        `freeformType` or `disabledModules`;
+      - a function module that asks for `options` (or `extendModules`,
+        `moduleType`, `_prefix` or `_class`);
+      - a function module for a component
+        (`packages.foo.components.library = { config, ... }: ...`);
+      - a definition of `allComponent` or `_module`;
+      - a definition of an option that does not exist, so that the
+        error is the module system's.
+
+    Per-package rules still work, and they are subject to the same
+    conditions.  These are modules that declare
+    `options.packages = lib.genAttrs config.package-keys (_:
+    lib.mkOption { type = lib.types.submodule rule; })`, as cardano-node
+    does to add `-Werror` to its local packages.  A rule is called for
+    every package, so if it needs the module system (for example if
+    `rule` declares options, or asks for `options`), every package is a
+    submodule again and most of this change's saving is lost.
+    Something like `{ config, lib, ... }: lib.mkIf config.package.isLocal
+    { ... }` keeps it.
+
+    `options.packages.<key>` no longer has sub-options.  The
+    `install-plan` modules define `plan-planned` and
+    `plan-configure-args` rather than `packages`.  Setting
+    `rawPlanPackages = false` in a project module evaluates every package
+    as a submodule, as before this change; use it to rule this change
+    out when debugging.
+
+## December 12, 2026
+
+  * GHC 9.8 to 9.14 and `ghc914-sh`, every platform: libraries are passed
+    to the linker in a deterministic order, so linked outputs are
+    reproducible across machines (GHC #26838, backported).  This was
+    already done for Android with 9.14.
+  * `ghc914-sh`: the runtime linker handles x86_64 Darwin thread-local
+    variables (TLV relocations) in loaded objects.
+
+## December 11, 2026
+
+  * aarch64-darwin with GHC 9.10 and later: the rts is built without the
+    large address space again, as it was up to 9.8 and is for `ghc914-sh`
+    (`disableLargeAddressSpace` defaults to true there, for iOS apps).
+    Since 9.10 the setting had not reached the rts, so programs reserved
+    1 TiB of address space at start-up.  To keep the large address space,
+    use the compiler's `.override { disableLargeAddressSpace = false; }`.
+
+  * Android targets are reported to Cabal as Android again with GHC 9.10
+    and later (hadrian and `ghc914-sh`), as they were up to 9.8:
+    `os(android)` and, on armv7a, `arch(arm)` are now true and `os(linux)`
+    is false.  The compilers had been reporting `armv7-unknown-linux` /
+    `aarch64-unknown-linux`.  An Android project whose dependencies
+    have been taking their `os(linux)` branches will now take their
+    Android ones, which may change what they build.
+  * armv7a-android with GHC 9.12.3 and later: module initializers run
+    again.  Foreign exports are registered and cost-centre, IPE and HPC
+    data are set up.
+  * armv7a-android with GHC 9.14: bytestring's UTF-8 validation no longer
+    crashes (SIGBUS) on unaligned input.
+  * Android with GHC 9.10 and later: `disableLargeAddressSpace` (and so
+    `.smallAddressSpace`) takes effect again on 64-bit targets.
+  * Android with GHC 9.14: libraries are passed to the linker in a
+    deterministic order, so builds are reproducible across machines.
+
+## December 10, 2026
+
+  * Ready-made CI shells ("devx"): a GHC (its `.small` variant), cabal,
+    the common C libraries and optionally HLS and hlint, the IOG
+    libraries, or a static (musl) or JavaScript toolchain.  Hydra builds
+    them and they are published to `ghcr.io/ican-group/devx` for each
+    master commit; the `ican-group/haskell.nix/.github/actions/devx`
+    action installs one in a GitHub Actions job (`shell: devx {0}`).
+    They are also flake outputs
+    (`nix develop .#devx.x86_64-linux.shells.ghc912-iog`).  See
+    [devx shells](https://ican-group.github.io/haskell.nix/reference/devx.html).
+  * devx shells for aarch64-linux (GitHub's `ubuntu-24.04-arm` runners):
+    native `ghc914` and `ghc914-sh` shells for now.  Hydra builds them
+    (`hydraJobs.aarch64-linux.devx`) although CI does not otherwise cover
+    aarch64-linux.
+  * The flake's `devShells` are now those of the compilers CI tests
+    (`ghc967`, `ghc984`, `ghc9103`, `ghc9124`, `ghc9142`, `ghc9142llvm`,
+    `ghc914-sh`), all with the default compiler's cabal-install.  Every
+    `nix develop` of the flake used to fail evaluating the shells of
+    older GHCs.
+
+## December 7, 2026
+
+  * Hadrian-built GHCs (9.4 and later) now put their profiling libraries
+    in a separate `prof` output, and their `out` output no longer refers
+    to `prof` or `doc`.  `haskell-nix.compiler.<ghc>` is still the whole
+    GHC: a small derivation that merges `out` and `prof` with symlinks
+    (docs in `doc`), with the same closure as before.  `.small` is now
+    that build's `out` (1.2 GiB instead of 3.2 GiB for ghc9142 on
+    x86_64-linux), so it no longer needs a second GHC build, and it keeps
+    the profiled RTS ways in its `settings` (`-prof` fails for want of
+    the libraries).  The JavaScript and WebAssembly GHCs, which have no
+    profiling libraries, are not split.  `splitOutputs = false` restores
+    the old single build.  Every hadrian GHC is rebuilt once.
+
 ## December 6, 2026
 
   * The GHCs haskell.nix builds itself (all but `ghc914-sh`) have a

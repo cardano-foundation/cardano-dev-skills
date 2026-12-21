@@ -1,10 +1,12 @@
 # Groth16 from first principles — Installment 2: Optimizations and the trusted-setup ceremony
 
-> **Installment 2 of 5.** In [Installment 1](zkp-from-first-principles.md) we built the entire Groth16 pipeline from first principles: R1CS → QAP → trusted setup → proof → pairing check, walking a tiny 5-constraint `SumOfProducts` circuit through 16 printable binaries. Along the way we deliberately leaned on the *dev* ceremony — fixed, deterministic scalars — so that every intermediate value is reproducible.
+> **Installment 2 of 5.** In the [Installment 1 blog post](https://cardanofoundation.org/blog/zkp-principles-to-production) we built the entire Groth16 pipeline from first principles: R1CS → QAP → trusted setup → proof → pairing check, walking a tiny 5-constraint `SumOfProducts` circuit through 16 printable binaries. Along the way we deliberately leaned on the *dev* ceremony — fixed, deterministic scalars — so that every intermediate value is reproducible.
 >
 > The dev pipeline is correct, but it is also **slow, memory-hungry, single-party, and capped at 14 constraints**. This installment replaces each bottleneck with a production technique, and it does so the way the codebase actually grew: **one implementation at a time**, from the monomial baseline (Implementation 1) through the FFT engine (2), Pippenger MSM (3), the Circom adapter (4), on-the-fly QAP (5), sparse matrices (6), and h-query compression (7). Each section explains the bottleneck in plain words, shows the fix, and then hands you the exact CLI commands to see the difference for yourself — with real before/after numbers.
 >
-> After the sprint we turn to the production **trusted-setup ceremony** — why the scalars must be secret, how a known `τ` becomes a forgery factory, and how a multi-party MPC ceremony keeps `τ` unknown forever (this part is already written below). We close by surveying the landscape beyond Groth16 and where this stack goes next.
+> After the sprint we turn to the production **trusted-setup ceremony** — why the scalars must be secret, how a known `τ` becomes a forgery factory, and how a multi-party MPC ceremony keeps `τ` unknown forever — and we run the production-shaped Groth16 E2E.
+>
+> We then review **Nova** in this repo (NIFS folding + Groth16 compression, with a small trusted setup) and run it E2E. Finally, we run both **zkVMs** (OpenVM, Jolt) E2E and close with a solid comparison table.
 >
 > We're writing this document the same way we built the code: **section by section.** Right now you're reading through Implementations 2 through 7 in full. Each section is self-contained, so you can jump in anywhere.
 
@@ -15,27 +17,39 @@
 **Part One — the optimization sprint**
 
 - [How to follow along](#how-to-follow-along)
-- [The baseline: Implementation 1 — dense monomial](#the-baseline-implementation-1--dense-monomial)
+- [The baseline: Implementation 1 — dense monomial](#the-baseline-implementation-1-dense-monomial)
 - [The optimization sprint](#the-optimization-sprint)
-- [Implementation 2 — FFT: polynomial arithmetic, O(n²) → O(n log n)](#implementation-2--fft)
+- [Implementation 2 — FFT: polynomial arithmetic, O(n²) → O(n log n)](#implementation-2-fft)
   - [A first real circuit: Poseidon](#a-first-real-circuit-poseidon)
   - [Try it on a slightly bigger circuit](#try-it-on-a-slightly-bigger-circuit)
-- [Implementation 3 — Pippenger MSM](#implementation-3--pippenger-msm)
-- [Implementation 4 — the Circom adapter](#implementation-4--the-circom-adapter)
-- [Implementation 5 — Full proving key + on-the-fly QAP](#implementation-5--full-proving-key--on-the-fly-qap)
-- [Implementation 6 — sparse matrices](#implementation-6--sparse-matrices)
-- [Implementation 7 — h-query scalar compression + parallel proof assembly](#implementation-7--h-query-scalar-compression--parallel-proof-assembly)
+- [Implementation 3 — Pippenger MSM](#implementation-3-pippenger-msm)
+- [Implementation 4 — the Circom adapter](#implementation-4-the-circom-adapter)
+- [Implementation 5 — Full proving key + on-the-fly QAP](#implementation-5-full-proving-key-on-the-fly-qap)
+- [Implementation 6 — sparse matrices](#implementation-6-sparse-matrices)
+- [Implementation 7 — h-query scalar compression + parallel proof assembly](#implementation-7-h-query-scalar-compression-parallel-proof-assembly)
 
 **Part Two — the trusted-setup ceremony**
 
 - [The trusted-setup ceremony](#the-trusted-setup-ceremony)
-  - [Why the scalars must be secret and random](#why-the-scalars-must-be-secret-and-random)
+- [Why the scalars must be secret and random](#why-the-scalars-must-be-secret-and-random)
 - [The scalars and who must not know them](#the-scalars-and-who-must-not-know-them)
 - [The ceremony in our repository](#the-ceremony-in-our-repository)
+- [E2E: production-shaped Groth16 (the sprint's end state)](#e2e-production-shaped-groth16-the-sprints-end-state)
+- [`phase2` — the production MPC ceremony](#phase2-the-production-mpc-ceremony)
 
-- [Nova vs Groth16 — the folding trick, up close](#nova-vs-groth16--the-folding-trick-up-close)
-- [The landscape beyond Groth16 — where Nova fits](#the-landscape-beyond-groth16--where-nova-fits)
-- [Farewell — and what's next](#farewell--and-whats-next)
+**Part Three — Nova (trusted setup)**
+
+- [Nova vs Groth16 — the folding trick, up close](#nova-vs-groth16-the-folding-trick-up-close)
+- [E2E: Nova Impl 9 (NIFS + Groth16 compression)](#e2e-nova-impl-9-nifs-groth16-compression)
+
+**Part Four — zkVMs**
+
+- [E2E: zkVMs (OpenVM and Jolt) — the no-circuit alternative](#e2e-zkvms-openvm-and-jolt-the-no-circuit-alternative)
+- [The landscape beyond Groth16 — where Nova fits](#the-landscape-beyond-groth16-where-nova-fits)
+
+**Farewell**
+
+- [Farewell — and what's next](#farewell-and-whats-next)
 
 ---
 
@@ -127,26 +141,24 @@ The codebase organizes its growth into a ladder of implementations. Each rung ke
 
 | Impl | Engine | Prover | What it fixes | Status |
 |------|--------|--------|---------------|--------|
-| 1 | `DenseQapEngine` | `NaiveProver` | Baseline: Lagrange + dense polynomials + scalar-by-scalar MSM | [done] Installment 1 |
-| 2 | `FftQapEngine` | `NaiveProver` | Polynomial ops O(n²) → O(n log n); unlocks any circuit size | [done] **this section** |
-| 3 | `FftQapEngine` | `PippengerProver` | Proof assembly O(n) → O(n log n) batched MSM | [done] **this section** |
-| 4 | Circom adapter `.r1cs`/`.wtns` | — | Consume real circuits instead of hard-coded matrices | [done] **this section** |
-| 5 | Full proving key + on-the-fly QAP | — | Drops the per-proof QAP, makes a ceremony meaningful | [done] this section |
-| 6 | Sparse matrices | — | Memory O(n²) → O(#non-zero entries) | [done] this section |
-| 7 | h-query scalar compression | — | Cuts proving-key size & drops the h MSM | [done] this section |
+| 1 | `DenseQapEngine` | `NaiveProver` | Baseline: Lagrange + dense polynomials + scalar-by-scalar MSM | [Installment 1](#the-baseline-implementation-1-dense-monomial) |
+| 2 | `FftQapEngine` | `NaiveProver` | Polynomial ops O(n²) → O(n log n); unlocks any circuit size | [Implementation 2 — FFT](#implementation-2-fft) |
+| 3 | `FftQapEngine` | `PippengerProver` | Proof assembly O(n) → O(n log n) batched MSM | [Implementation 3 — Pippenger MSM](#implementation-3-pippenger-msm) |
+| 4 | Circom adapter `.r1cs`/`.wtns` | `PippengerProver` | Consume real circuits instead of hard-coded matrices | [Implementation 4 — Circom adapter](#implementation-4-the-circom-adapter) |
+| 5 | Full proving key + on-the-fly QAP | `PippengerProver` | Drops the per-proof QAP, makes a ceremony meaningful | [Implementation 5 — on-the-fly QAP](#implementation-5-full-proving-key-on-the-fly-qap) |
+| 6 | Sparse matrices | `PippengerProver` | Memory O(n²) → O(#non-zero entries) | [Implementation 6 — sparse matrices](#implementation-6-sparse-matrices) |
+| 7 | h-query scalar compression | `PippengerProver` | Cuts proving-key size & drops the h MSM | [Implementation 7 — h-query compression](#implementation-7-h-query-scalar-compression-parallel-proof-assembly) |
 
 The same seven rungs, pictured as a ladder — every rung below feeds the one above:
 
 ```mermaid
 flowchart TB
-    R1["1 · dense monomial — the baseline engine"] --> R2["2 · FFT — polynomial ops O(n log n)"]
-    R2 --> R3["3 · Pippenger — batched multi-scalar multiplication"]
-    R3 --> R4["4 · Circom adapter — real .r1cs / .wtns inputs"]
-    R4 --> R5["5 · on-the-fly QAP — drops the per-proof polynomial build"]
-    R5 --> R6["6 · sparse matrices — memory O(number of non-zero entries)"]
-    R6 --> R7["7 · h-query scalar compression — smaller key, no h MSM"]
-    class R1,R2,R3,R4,R5,R6,R7 built
-    classDef built fill:#e4f4e4,stroke:#2e7d32,color:#1b5e20
+    R1["1 dense monomial<br/>baseline engine"] --> R2["2 FFT<br/>polynomial ops O n log n"]
+    R2 --> R3["3 Pippenger<br/>batched multi scalar multiplication"]
+    R3 --> R4["4 Circom adapter<br/>real r1cs and wtns inputs"]
+    R4 --> R5["5 on the fly QAP<br/>drops per proof polynomial build"]
+    R5 --> R6["6 sparse matrices<br/>memory O non zero entries"]
+    R6 --> R7["7 h query scalar compression<br/>smaller key no h MSM"]
 ```
 
 All seven rungs are built (green).
@@ -157,9 +169,9 @@ Every later rung builds on the one before it, and all of them keep Implementatio
 
 ## Implementation 2 — FFT
 
-The goal, in one sentence: **replace the O(n²) polynomial bookkeeping of Implementation 1 with FFT, so that a circuit the dense engine could never even build becomes a routine 5-second prove.**
+The goal, in one sentence: **replace the O(n²) polynomial bookkeeping of Implementation 1 with FFT, so that a circuit the dense engine could never even build becomes a routine proving job.**
 
-> **What we're improving:** polynomial arithmetic — every `u_i(τ)`, every product `l·r`, every quotient division paid O(n²) because the code walked monomials one by one.
+> **What we're improving:** polynomial arithmetic — every `u_i(x)`, every product `l·r`, every quotient division paid O(n²) because the code walked monomials one by one.
 > **The idea:** work in the Lagrange basis over a roots-of-unity domain so that evaluation, multiplication, and division all collapse to pointwise O(N) operations — each backed by an O(N log N) FFT or IFFT.
 > **Why it's reasonable:** the DFT is the unique linear isomorphism between coefficient and evaluation forms, and roots-of-unity give it the butterfly structure that makes it O(N log N); no approximation, no new algebra, just a change of basis.
 
@@ -197,20 +209,20 @@ The same polynomial, two passports, and the price of each operation in each one:
 
 ```mermaid
 flowchart LR
-    subgraph coef["coefficient passport"]
-        C["P(x) = c0 + c1·x + c2·x2 + ..."]
+    subgraph coef["coefficient form"]
+        C["P x = c0 plus c1 x plus c2 x2 plus etc"]
     end
-    subgraph eval["evaluation passport"]
-        E["P(x0), P(x1), ..., P(xN-1)"]
+    subgraph eval["evaluation form"]
+        E["values P x0 P x1 etc P xN 1"]
     end
-    C <-->|"FFT / inverse FFT · O(n log n)"| E
-    C -->|"multiplying · schoolbook"| SLOW["O(n2) · slow"]
-    E -->|"multiplying · pointwise"| FAST["O(n) · fast"]
+    C <-->|"FFT or inverse FFT"| E
+    C -->|"schoolbook multiply"| SLOW["cost O n squared"]
+    E -->|"pointwise multiply"| FAST["cost O n"]
 ```
 
 Note the price difference on the bottom two rows — *that* is the win Implementation 2 harvests.
 
-**Ingredient 2: pick the right points.** The FFT is fast specifically because it evaluates at very special points: the **N-th roots of unity** — the N numbers `ω⁰, ω¹, …, ω^{N−1}` in our field with the property that `ω^N = 1`. Their beauty is algebra: because they close under multiplication (`ω^i · ω^j = ω^{i+j mod N}`), evaluating a polynomial at all of them can be shared and reused — that sharing is precisely where the log factor comes from. (Rest assured: over BLS12-381's scalar field there are roots of unity of every power-of-two size we will ever need, up to 2²⁵⁵.)
+**Ingredient 2: pick the right points.** The FFT is fast specifically because it evaluates at very special points: the **N-th roots of unity** — the N numbers `ω⁰, ω¹, …, ω^{N−1}` in our field with the property that `ω^N = 1`. Their beauty is algebra: because they close under multiplication (`ω^i · ω^j = ω^{i+j mod N}`), evaluating a polynomial at all of them can be shared and reused — that sharing is precisely where the log factor comes from. (Rest assured: over BLS12-381's scalar field there are roots of unity of every power-of-two size we will ever need, up to 2³² — the scalar field's full 2-adicity.)
 
 For a circuit with `n` constraints we:
 
@@ -226,9 +238,9 @@ Everything downstream now falls out of these two choices:
 
 - **The quotient uses a vanishing-poly division.** `T(x) = x^N − 1` is a "vanishing polynomial" over our domain, and dividing by it has a dedicated fast routine (`divide_by_vanishing_poly`). Combined with the FFT-based product `l·r` (pointwise, O(N)), the whole quotient step drops from quadratic to O(N log N).
 
-That's the whole optimization. Nothing about the *proof* changes — same witness, same QAP identity, same A/B/C, same pairing check. We only changed *where we stand* and *how we compute*. It deserves emphasis:
+That's the whole optimization. Nothing about the *proof system* changes — same witness, same QAP identity, same `A/B/C` shape, same pairing check. We only changed *where we stand* (the evaluation domain, so the concrete proof bytes differ) and *how we compute*. It deserves emphasis:
 
-> **Implementation 2 is not a different proof system. It is the same proof system with cheaper machinery.** Swapping the engine does not change a single proof that Installment 1 verified — it changes the price of producing it.
+> **Implementation 2 is not a different proof system. It is the same proof system with cheaper machinery.** Swapping the engine does not change the statements the system can prove — it changes the coordinate domain (hence the proof bytes) and the price of producing them.
 
 ### The code change is one word
 
@@ -266,10 +278,10 @@ cd groth16-prover
 cargo run --release --features bins --bin print_qap_engines
 ```
 
-This prints the dense QAP (constraint points `{0,1,2}`) and the FFT QAP (domain size 4, roots of unity) for the 3-constraint multiplier circuit, then the two target polynomials. Note the shapes:
+This prints the dense QAP (constraint points `{0,1,2}`) and the FFT QAP (domain size 4, roots of unity) for the 3-constraint multiplier circuit, then the two target polynomials. It closes with a parity section that will (correctly) report mismatches — the two engines interpolate over *different* domains, as the "different proofs" subsection above explains. Note the shapes:
 
 - dense: `T(x)` printed with degree 3, coefficients `["", "2", "…510", "1"]` — a real product `(x)(x−1)(x−2)`, ending in `1`;
-- FFT: `T(x)` printed with degree 4, coefficients `["…512", "", "", "", "1"]` — read as `x⁴ − 1`, two non-zero terms (the silent `"…512"` entries are `-1` / `0` printed as field elements).
+- FFT: `T(x)` printed with degree 4, coefficients `["…512", "", "", "", "1"]` — read as `x⁴ − 1`, two non-zero terms (the silent `"…512"` entry is `-1`, the empty strings are `0`, both printed as field elements).
 
 Two different `T`, two different worlds — both perfectly fine.
 
@@ -291,7 +303,7 @@ Let's be honest about what this shows: **on a 3-constraint toy, the FFT path is 
 
 **3. Prove the same statement through both engines end-to-end.**
 
-Use the deterministic on-the-fly ceremony (no proving key) — each engine generates its own ceremony with the *same* scalars, so the comparison is apples-to-apples:
+Use the deterministic dev toxic waste (no proving key) — each engine uses the *same* fixed scalars, so the comparison is apples-to-apples:
 
 ```bash
 cd circom/SumOfProducts
@@ -324,6 +336,7 @@ Now run a proper FFT ceremony (the real thing, via `ceremony-dev`), then ask the
 
 ```bash
 TS=../../clis/trusted-setup/target/release/trusted-setup
+G=../../clis/groth16/target/release/groth16
 cd circom/SumOfProducts
 
 # FFT ceremony → /tmp/sop.pk (and a matching verifying key)
@@ -368,17 +381,18 @@ Now the payoff. Point the two engines at the membership circuit and watch:
 
 ```bash
 cd circom/PoseidonMerkle
+G=../../clis/groth16/target/release/groth16
 
 # Implementation 2 machinery (FFT, naive scalar path) on a real circuit:
-groth16 prove --circuit poseidon_merkle_depth2.r1cs \
+$G prove --circuit poseidon_merkle_depth2.r1cs \
               --witness witness.wtns \
               --engine fft --prover naive --qap-not-on-fly \
               --out /tmp/pm.proof
-groth16 verify --proof /tmp/pm.proof --public /tmp/pm.pub
+$G verify --proof /tmp/pm.proof --public /tmp/pm.pub
 # → Verification result: VALID
 
 # Now retry the same statement with the dense engine:
-groth16 prove --circuit poseidon_merkle_depth2.r1cs \
+$G prove --circuit poseidon_merkle_depth2.r1cs \
               --witness witness.wtns \
               --engine dense --out /tmp/x.proof
 # → thread 'main' panicked ... DenseQapEngine supports 1-14 constraints, got 1911
@@ -395,7 +409,7 @@ On this tutorial's machine (single core, `--release`), one run looked like this:
 | FFT engine, scalar path (Impl 2) | works — ~15 ms/proof | works — ~27 s, proof VALID |
 | ceremony `ceremony-dev --sparse` | instant | ~2 s |
 
-(The toy rows come from `benchmark_provers` in drill 2 — its hard-coded 3-gate multiplier. Our 5-gate `SumOfProducts` sits in the same millisecond band, as you saw in drills 3–4.)
+(The toy rows come from `benchmark_provers` in drill 2 — its hard-coded 3-gate multiplier. Our 5-gate `SumOfProducts` sits in the same millisecond band, and drills 3–4 prove it round-trips to `VALID`.)
 
 Read that table like a story. At toy scale the FFT engine is a hair slower than dense, and nobody cares. At two thousand constraints the dense engine is not slower — it has **stopped existing** — while the FFT engine calmly produces a valid proof in ~27 s on this laptop. The reference machine in the README clocks the same shape at a friendlier ~7 s for the comparable 1,107-constraint circuit, and by the time we've climbed Implementations 5–7 the same 1.9K-constraint proof drops to well under a second there. That gap — "impossible" on the left side of the table, "routine" on the right — is precisely the O(n²) → O(n log n) curve we sketched in [The idea](#the-idea), showing up in the real world.
 
@@ -419,7 +433,7 @@ The goal, in one sentence: **replace the O(n) scalar-multiplication loop in proo
 
 > **What we're improving:** proof assembly — the prover was doing one curve-point multiplication per R1CS variable (or constraint), and that O(n) loop became the bottleneck once FFT eliminated the polynomial work.
 > **The idea:** sort the input scalars into buckets by their leading bits, accumulate each bucket sum with free additions, then pay for one final addition per bucket — turning n independent scalar multiplications into O(n / log n) work.
-> **Why it's reasonable:** bucket decomposition is exact (no approximation or loss of precision); each bucket sum uses only additions over known scalars, and the final reconstruction is a single fixed-base scalar multiplication per bucket. The trade of n scalar muls for n additions + a small number of final muls is strictly cheaper, both asymptotically and in practice.
+> **Why it's reasonable:** bucket decomposition is exact (no approximation or loss of precision); each bucket sum uses only point additions, and the final reconstruction is a handful of additions and doublings (one running sum per window) rather than one scalar multiplication per point. The trade of n full scalar-mul ladders for n window-additions plus a small fixed overhead is strictly cheaper, both asymptotically and in practice.
 
 ### The bottleneck, in plain words
 
@@ -429,7 +443,7 @@ Implementation 2 fixed the polynomial math. But once the QAP polynomials are eva
 - `V = Σ_public a_i·Ψ_i` — one per public wire;
 - `A` and `B` — two more (small constants).
 
-Each of those scalar multiplications is a full "double-and-add" ladder: roughly 255 doublings and 128 additions for a 256-bit scalar, all independent. With thousands of wires, that's thousands of separate ladders. The code is clear about this — it is a `for` loop calling `generator * (psi * witness)` in each iteration (`clis/trusted-setup/src/prover.rs`, lines 285–289):
+Each of those scalar multiplications is a full "double-and-add" ladder: roughly 255 doublings and 128 additions for a 256-bit scalar, all independent. With thousands of wires, that's thousands of separate ladders. The code is clear about this — it is a `for` loop calling `generator * (psi * witness)` in each iteration (`clis/trusted-setup/src/prover.rs`, lines 289–291):
 
 ```rust
 // C = sum_{private} a_i·Psi_P_G1 + h(tau)·T(tau)/delta·G1
@@ -462,26 +476,26 @@ The whole pipeline, in one picture:
 
 ```mermaid
 flowchart TD
-    IN["n points P-i, each with a 256-bit scalar a-i"] --> SPLIT["split each scalar into 4-bit windows<br/>(64 window positions)"]
-    SPLIT --> PASS["for each window position w:<br/>read digit d of every scalar"]
-    PASS --> BUCKET["drop each point into bucket d<br/>(1 point-add per point per window)"]
-    BUCKET --> RUNSUM["combine the 16 buckets with a running sum<br/>(16 adds per window, not 16 ladders)"]
+    IN["n points P i each with a 256 bit scalar a i"] --> SPLIT["split each scalar into 4 bit windows<br/>64 window positions"]
+    SPLIT --> PASS["for each window position w<br/>read digit d of every scalar"]
+    PASS --> BUCKET["drop each point into bucket d<br/>1 point add per point per window"]
+    BUCKET --> RUNSUM["combine the 16 buckets with a running sum<br/>16 adds per window not 16 ladders"]
     RUNSUM --> SHIFT["shift the place value up by c bits<br/>and fold into the result"]
-    SHIFT --> OUT["one batched result: sum of a-i · P-i"]
+    SHIFT --> OUT["one batched result sum of a i x P i"]
 ```
 
 Every window adds each point to exactly one bucket, and the windows quickly shift together — no point ever walks a full 255-step ladder alone.
 
 > **A shopkeeper analogy.** Pippenger is the difference between counting a pile of coins one at a time and sorting them into denomination piles first — once sorted, you count each pile once instead of once per coin.
 
-In code, the switch is from the for-loop `c_proj += g1_proj * scalar` to `G1Projective::msm(bases, scalars)` — a single library call to arkworks' Pippenger implementation (`clis/trusted-setup/src/prover.rs`, lines 470–472):
+In code, the switch is from the for-loop `c_proj += g1_proj * scalar` to `G1Projective::msm(bases, scalars)` — a single library call to arkworks' Pippenger implementation (`clis/trusted-setup/src/prover.rs`, line 483):
 
 ```rust
 // Before (NaiveProver) — one scalar mul per wire
 c_proj += g1_proj * (psi_scalar * witness[i]);
 
 // After (PippengerProver) — batched MSM over all wires
-c_proj = G1Projective::msm(&c_bases, &c_scalars).unwrap();
+c_proj = G1Projective::msm(&c_bases, &c_scalars).expect("MSM length mismatch");
 ```
 
 ### The code change is one struct name
@@ -505,7 +519,7 @@ groth16 prove ... --prover naive      # Implementation 2 prover
 groth16 prove ... --prover pippenger  # Implementation 3 prover (default)
 ```
 
-> **The CLI's default prover is already Pippenger.** Every drill in the Implementation 2 section that omitted `--prover` was *already* running the Implementation 3 prover — the QAP step differs, so the *engine* label was correct, but the proof assembly used Pippenger all along. We only added `--prover naive` in drills 3–4 so the labels matched the rungs on the ladder honestly.
+> **The CLI's default prover is already Pippenger.** Every drill in the Implementation 2 section that omitted `--prover` was *already* running the Implementation 3 prover — the QAP step differs, so the *engine* label was correct, but the proof assembly used Pippenger all along. We only added `--prover naive` in drill 3 and the Poseidon drill so the labels matched the rungs on the ladder honestly.
 
 ### Different proof? No — byte-identical
 
@@ -531,7 +545,8 @@ Output (bit-for-bit parity and pairing check):
 
 ```
 ✓ Pippenger proof matches naive proof bit-for-bit.
-✓ Both proofs pass pairing check.
+✓ Pairing check PASSED.
+✓ Step 3.1 printouts complete.
 ```
 
 ### Try it yourself
@@ -547,19 +562,21 @@ cargo run --release --features bins --bin benchmark_provers   # ~5–7 minutes
 
 On this laptop (fresh release build, single core):
 
-| Impl | Per-proof | vs Impl 2 |
-|------|-----------|-----------|
-| 1 (dense, naive) | ~13.86 ms | 0.94× (dense faster — overhead wins at tiny scale) |
-| 2 (FFT, naive) | ~14.68 ms | — |
-| 3 (FFT, Pippenger) | ~11.42 ms | **1.29×** |
+| Impl | Per-proof | vs Impl 1 | vs Impl 2 |
+|------|-----------|-----------|-----------|
+| 1 (dense, naive) | ~13.86 ms | — | 1.06× (dense a hair faster) |
+| 2 (FFT, naive) | ~14.68 ms | 0.94× | — |
+| 3 (FFT, Pippenger) | ~11.42 ms | 1.21× | **1.29×** |
 
 Reference machine from `README.md` (same circuit, same 10k proofs):
 
-| Impl | Per-proof | vs Impl 2 |
-|------|-----------|-----------|
-| 1 (dense, naive) | 3.99 ms | 0.72× |
-| 2 (FFT, naive) | 5.56 ms | — |
-| 3 (FFT, Pippenger) | 3.76 ms | **1.48×** |
+| Impl | Per-proof | vs Impl 1 | vs Impl 2 |
+|------|-----------|-----------|-----------|
+| 1 (dense, naive) | 3.99 ms | — | 1.39× |
+| 2 (FFT, naive) | 5.56 ms | 0.72× | — |
+| 3 (FFT, Pippenger) | 3.76 ms | 1.06× | **1.48×** |
+
+Ratios are speedups (higher = faster) against the named implementation, matching the convention in `README.md`.
 
 At toy scale the FFT path is a hair slower than dense (padded overhead outweighs polynomial savings at 3 constraints), and Pippenger barely squeezes past naive — there are only a handful of scalar multiplications, and the MSM machinery has some fixed overhead. The real story is at scale, where the MSM overhead is dwarfed by the savings. Next drill.
 
@@ -623,24 +640,11 @@ The results are only ~1.06× (27.0 s → 25.4 s) — the MSMs are a small slice 
 
 Pippenger's advantage compounds as circuits grow, because the MSM share of prove time grows — and it is already large on production circuits:
 
-- **At ~1.9K constraints:** 1.26× on the FullProvingKey path (your measured number above).
+- **At ~1.9K constraints:** 1.26× on the FullProvingKey path (the drill above).
 - **At ~79K constraints (Blake2b-224):** proof assembly MSMs are a major slice of the already-improved post-Impl-5 times, and Pippenger reduces them substantially.
-- **At ~4M constraints (Ed25519):** the `h_query` MSM *alone* consumed ~55% of prove time (~163 s out of ~295 s) — before Implementations 5–7. Pippenger reduces that to O(n/log n) additions instead of O(n) scalar muls, and is the only reason the prover terminates in minutes rather than hours.
+- **At ~4M constraints (Ed25519):** even with batched MSMs, the `h_query` MSM *alone* consumed ~55% of prove time (~163 s out of ~295 s). Pippenger is what makes that MSM finish in minutes rather than hours — it cuts the assembly from O(n) scalar muls to O(n/log n) additions. (Implementation 7 later removes this MSM entirely by collapsing it to a single scalar mul.)
 
 The key: as circuits grow, the fraction of prove time spent in MSMs *grows*, and Pippenger's O(n/log n) scales better with n than naive's O(n) — the window width can increase with n to flatten the overhead further.
-
-### What comes next
-
-Implementation 3 attacks only the proof assembly MSMs. The QAP construction is still per-proof on the scalar path, and the constraint matrices are still allocated densely in memory — Implementations 4–7 continue the attack:
-
-| Impl | What it attacks | Relationship to this section |
-|------|-----------------|------------------------------|
-| 4 | Circom adapter | Unlocks real circuits from the command line (builds, not proofs) |
-| 5 | On-the-fly QAP | Drops the per-proof QAP build — MSMs become the *whole* prover, so Pippenger's 1.26× applies to the full proving time |
-| 6 | Sparse matrices | Drops the O(n²) memory of dense constraint matrices — complements the per-proof speedups here |
-| 7 | h-query scalar compression | Collapses the largest MSM (h_query) to a single scalar mul |
-
-The next section tackles Implementation 4: reading `.r1cs` and `.wtns` files from circom, so you can run the whole stack on circuits you wrote yourself.
 
 ---
 
@@ -676,8 +680,8 @@ Reading it:
 - **bytes 0–3** — magic `"r1cs"`;
 - **bytes 4–7** — file-format version (1);
 - **bytes 8–11** — number of sections (3);
-- **bytes 12–19** — first section: type 2 (constraints), 672 bytes;
-- **byte 24 onward** — constraint 0's `L` row: `1` term, wire `2`, coefficient `1`, and so on.
+- **bytes 12–23** — first section header: type 2 (constraints) and a 64-bit size of 672 bytes;
+- **byte 24 onward** — the constraints payload: constraint 0's `L` row starts with `1` term, wire `2`, coefficient `−1` (stored as `p − 1`), and so on.
 
 The three sections of a `.r1cs`:
 
@@ -687,18 +691,18 @@ The three sections of a `.r1cs`:
 | 2 | **Constraints** — one per constraint: three sparse vectors, each a list of `(wire, coefficient)` pairs | 672 B | The bulk of the file |
 | 3 | **Wire labels** — human-readable signal names | 112 B | The adapter ignores them |
 
-And how the sections actually sit inside the toy file — a serial run of three variable-length chunks behind an 8-byte header:
+And how the sections actually sit inside the toy file — a serial run of three variable-length chunks, each prefixed by a 12-byte (type `u32` + size `u64`) header:
 
 ```mermaid
 flowchart LR
-    M["'r1cs' · version 1 · 3 sections<br/>bytes 0–11"] --> S2["constraints section · type 2<br/>672 bytes · bytes 12–695"]
-    S2 --> S1["header section · type 1<br/>64 bytes · bytes 696–759"]
-    S1 --> S3["labels section · type 3<br/>112 bytes · bytes 760–895"]
+    M["r1cs version 1 3 sections<br/>bytes 0 to 11"] --> S2["type 2 header bytes 12 to 23<br/>672 B constraints bytes 24 to 695"]
+    S2 --> S1["type 1 header bytes 696 to 707<br/>64 B header payload bytes 708 to 771"]
+    S1 --> S3["type 3 header bytes 772 to 783<br/>112 B labels bytes 784 to 895"]
 ```
 
 The `.wtns` is the same idea with two sections: a header (field size, prime, `n_wires`) and the raw witness values (one 32-byte little-endian field element per wire). Sections may appear in any order — in this file the constraints come first, the header second, the labels last — and the adapter reads them whichever way they arrive.
 
-The parser also explains the memory math you'll meet again in Implementation 6: `CircomCircuit` keeps the matrices **densely** (`Vec<Vec<Fr>`, constraints × wires). The toy's 896-byte file becomes a 5×14 dense matrix; the Poseidon circuit's 260 KB file becomes a **1914 × 1914 × 3 ≈ 352 MB** of field elements in RAM. That number will matter two sections from now.
+The parser also explains the memory math you'll meet again in Implementation 6: `CircomCircuit` keeps the matrices **densely** (`Vec<Vec<Fr>>`, constraints × wires). The toy's 896-byte file becomes a 5×14 dense matrix; the Poseidon circuit's 260 KB file becomes **1911 × 1914 × 3 ≈ 351 MB** of field elements in RAM. That number will matter two sections from now.
 
 ### The code change: a parser behind the same traits
 
@@ -723,8 +727,8 @@ let (proof, public) = prover.prove(
 
 The parity guarantee: the parsed toy matrices are bit-for-bit the hard-coded Rust arrays, so the downstream proof is identical until an *optimization* changes it. Two demonstrations:
 
-- `cargo run --release --features bins --bin print_circom_proof` — proves the parsed multiplier with `DenseQapEngine` + `NaiveProver` and with `DenseQapEngine` + `PippengerProver`, and asserts **A, B, C, V match the hard-coded circuit's proof exactly** (the FFT engine produces a different-but-valid proof, as we know from Implementation 2);
-- `cargo test circom_adapter` — the parser's unit suite builds synthetic `.r1cs` / `.wtns` byte streams and asserts every parsed entry matches `L`, `R`, `O`, `WITNESS`.
+- `cargo run --release --features bins --bin print_circom_proof` (from `groth16-prover/`) — proves the parsed multiplier with `DenseQapEngine` + `NaiveProver`, `FftQapEngine` + `NaiveProver`, and `DenseQapEngine` + `PippengerProver`; asserts the dense and Pippenger proofs match the hard-coded circuit's proof exactly, and verifies the FFT proof separately (different bytes, still valid — as we know from Implementation 2);
+- `cd clis/trusted-setup && cargo test circom_adapter` — the parser's unit suite builds synthetic `.r1cs` / `.wtns` byte streams and asserts every parsed entry matches `L`, `R`, `O`, `WITNESS` (plus dense-vs-sparse parity).
 
 ### Try it yourself — your own circuit, zero Rust edits
 
@@ -758,7 +762,7 @@ Using on-the-fly QAP construction (Implementation 5)
 Proof generated successfully.
 ```
 
-Now point the other machinery at these same two files — `--engine dense`, `--prover naive`, `--qap-not-on-fly`, a `ceremony-dev` key, `--sparse`. Every one of them verifies. That is the point: **one compile, one witness, and every implementation in this document consumes the result unchanged.** Before this rung, adding that circuit meant hand-typing three matrices into Rust and recompiling.
+Now point the other machinery at these same two files: the scalar path (`--qap-not-on-fly`, either engine, no key), or a `ceremony-dev` key (optionally `--sparse`) proved against with the default FFT engine. Every *coherent* configuration verifies. The one rule, straight from Implementation 2: a ceremony key is always built with the FFT QAP, so pair it with `--engine fft` (the default) — `--engine dense` against a ceremony key is a coordinate mismatch and fails the pairing check. That is the point: **one compile, one witness, and every implementation in this document consumes the result unchanged.** Before this rung, adding that circuit meant hand-typing three matrices into Rust and recompiling.
 
 > **A note on numbering.** The CLI prints "legacy scalar-based QAP construction (Implementation 4)" for the `--qap-not-on-fly` path. In the README's bundled view, "Implementation 4" is the adapter *plus* the scalar QAP path. In this document we separate the two concerns — where the R1CS comes from (this section) and how the QAP is consumed (Implementation 5). Same code, same history, two ways of slicing it; the sprint table at the top is our slice.
 
@@ -834,14 +838,15 @@ Move the QAP evaluation **back into the ceremony**, where it belongs, and hand t
 ```rust
 pub struct FullProvingKey {
     pub vk: VerifyingKey,          // alpha·G1, beta·G2, gamma·G2, delta·G2
-    // helper points + the four query vectors the prover MSMs against:
+    // query vectors the prover MSMs against:
     pub a_query:    Vec<G1Affine>, // u_i(τ)·G1                     → drives A
     pub b_g2_query: Vec<G2Affine>, // v_i(τ)·G2                     → drives B
     pub c_query:    Vec<G1Affine>, // δ⁻¹(β·u_i + α·v_i + w_i)(τ)·G1 → drives C
     pub h_query:    Vec<G1Affine>, // δ⁻¹·τʲ·T(τ)·G1                → drives h·G1
     pub l_query:    Vec<G1Affine>, // public-input part of c_query   → drives V
-    // (β·G1 for the C MSM, δ·G1 for arkworks parity, and — only once
-    //  Implementation 7 lands — an optional h_scalar replacing h_query)
+    // (b_g1_query = v_i(τ)·G1 is kept for phase2; β·G1 and δ·G1 for
+    //  arkworks layout parity; Implementation 7 adds optional h_scalar /
+    //  h_scalar_tau fields so the prover can skip the h_query MSM on dev keys)
 }
 ```
 
@@ -854,18 +859,18 @@ C = MSM(c_query[private..], witness[private..])  + MSM(h_query, h.coeffs)
 V = MSM(l_query[..n_public],  witness[..n_public])
 ```
 
-The "on-the-fly" half is about the polynomial side. Instead of `build_qap()` materialising every `u_i(x)` and *then* summing `w_i·u_i(x)` into `l(x)` (O(n_vars × domain_size) memory), the prover walks the variables one at a time, runs one IFFT per **column**, and folds `w_i·column_i` straight into `l(x)` — it never holds more than the growing witness polynomials (each O(domain_size)). Same arithmetic, a fraction of the memory.
+The "on-the-fly" half is about the polynomial side. Instead of `build_qap()` materialising every `u_i(x)` and *then* summing `w_i·u_i(x)` into `l(x)` (O(n_vars × domain_size) memory), the prover walks the variables one at a time, runs one IFFT per matrix column (three per variable), and folds `w_i·column_i` straight into `l(x)` (and likewise into `r(x)`, `o(x)`) — it never holds more than the growing witness polynomials plus one O(domain_size) buffer. Same arithmetic, a fraction of the memory.
 
 ```mermaid
 flowchart LR
-    subgraph ONCE["one-time ceremony"]
-        TW["toxic waste<br/>(tau, alpha, beta, gamma, delta)"] -->|"evaluate QAP at tau"| G["FullProvingKey<br/>group elements only"]
+    subgraph ONCE["one time ceremony"]
+        TW["toxic waste<br/>tau alpha beta gamma delta"] -->|"evaluate QAP at tau"| G["FullProvingKey<br/>group elements only"]
         TW -->|"erased"| ASH["scalars destroyed"]
     end
-    subgraph EVERY["every proof — no scalars in sight"]
-        CIR["R1CS + witness"] --> H["l, r, o built on the fly<br/>(one IFFT per column)"]
-        H --> MSM["MSMs over the key<br/>(a_query, b_query, c_query, ...)"]
-        MSM --> PROOF["proof (A, B, C, V)"]
+    subgraph EVERY["every proof no scalars in sight"]
+        CIR["R1CS plus witness"] --> H["l r o built on the fly<br/>one IFFT per column"]
+        H --> MSM["MSMs over the key<br/>a b c query points"]
+        MSM --> PROOF["proof A B C V"]
     end
     G --> MSM
 ```
@@ -916,7 +921,7 @@ $G verify --proof /tmp/i4.proof --public /tmp/i4.pub   # VALID
 $G verify --proof /tmp/i5.proof --public /tmp/i5.pub   # VALID
 ```
 
-And the same trick at 1,911 constraints (each Poseidon run takes a few seconds, but the comparison is the point):
+And the same trick at 1,911 constraints (each Poseidon run takes ~20–30 s, but the comparison is the point):
 
 ```bash
 cd circom/PoseidonMerkle
@@ -927,7 +932,7 @@ $G prove --circuit poseidon_merkle_depth2.r1cs --witness witness.wtns \
 cmp /tmp/pm4.proof /tmp/pm5.proof   # silent = identical, at scale too
 ```
 
-Both verifications report `VALID`. Where the engine swap (Implementation 2) honestly changed the proof bytes because it changed the QAP *domain*, Implementation 5 changes nothing at all — the same statement, proven by the same numbers, priced differently. This is the strongest "same protocol, different machinery" claim in the document so far, because it now covers **four** stacks (dense/scalar, FFT/scalar, dense/FPK, FFT/FPK) all reproducing one proof.
+Both verifications report `VALID`. Where the engine swap (Implementation 2) honestly changed the proof bytes because it changed the QAP *domain*, Implementation 5 changes nothing at all — for a fixed engine, the same statement is proven by the same numbers, priced differently. That gives **two** byte-identical pairs: dense/scalar = dense/FPK and FFT/scalar = FFT/FPK. The engine choice still splits the bytes (dense ≠ FFT, as Implementation 2 showed); the scalar-vs-FPK choice no longer does.
 
 ### Try it yourself — a ceremony key, and a bit of honesty about sizes
 
@@ -1006,7 +1011,7 @@ The toy's gap is larger because the on-the-fly overhead is negligible for 8 wire
 
 ### What it achieves, at scale
 
-- **It removes a quadratic wall from the critical path.** The scalar path's `evaluate_qap_at_tau` is `O(n_vars × n_constraints)`; at Blake2b-224 scale (~79K wires) that alone swamps everything else, and at Ed25519 scale (~4M constraints) it is simply infeasible per-proof. The FPK path pays that cost once, at ceremony time, via fixed-base batch MSMs — O(n_vars) group operations instead of O(n_vars × n_constraints) field operations.
+- **It removes a quadratic wall from the per-proof path.** The scalar path's `evaluate_qap_at_tau` is `O(n_vars × n_constraints)`; at Blake2b-224 scale (~79K wires) that alone swamps everything else, and at Ed25519 scale (~4M constraints) it is infeasible to repeat per proof. The FPK ceremony pays that evaluation exactly once, then batch-computes the query points with fixed-base MSMs; every proof after that is just MSMs over the key.
 - **It makes the certificate safe to store and ship.** No `τ, α, β, γ, δ` anywhere: the key's silence about the scalars is what makes the MPC ceremony (Part Two of this document) meaningful, and the on-chain verifier compatible with the on-disk artifacts.
 - **It sets the table for what's left.** With the QAP tax gone, per-proof time is now dominated by the h-MSM and the matrix memory — which is precisely what Implementations 6 and 7 dismantle next.
 
@@ -1014,7 +1019,7 @@ The toy's gap is larger because the on-the-fly overhead is negligible for 8 wire
 
 Both remaining bottlenecks are now visible in the open:
 
-- **Memory is still dense.** The `CircomCircuit` matrices are `n_constraints × n_wires` — 352 MB for Poseidon, ~200 GiB for Blake2b-224. On-the-fly fixed the *QAP* blow-up; Implementation 6 keeps the `.r1cs` sparsity and fixes the *matrix* blow-up, and it's why the 79K-constraint circuit becomes practically provable.
+- **Memory is still dense.** The `CircomCircuit` matrices are `n_constraints × n_wires` — 351 MB for Poseidon, ~558 GiB for Blake2b-224. On-the-fly fixed the *QAP* blow-up; Implementation 6 keeps the `.r1cs` sparsity and fixes the *matrix* blow-up, and it's why the 79K-constraint circuit becomes practically provable.
 - **The h-MSM is still the biggest single point cost.** `h_query` is one group element per coefficient of `h`; at Ed25519 scale that MSM alone was ~55% of prove time. Implementation 7 collapses it to a single scalar multiplication.
 
 Implementation 6 attacks the memory; Implementation 7 attacks the h-MSM.
@@ -1025,9 +1030,9 @@ Implementation 6 attacks the memory; Implementation 7 attacks the h-MSM.
 
 The goal, in one sentence: **stop inflating circom's native sparse constraint vectors into dense `n_constraints × n_wires` matrices, so that memory drops from O(n²) to O(#non-zero entries) and circuits like Blake2b-224 and Ed25519 become provable on commodity hardware.**
 
-> **What we're improving:** the matrix memory — Implementation 5's `CircomCircuit` stored `L`, `R`, `O` as dense `Vec<Vec<Fr>>` of shape `n_constraints × n_wires`, consuming 335 MiB for Poseidon, ~200 GiB for Blake2b-224, and ~512 TB for Ed25519 — all before a single proof computation began.
-> **The idea:** keep the `.r1cs` native sparse triplet format `(wire_id, coeff)` per constraint, and accumulate the witness polynomials `l(x)`, `r(x)`, `o(x)` by visiting only the non-zero entries — one per-variable IFFT per column, same as before, but the inner loop runs O(#non_zero) times instead of O(n_constraints × n_wires).
-> **Why it's reasonable:** each non-zero entry `(constraint_id, wire_id, coeff)` contributes exactly `coeff × witness[wire_id] × L_constraint(τ)` to the corresponding witness polynomial — the same term the dense loop would compute for that position, plus zero for every absent entry. Skipping the zeros changes nothing mathematically; the resulting `l(x)`, `r(x)`, `o(x)` polynomials are identical, the quotient `h(x)` is identical, and the proof is bit-for-bit the same.
+> **What we're improving:** the matrix memory — Implementation 5's `CircomCircuit` stored `L`, `R`, `O` as dense `Vec<Vec<Fr>>` of shape `n_constraints × n_wires`, consuming 335 MiB for Poseidon, ~558 GiB for Blake2b-224, and ~1.4 PiB for Ed25519 — all before a single proof computation began.
+> **The idea:** keep the `.r1cs` native sparse triplet format `(wire_id, coeff)` per constraint and fill the witness-polynomial *evaluations* directly from it: for each constraint `j`, `l(ωʲ) = Σ coeff · witness[wire_id]` over that row's non-zeros, and likewise `r(ωʲ)`, `o(ωʲ)`. One pass over the non-zeros (O(#non_zero) instead of O(n_constraints × n_wires)), then a single IFFT per matrix — three IFFTs total, versus Implementation 5's three *per variable* — recovers `l(x)`, `r(x)`, `o(x)`.
+> **Why it's reasonable:** each non-zero entry `(constraint_id, wire_id, coeff)` contributes exactly `coeff × witness[wire_id]` to the evaluation `l(ω^constraint_id)` (and analogously for `r` and `o`); every absent entry contributes zero. Summing the non-zeros and running the IFFT therefore gives the same `l(x)`, `r(x)`, `o(x)` as the dense path, so the quotient `h(x)` and the final proof are bit-for-bit identical.
 
 ### The bottleneck, in plain words
 
@@ -1040,7 +1045,7 @@ let R: Vec<Vec<Fr>> = vec![vec![Fr::zero(); n_wires]; n_constraints];
 let O: Vec<Vec<Fr>> = vec![vec![Fr::zero(); n_wires]; n_constraints];
 ```
 
-For Poseidon (1,911 constraints × 1,914 wires) that is 335 MiB of zero-filled RAM. For Blake2b-224 (~79K × ~78K) it is ~200 GiB. For Ed25519 (~4M × ~4M) it is ~512 TB. The dense format stores *every* entry — including the zeros that correspond to wires that do not appear in a given constraint. Circom's `.r1cs` format does not do this: it stores only the non-zero `(wire_id, coeff)` pairs per constraint, typically 2–10 entries out of thousands. The dense adapter was a convenience; it is now the wall.
+For Poseidon (1,911 constraints × 1,914 wires) that is 335 MiB of zero-filled RAM. For Blake2b-224 (79,371 × 78,605) it is ~558 GiB. For Ed25519 (4,047,021 × 4,000,207) it is ~1.4 PiB. The dense format stores *every* entry — including the zeros that correspond to wires that do not appear in a given constraint. Circom's `.r1cs` format does not do this: it stores only the non-zero `(wire_id, coeff)` pairs per constraint, typically 2–10 entries out of thousands. The dense adapter was a convenience; it is now the wall.
 
 ### The idea
 
@@ -1048,14 +1053,14 @@ Keep the sparse representation and accumulate witness polynomials directly from 
 
 ```mermaid
 flowchart LR
-    subgraph DENSE["dense path (Impl 5)"]
-        D_R1CS[".r1cs sparse triplets"] -->|inflate| D_MAT["n_constraints × n_wires<br/>zero-filled matrices"]
-        D_MAT --> D_LOOP["for every variable,<br/>for every constraint:<br/>add term"]
+    subgraph DENSE["dense path Impl 5"]
+        D_R1CS["r1cs sparse triplets"] -->|inflate| D_MAT["n constraints x n wires<br/>zero filled matrices"]
+        D_MAT --> D_LOOP["for every variable<br/>for every constraint<br/>add term"]
     end
-    subgraph SPARSE["sparse path (Impl 6)"]
-        S_R1CS[".r1cs sparse triplets"] -->|keep sparse| S_LOOP["for every constraint,<br/>for every non-zero entry:<br/>add term"]
+    subgraph SPARSE["sparse path Impl 6"]
+        S_R1CS["r1cs sparse triplets"] -->|keep sparse| S_LOOP["for every constraint<br/>for every non zero entry<br/>add term"]
     end
-    D_LOOP --> WITNESS["l(x), r(x), o(x)<br/>identical dense polynomials"]
+    D_LOOP --> WITNESS["l x r x o x<br/>identical dense polynomials"]
     S_LOOP --> WITNESS
 ```
 
@@ -1087,19 +1092,19 @@ trusted-setup ceremony-dev ... --sparse  # sparse key build
 
 ### Memory formula
 
-The dense path's memory scales as the product of constraints and wires:
+The dense path's constraint-matrix memory scales as the product of constraints and wires:
 
 ```
-dense = n_constraints × n_wires × 32 B × 3   (for L, R, O)
+dense matrix = n_constraints × n_wires × 32 B × 3   (for L, R, O)
 ```
 
-The sparse path's memory scales with the number of non-zero entries plus the domain-sized witness polynomials:
+The sparse path's constraint-matrix memory scales with the number of non-zero entries:
 
 ```
-sparse = #non_zero_entries × 40 B  +  domain_size × 3 × 32 B
+sparse matrix = #non_zero_entries × 40 B
 ```
 
-(The 40 B per entry is a `(u32, Fr)` pair — 4 bytes for the wire ID and 32 bytes for the coefficient, plus 4 bytes padding.) The witness polynomials `l(x)`, `r(x)`, `o(x)` are always dense polynomials of length `domain_size` — that part is unchanged from Implementation 5.
+(The 40 B per entry is a `(u32, Fr)` pair — 4 bytes for the wire ID and 32 bytes for the coefficient, plus 4 bytes padding.) On top of the constraint matrix, both paths hold three `domain_size`-length evaluation vectors (`domain_size × 3 × 32 B`) while they run their IFFTs; that working set is the same in both paths, so the tables below compare the matrix figures only.
 
 ### Per-proof time and memory — measured on this machine
 
@@ -1118,7 +1123,7 @@ The `benchmark_sparse` binary on this laptop (`--release`, single core):
 |---|---|---|
 | Per-proof (pippenger) | 5.94 ms | 5.68 ms |
 
-At toy scale the sparse path is about the same speed — the overhead of iterating triplets instead of dense columns is lost in the noise. At 1,911 constraints the sparse path avoids allocating and zero-filling 1,914 columns of 2,048 elements each, and the **19× speedup** comes entirely from that avoided work.
+At toy scale the sparse path is about the same speed — the overhead of iterating triplets instead of dense columns is lost in the noise. At 1,911 constraints the dense path runs `3 × 1,914` IFFTs of length 2,048 (one per column, per matrix), while the sparse path does a single pass over 6,319 non-zeros and just three IFFTs. The **19× speedup** comes from that avoided transform work.
 
 ### Try it yourself — sparse and dense on the same circuit
 
@@ -1145,15 +1150,15 @@ Same proof bytes. Same verification. The only difference is how much memory was 
 
 This is the rung where the memory story changes from "works on a laptop" to "works on production circuits":
 
-| Circuit | Wires | Constraints | Dense memory | Sparse memory | Reduction |
+| Circuit | Wires | Constraints | Dense matrix | Sparse matrix | Reduction |
 |---------|-------|-------------|-------------|---------------|-----------|
 | Poseidon depth-2 | 1,914 | 1,911 | 335 MiB | 0.2 MiB | 1,389× |
-| Blake2b-224 | ~78K | ~79K | ~200 GiB | ~280 MiB | ~730,000× |
-| Ed25519 | ~4M | ~4M | ~512 TB | ~3 GiB | ~170,000,000× |
+| Blake2b-224 | 78,605 | 79,371 | ~558 GiB | ~15 MiB | ~38,000× |
+| Ed25519 | 4,000,207 | 4,047,021 | ~1.4 PiB | ~506 MiB | ~2,900,000× |
 
-(Blake2b-224 and Ed25519 numbers from the README benchmark table — single core, `--release`.)
+(Computed from the `.r1cs` headers in `circom/`: dense = `3 × n_constraints × n_wires × 32 B`, sparse = `#non-zero entries × 40 B`, matching `benchmark_sparse`'s memory metric. End-to-end process memory is larger — the proving key, MSM buckets and IFFT buffers bring a real Blake2b-224 run to a few hundred MiB.)
 
-The proof does not change — the same Groth16 formulas, the same MSM vectors, the same pairing check. What changes is that the prover no longer needs to allocate a zero-filled matrix whose size is the product of two circuit dimensions, most of which are zero. At Blake2b-224 scale, the dense path OOMs before a single proof is computed; the sparse path runs in ~280 MiB and proves in ~5 s (with ceremony in ~18 s, end-to-end ~26 s). At Ed25519 scale the dense path is physically impossible on any existing hardware; the sparse path fits in ~3 GiB.
+The proof does not change — the same Groth16 formulas, the same MSM vectors, the same pairing check. What changes is that the prover no longer needs to allocate a zero-filled matrix whose size is the product of two circuit dimensions, most of which are zero. At Blake2b-224 scale, the dense path OOMs before a single proof is computed; the sparse path's constraint matrix is ~15 MiB (peak process memory ~280 MiB) and proves in ~5 s on the reference machine (ceremony ~18 s, end-to-end ~26 s). At Ed25519 scale the dense path is physically impossible on any existing hardware; the sparse path fits in ~3 GiB of process memory.
 
 ### What comes next
 
@@ -1167,7 +1172,7 @@ The goal, in one sentence: **collapse the million-point `h_query` MSM — the si
 
 > **What we're improving:** the h-commitment — `MSM(h_query, h_coeffs)` was one group element per quotient polynomial degree (~4M points at Ed25519 scale), consuming ~55% of prove time (~163 s out of ~295 s); the remaining proof assembly was sequential.
 > **The idea:** the h MSM has a closed-form collapse: `Σ_j h_j · δ⁻¹·τʲ·T(τ)·G1 = δ⁻¹·T(τ) · h(τ) · G1`. Replace the entire vector MSM with one scalar multiplication `g · (δ⁻¹·T(τ) · h(τ))`, and run the three remaining independent MSMs (A, B, C_private) in parallel via `rayon::join`.
-> **Why it's reasonable:** this is an exact algebraic identity — no approximation, no rounding, no loss. The proof is byte-identical to the MSM path (asserted by four unit tests across all prover variants), and the parallel join is a correct reordering of independent computations.
+> **Why it's reasonable:** this is an exact algebraic identity — no approximation, no rounding, no loss. For the same circuit and the same toxic waste it yields the same proof points as the MSM path (asserted by four unit tests across all prover variants), and the parallel join is a correct reordering of independent computations.
 
 ### The bottleneck, in plain words
 
@@ -1210,12 +1215,12 @@ let h_commitment = G1Affine::generator() * (h_scalar * h_tau);
 
 ```mermaid
 flowchart LR
-    subgraph MSM_PATH["legacy: full h_query MSM"]
-        H_COEFFS["h_coeffs[0..4M]"] --> MSM["MSM(h_query, h_coeffs)<br/>~163 s at Ed25519"]
+    subgraph MSM_PATH["legacy full h query MSM"]
+        H_COEFFS["h coeffs 0 to 4 million"] --> MSM["MSM over h query and h coeffs<br/>about 163 s at Ed25519"]
     end
-    subgraph SCALAR_PATH["fast path: one scalar mul"]
-        H_POLY["h(x)"] --> EVAL["h(tau)"]
-        EVAL --> MUL["g · (h_scalar · h(tau))<br/>~µs"]
+    subgraph SCALAR_PATH["fast path one scalar mul"]
+        H_POLY["h x polynomial"] --> EVAL["evaluate h at tau"]
+        EVAL --> MUL["g1 times h scalar times h at tau<br/>microseconds"]
     end
 ```
 
@@ -1298,7 +1303,7 @@ groth16 prove --circuit X.r1cs --witness X.wtns --sparse --proving-key X.pk --ou
 # (stderr: "Loaded FullProvingKey from X.pk (group elements only, no scalars)")
 ```
 
-### Same proof, byte for byte
+### Same proof points (same circuit + same toxic waste)
 
 The fast path is an algebraic identity, not an approximation. Four unit tests assert this for every prover variant:
 
@@ -1309,10 +1314,10 @@ cargo test h_scalar --release
 # → test_h_scalar_matches_h_query_pippenger_fft ... ok
 # → test_h_scalar_matches_h_query_pippenger_sparse ... ok
 # → test_h_scalar_produces_valid_proof ... ok
-# + 1 CLI round-trip test
+# + 1 CLI round-trip test (full_ceremony_dev_h_scalar_prove_verify_roundtrip)
 ```
 
-Each test builds the same circuit with deterministic toxic waste, one key *with* `h_scalar` and one *without*, and asserts that all four proof elements — `A`, `B`, `C`, `V` — are field-equal.
+Each test builds the same circuit with deterministic toxic waste, one key *with* `h_scalar` and one *without*, and asserts that all four proof elements — `A`, `B`, `C`, `V` — are point-equal. (A proof is not byte-identical across different key types in general, but it is valid and — for the same circuit and toxic waste — identical at the group-element level.)
 
 ### Try it yourself — h-scalar key end-to-end
 
@@ -1377,27 +1382,10 @@ The parallel `rayon::join` on the remaining MSMs gives an additional ~1.5–2× 
 
 > **On key size.** The `h_query` vector is still serialized in the current `.pk` file (for production MPC fallback compatibility — the production key sets `h_scalar: None` and must carry the full vector). Eliminating `h_query` from the on-disk format when `h_scalar` is present is a straightforward serialization follow-up; the prover never touches it in the fast path. The runtime benefit is the point; the file-size optimization is a separate release.
 
-### What comes next
-
-This is the last rung of the sprint. All seven implementations are in the codebase:
-
-| Rung | What it fixed | Status |
-|------|--------------|--------|
-| 1 | Baseline: dense monomial | ✅ Installment 1 |
-| 2 | Polynomial ops O(n²) → O(n log n) | ✅ This installment |
-| 3 | Proof assembly → batched MSM | ✅ This installment |
-| 4 | Circom `.r1cs` / `.wtns` adapter | ✅ This installment |
-| 5 | Full proving key + on-the-fly QAP | ✅ This installment |
-| 6 | Sparse matrices | ✅ This installment |
-| 7 | h-query scalar compression + parallel assembly | ✅ This installment |
-
-The tutorial now covers the full path from a hand-written circuit to a production-quality Groth16 prover. What remains is the ceremony: how the five toxic-waste scalars are generated, destroyed, and kept secret by a multi-party MPC — which is Part Two of this document, already written below.
-
-> **We could go on.** The engineering of Groth16 is not exhausted by these seven rungs — larger circuits can be split across machines (MPI), the ceremony's MSMs can be parallelized, batched verification helps when many proofs arrive together, and entirely different schemes (PLONK, STARKs) attack the same bottlenecks from other directions. We stop here for this installment: the rungs above already take the prover from minutes and hundreds of MiB to a tenth of a second and a single scalar, which is where the diminishing returns kick in. The one alternative we want to mention before moving on is **Nova**, a completely different approach to the same problem (recursive verification of step circuits, with no ceremony at all) — implemented in [`nova-prover/`](../nova-prover/README.md) and compared with this sprint's Groth16 at the end of the document.
 
 ## The trusted-setup ceremony
 
-The engineering sprint makes Groth16 *fast*; the ceremony makes it *secure*. It is the one production concern we must get right before any of the speed matters — a fast prover for a broken system is just a fast way to forge. Here are the foundations; a full hands-on walkthrough of the production ceremony lands in a later section.
+The engineering sprint makes Groth16 *fast*; the ceremony makes it *secure*. It is the one production concern we must get right before any of the speed matters — a fast prover for a broken system is just a fast way to forge. We first build the foundations (who must not know what, and why), then run both ceremonies this repository ships: the single-party `ceremony-dev` end to end, and the multi-party `phase2` workflow that is the production shape.
 
 ### Why the scalars must be secret and random
 
@@ -1421,9 +1409,11 @@ In other words, **knowledge of `τ` lets the attacker "cheat" the single-point c
 
 You might ask: why not just hard-code `τ = 42` and publish it? Everyone would know it, but at least the system would be transparent.
 
-The problem is **precomputation attacks.** If `τ` is predictable, an attacker with enough resources could compute `τ^i · G1` and `τ^i · G2` for astronomically large `i` *before* the SRS is even published. They could then break the discrete logarithm problem in the exponent using pre-computed tables. Randomness ensures that no one can prepare for the setup in advance.
+That fails immediately: a published `τ` is exactly what the forgery attack above needs. Anyone could pick a garbage witness and balance the equation at `τ` directly — no precomputation, no ceremony knowledge required. Secrecy of `τ` is not an operational detail; it *is* the soundness assumption. Transparency has to come from the *process* that produces `τ` (the MPC ceremony below), never from publishing the value.
 
-Moreover, `α, β, γ, δ` must be *independent* random values. If `α = β`, the proof element `C` loses its binding to the left input, and an attacker can swap `l(τ)` and `r(τ)` without detection. If `γ = δ`, the public and private input commitments collapse into one, destroying the zero-knowledge property.
+Secrecy alone is not enough either — `τ` must also be **unpredictable**. If the scalars came from a small or guessable space, an attacker could enumerate candidates and test each one against the public SRS point `τ·G1` until it matches. One match recovers `τ`, and the forgery attack applies again. Cryptographically secure randomness, contributed independently by every ceremony participant, is what keeps that search out of reach.
+
+Moreover, `α, β, γ, δ` must be *independent* random values. If `α = β`, the proof element `C` loses its binding between the left and right witness polynomials, and an attacker can swap `l(τ)` and `r(τ)` without detection. If `γ = δ`, the wall between the public-input commitment and the private-input part of `C` disappears, and an attacker can forge by shifting terms across it. (This is not hypothetical hygiene: `ToxicWaste::random` in `clis/trusted-setup/src/ceremony.rs` rejection-samples until all five scalars are non-zero and pairwise distinct.)
 
 #### The ceremony intuition: 1-of-N trust
 
@@ -1433,16 +1423,17 @@ Groth16 solves this with a **trusted setup ceremony**: multiple participants joi
 
 Even if every other participant colluded and shared their secrets, they cannot reconstruct `τ` without the missing contribution. This is why the ceremony needs many independent participants — the probability that *everyone* is dishonest and keeps a backup decreases as the participant count grows.
 
-#### Dev ceremony vs. production ceremony
+#### Dev values vs. dev ceremony vs. production ceremony
 
-Our repository uses two different approaches for two different purposes:
+The word "dev" hides two different things in this stack, so let us separate all three rows explicitly:
 
 | Purpose | Scalars | Security | Why we use it |
 |---------|---------|----------|---------------|
-| **Learning & debugging** (`ceremony-dev`) | Fixed small primes (`τ=6, α=5, ...`) | **None** — anyone can forge | Every value is printable and reproducible. You can add a `println!` and see exactly what the code does. |
-| **Production** | Large random field elements, generated in a ceremony | Secure if at least one ceremony participant was honest | The scalars are never assembled in one place. Only the curve points `τ^i·G1`, `τ^i·G2`, etc. are published. |
+| **Learning & debugging** (Installment 1's `print_*` binaries) | Fixed small primes (`α=5, β=7, γ=11, δ=13`, with `τ=6` for `SumOfProducts`, `τ=3` for the multiplier), printed in the source | **None** — anyone can forge | Every value is printable and reproducible bit-for-bit. You can add a `println!` and see exactly what the code does. |
+| **Dev testing & CI** (`ceremony-dev`) | Fresh local randomness, drawn by one party in one process | **None** — that one party knows all five scalars | Fast (milliseconds), and produces the *same* `.pk` format as production, so tests and CI exercise the real pipeline cheaply. |
+| **Production** (`phase2`) | Large random field elements, contributed by many parties in an MPC ceremony | Secure if at least one ceremony participant was honest | The scalars are never assembled in one place. Only the curve points `τ^i·G1`, `τ^i·G2`, etc. are published. |
 
-The dev ceremony is completely insecure for production — anyone who reads the source code knows `τ` and can forge proofs. But it is invaluable for learning, which is why Installment 1 uses it at every step. The production ceremony is what makes Groth16 safe for real-world deployments.
+The first row is insecure because the scalars are printed in the source — anyone can forge — and that is precisely what made it invaluable for learning: Installment 1 used those fixed values at every step so that every printout reproduces exactly. The second row is insecure for a different reason: the scalars *are* random, but a single party generated all of them, so that party can forge. Only the third row is safe for real-world deployment, and it is what the rest of this part builds toward.
 
 > **The bottom line.** Groth16's speed and compactness come from a *single* secret evaluation point `τ`. That point must remain secret forever, or the proof system becomes a forgery factory. The trusted setup ceremony is the mechanism that creates `τ`, embeds it into curve points, and then destroys it — provided at least one participant was honest. This is the fundamental trade-off of Groth16: you get the smallest and fastest proofs in cryptography, but you must trust the ceremony once.
 
@@ -1450,7 +1441,7 @@ The dev ceremony is completely insecure for production — anyone who reads the 
 
 All five scalars must be unknown to every party after the ceremony — the prover, the verifier, and any third party. The ceremony is run by a dedicated group of **organizers** who are independent of both the prover and the verifier: they generate the scalars jointly, embed them into curve points (the SRS), and then destroy the raw scalars. The prover and verifier never participate in the ceremony and never see the raw scalars — they interact only with the curve points. The prover uses the full SRS (power tables + proving key), and the verifier uses only a small subset (the verifying key). This is why the setup is "trusted": the security guarantee is that at least one organizer honestly destroyed their contribution, making it impossible to reconstruct any of the five scalars.
 
-| Parameter | Value (dev) | Role | Risk if leaked |
+| Parameter | Dev value (Installment 1) | Role | Risk if leaked |
 |-----------|-------------|------|----------------|
 | `τ` (tau)   | 6   | Secret evaluation point — encodes the SRS power tables `τⁱ·G1`, `τⁱ·G2` | Attacker computes `h(τ)` for any fake witness, forging proofs for false statements |
 | `α` (alpha) | 5   | Binds proof element `A` to proof element `C` — prevents the prover from decoupling the left and right witness polynomials | Attacker can swap `l(τ)` and `r(τ)` without detection, breaking the binding between proof elements |
@@ -1458,27 +1449,27 @@ All five scalars must be unknown to every party after the ceremony — the prove
 | `γ` (gamma) | 11  | Denominator for **public-input** CRS elements — separates the public-input commitment `V` from the private-input part of `C` | Public and private input commitments collapse; attacker can forge proofs by manipulating the public-input split |
 | `δ` (delta) | 13  | Denominator for **private-input** CRS elements — ensures the prover cannot tamper with the private-input commitment in `C` without `δ`'s knowledge | Attacker can fabricate the private-input part of `C`, forging proofs without a valid witness |
 
-Note the *dev* values in the table are deterministic and public — that is exactly why the dev ceremony is unsafe for production. In production the same five roles are filled by large random field elements. For the 5-constraint `SumOfProducts` circuit, `τ = 6` is chosen because the constraint points are `{0, 1, 2, 3, 4}` — using `τ = 3` or `τ = 4` would make `T(τ) = 0` and break the proof. Any value outside the constraint points would work; 6 is simply small and printable.
+Note the dev values in the table are deterministic and printed in the source — fine for learning, useless for production. They come from Installment 1's dense-engine printouts: there the 5-constraint `SumOfProducts` sits on the points `{0, 1, 2, 3, 4}`, so `τ = 3` or `τ = 4` would make `T(τ) = 0` and collapse the quotient column of the SRS to zero — the ceremony degenerates. Any value outside the constraint points works; 6 is simply small and printable. In production the same five roles are filled by large random field elements (and, on the FFT engine used throughout this installment, the constraint points are roots of unity instead of `{0, …, n−1}` — but the rule is the same: `τ` must not land on the domain).
 
 > **The CRS vs. the SRS.** The SRS is the *power table* (`τ^i·G1`, `τ^i·G2`) — it lets the prover evaluate arbitrary polynomials at `τ`. The CRS *fixed points* are the *anchor points* (`α·G1`, `β·G2`, `γ·G2`, `δ·G2`) — they encode the mixed scalars that tie the proof to the specific circuit. In a production trusted setup, the SRS is universal (can be reused for many circuits), while the CRS fixed points are circuit-specific because they depend on `α`, `β`, `γ`, `δ`.
 
 ### The ceremony in our repository
 
-The trusted-setup ceremony lives in the standalone [`clis/trusted-setup`](https://github.com/cardano-foundation/bls/blob/main/clis/trusted-setup/) crate (the `trusted_setup` library plus the `trusted-setup` CLI). Proof generation, verification, and verifying-key export live in the separate `groth16` CLI (`clis/groth16`). This split is deliberate: the ceremony is a one-time, circuit-lifecycle operation, while proving/verifying is what happens at runtime. The crate exposes the ceremony core as a reusable library with the modules `r1cs`, `qap`, `engine`, `ceremony`, `phase2`, `ptau`, `circom_adapter`, `prover`, and `cmd`; the `groth16-prover` library re-exports these modules.
+The trusted-setup ceremony lives in the standalone [`clis/trusted-setup`](https://github.com/cardano-foundation/bls/blob/main/clis/trusted-setup/) crate (the `trusted_setup` library plus the `trusted-setup` CLI). Proof generation, verification, and verifying-key export live in the separate `groth16` CLI (`clis/groth16`). This split is deliberate: the ceremony is a one-time, circuit-lifecycle operation, while proving/verifying is what happens at runtime. The crate exposes the ceremony core as a reusable library with the modules `r1cs`, `qap`, `engine`, `lagrange`, `ceremony`, `phase2`, `ptau`, `circom_adapter`, `prover`, and `cmd`; the `groth16-prover` library re-exports the proof-system modules (`r1cs`, `qap`, `engine`, `ceremony`, `phase2`, `ptau`, `circom_adapter`, `prover`) so downstream crates need only one dependency.
 
 #### `ceremony-dev` — the single-party dev ceremony
 
 ```bash
 cd clis/trusted-setup
-cargo build --release
+cargo build --release   # binary: ./target/release/trusted-setup
 
-trusted-setup ceremony-dev \
-  --circuit circuit.r1cs \
-  --proving-key circuit.pk \
-  --verifying-key circuit.vk
+./target/release/trusted-setup ceremony-dev \
+  --circuit ../../circom/SumOfProducts/sum_of_products.r1cs \
+  --proving-key /tmp/circuit.pk \
+  --verifying-key /tmp/circuit.vk
 ```
 
-A single-party ceremony that generates fixed local scalars deterministically (for debugging) or local randomness (for benchmarking), evaluates the QAP polynomials, and writes a `FullProvingKey` (group elements only — no scalars survive). It is fast (milliseconds) and insecure — which is exactly what Installment 1 needed for reproducible printouts, and what CI needs for cheap roundtrips.
+A single-party ceremony: it draws the five scalars from fresh local randomness (so two runs produce different keys), evaluates the QAP polynomials at `τ`, embeds everything in curve points, and writes a `FullProvingKey` (group elements only — no scalars survive serialization). It is fast (~0.1 s on the toy circuit) and insecure — one machine held all five scalars — which is exactly what tests and CI need for cheap roundtrips through the real key format. (For bit-for-bit reproducible printouts, Installment 1's `print_*` binaries use the fixed scalars from the table above instead.)
 
 Two flags matter when we move to production-sized circuits:
 
@@ -1486,15 +1477,38 @@ Two flags matter when we move to production-sized circuits:
 - `--h-scalar` — use h-query scalar compression (Implementation 7). Stores a single scalar `delta_inv * T(tau)` instead of the full `h_query` G1 vector, cutting proving-key size and eliminating the h MSM.
 
 ```bash
-trusted-setup ceremony-dev \
-  --circuit circuit.r1cs \
-  --proving-key circuit.pk \
-  --verifying-key circuit.vk \
+./target/release/trusted-setup ceremony-dev \
+  --circuit ../../circom/SumOfProducts/sum_of_products.r1cs \
+  --proving-key /tmp/circuit.pk \
+  --verifying-key /tmp/circuit.vk \
   --sparse \
   --h-scalar
 ```
 
-#### `phase2` — the production MPC ceremony
+### E2E: production-shaped Groth16 (the sprint's end state)
+
+This is the full pipeline on a real `.r1cs`/`.wtns` (the 5-constraint `SumOfProducts` from Installment 1), using the Impl-7-shaped defaults (FFT/sparse/on-the-fly QAP, Pippenger, no scalars in the key):
+
+```bash
+TS=clis/trusted-setup/target/release/trusted-setup
+G=clis/groth16/target/release/groth16
+CIR=circom/SumOfProducts/sum_of_products.r1cs
+WIT=circom/SumOfProducts/witness.wtns
+
+# 1. One-time dev ceremony (group elements only, no scalars stored)
+$TS ceremony-dev --circuit $CIR --proving-key /tmp/sop.pk --verifying-key /tmp/sop.vk
+
+# 2. Prove (on-the-fly QAP + Pippenger by default)
+$G prove --circuit $CIR --witness $WIT --proving-key /tmp/sop.pk --out /tmp/sop.proof
+
+# 3. Verify (one pairing check)
+$G verify --proof /tmp/sop.proof --public /tmp/sop.pub --verifying-key /tmp/sop.vk
+# -> Verification result: VALID
+```
+
+Observed (release binaries, this machine): `14 wires / 5 constraints`, proving key `9.8K` (uncompressed), verifying key `2.0K`, proof `192 B`, public input `48 B`, verify `VALID`. (The `ceremony-dev` scalars are dev-only; production uses `phase2` below.)
+
+### `phase2` — the production MPC ceremony
 
 The production ceremony is a **multi-party Phase-2 ceremony** that reuses a publicly verified Phase-1 SRS (e.g. the **Perpetual Powers of Tau**). Each participant contributes randomness locally; the coordinator is just a passive file host. The workflow is split into four subcommands:
 
@@ -1505,47 +1519,49 @@ The production ceremony is a **multi-party Phase-2 ceremony** that reuses a publ
 | `verify` | Check all contributions are valid |
 | `finalize` | Convert accumulator to `.pk` / `.vk` |
 
+**Serious-ceremony checklist (minimum):** independent participants; verifiable transcript (`phase2 verify`); a final beacon/randomness source; published hashes of contributions; a circuit-specific Phase 2 bound to the audited `.r1cs`; the proving key contains group elements only (no scalars). The `groth16-prover`/`trusted-setup` code enforces the no-scalars-in-PK invariant.
+
 The full workflow, and the story it tells: the coordinator never sees randomness, only files shuffling between hands:
 
 ```mermaid
 flowchart LR
-    P["Phase-1 SRS<br/>(e.g. Perpetual Powers of Tau)"] --> N["phase2 new<br/>accumulator 0000.zkey"]
-    N --> A["Alice contributes<br/>0001.zkey"]
-    A --> B["Bob contributes<br/>0002.zkey"]
-    B --> MORE["... and so on ..."]
-    MORE --> V["phase2 verify<br/>(anyone can check)"]
-    V --> FIN["phase2 finalize<br/>circuit.pk · circuit.vk"]
+    P["Phase 1 SRS<br/>Perpetual Powers of Tau"] --> N["phase2 new<br/>accumulator 0000 zkey"]
+    N --> A["Alice contributes<br/>0001 zkey"]
+    A --> B["Bob contributes<br/>0002 zkey"]
+    B --> MORE["more contributors"]
+    MORE --> V["phase2 verify<br/>anyone can check"]
+    V --> FIN["phase2 finalize<br/>circuit pk and circuit vk"]
 ```
+
+You need a Phase-1 `.ptau` to start from. A real ceremony downloads a Perpetual Powers of Tau transcript; for trying the workflow locally, this repository ships a small test SRS at `clis/trusted-setup/test_data/pot4_final.ptau` (2⁴ powers — enough for the toy circuits in this repo), which is what the commands below use. Run from the repository root:
 
 ```bash
-# 1. Initialize from universal SRS
-trusted-setup phase2 new \
-  --circuit circuit.r1cs \
-  --srs universal.ptau \
-  --zkey circuit_0000.zkey
+TS=clis/trusted-setup/target/release/trusted-setup
+CIR=circom/SumOfProducts/sum_of_products.r1cs
+SRS=clis/trusted-setup/test_data/pot4_final.ptau   # test-only Phase-1 SRS
+
+# 1. Initialize from the universal SRS
+$TS phase2 new --circuit $CIR --srs $SRS --zkey /tmp/circuit_0000.zkey
 
 # 2. Participants contribute sequentially (each independently, in turn)
-trusted-setup phase2 contribute \
-  --zkey-in circuit_0000.zkey \
-  --zkey-out circuit_0001.zkey \
-  --name "Alice"
+$TS phase2 contribute --zkey-in /tmp/circuit_0000.zkey \
+  --zkey-out /tmp/circuit_0001.zkey --name "Alice"
 
-trusted-setup phase2 contribute \
-  --zkey-in circuit_0001.zkey \
-  --zkey-out circuit_final.zkey \
-  --name "Bob"
+$TS phase2 contribute --zkey-in /tmp/circuit_0001.zkey \
+  --zkey-out /tmp/circuit_final.zkey --name "Bob"
 
-# 3. Verify the accumulator
-trusted-setup phase2 verify --zkey circuit_final.zkey
+# 3. Verify the accumulator (anyone can check)
+$TS phase2 verify --zkey /tmp/circuit_final.zkey
+# -> Accumulator is valid. All 2 contribution(s) passed verification.
 
 # 4. Finalize to .pk / .vk
-trusted-setup phase2 finalize \
-  --zkey circuit_final.zkey \
-  --proving-key circuit.pk \
-  --verifying-key circuit.vk
+$TS phase2 finalize --zkey /tmp/circuit_final.zkey \
+  --proving-key /tmp/circuit.pk --verifying-key /tmp/circuit.vk
 ```
 
-**Why this is secure.** The power table `τⁱ·G1`, `τⁱ·G2` is a Phase-1 (universal) artifact produced by a public ceremony such as PPoT, where `τ` cannot be reconstructed as long as one contributor was honest. Phase 2 then *locks* that universal SRS to a specific circuit's QAP. The scalars never exist in one place at one time: each `contribute` step re-randomizes the accumulator under the previous participant's randomness, and `verify` checks that each contribution was valid without learning any secret. If the finalize production uses random scalars and every raw scalar is destroyed, the 1-of-N guarantee from [The ceremony intuition](#the-ceremony-intuition-1-of-n-trust) holds.
+Observed on this machine: `new` reports `Loaded SRS: power 4 (max 31 G1 points, 16 G2 points)` and `Variables: 14 (public: 2), Constraints: 8` — the FFT engine pads the 5 constraints to a domain of 8. The finalized `circuit.pk` is the same `FullProvingKey` format the dev ceremony produced, so the loop closes: `groth16 prove` + `groth16 verify` against it return `VALID`.
+
+**Why this is secure.** The power table `τⁱ·G1`, `τⁱ·G2` is a Phase-1 (universal) artifact produced by a public ceremony such as PPoT, where `τ` cannot be reconstructed as long as one contributor was honest. Phase 2 then *locks* that universal SRS to a specific circuit's QAP. The scalars never exist in one place at one time: `new` seeds the accumulator under fresh local randomness, each `contribute` multiplies the circuit-specific `δ` by the participant's own fresh random scalar and attaches a Schnorr-like *ratio proof* that the update was performed correctly, and `verify` re-checks every ratio proof in the chain without learning any secret. The final `δ` is the product of all contributions — unknowable as long as at least one participant honestly destroyed their scalar — which is exactly the 1-of-N guarantee from [The ceremony intuition](#the-ceremony-intuition-1-of-n-trust).
 
 The `.pk` / `.vk` files produced by `ceremony-dev` or `phase2 finalize` are consumed by the `groth16` CLI (`prove` / `verify` / `export-vk`) and by the on-chain Aiken verifiers; both key formats are auto-detected on load (`FullProvingKey` uses the fast MSM prover path; the deprecated legacy `ProvingKey`, from the old `ceremony` command, falls back to the scalar-based prover path).
 
@@ -1562,7 +1578,7 @@ The table at the end of this section is the one-minute summary. Before you get t
 Our concrete example is Cardano Ed25519 key ownership — "prove I know the private key behind this public key" — which needs ~1.97M constraints when written as one circuit. Both implementations in this repo prove the *same* ownership statement, and both end up touching the same ~1.97M constraints (`255 × 7,724 ≈ 1.97M`):
 
 - **Package 1 — Groth16 (this sprint's Impl 7):** one monolithic circuit `cardano_ed25519_ownership`, proven all at once. This is the whole POV of Part One: make one big instance fast.
-- **Package 2 — Nova (its trustless version, Implementation 10 in `nova-prover/`):** the same signature check split into **255 identical step circuits** of 7,724 constraints each (`cardano_ed25519_ownership_nova`), each wrapping one "limb" of the Ed25519 arithmetic and threading a running state. We deliberately present Nova at version 10, the **first version that needs no ceremony** — the versioned road to get there follows in a moment, and once we are there we stop: the refinements built after version 10 are out of scope here.
+- **Package 2 — Nova (Impl 9, NIFS + Groth16 compression, in `nova-prover/`):** the same signature check split into **255 identical step circuits** of 7,724 constraints each (`cardano_ed25519_ownership_nova`), each wrapping one "limb" of the Ed25519 arithmetic and threading a running state. Steps are folded together, then the final folded instance is compressed with **one Groth16 proof** (one small, reusable trusted setup).
 
 Same math, same total constraint count. The difference is the word **when** — when the constraints are processed, when the setup happens, and when the verifier pays.
 
@@ -1570,250 +1586,287 @@ Same math, same total constraint count. The difference is the word **when** — 
 
 ```mermaid
 flowchart TB
-    subgraph SETUP1["1 · Setup — one MPC ceremony for this one circuit"]
-        A1["monolithic circuit cardano_ed25519_ownership<br/>~1.97M constraints · ~1.94M wires"]
-        A2["ceremony with the five toxic-waste scalars (Part Two)<br/>FullProvingKey ~1.2 GB · ceremony ~5 min"]
+    subgraph SETUP1["Step 1 Setup one MPC ceremony for this circuit"]
+        A1["Monolithic circuit cardano ed25519 ownership<br/>about 1 point 97 million constraints and 1 point 94 million wires"]
+        A2["Ceremony with toxic waste scalars<br/>produces proving and verifying keys"]
         A1 --> A2
     end
 
-    subgraph PROVE1["2 · Prove — the sprint's Impl 7 pipeline"]
-        direction TB
-        P1["witness: one assignment satisfying all ~1.97M constraint rows"]
-        P2["on-the-fly QAP evals (Impl 5) over the sparse representation (Impl 6)"]
-        P3["h-query: one scalar δ⁻¹·T(τ)·h(τ) (Impl 7) + three batched MSMs, parallel join"]
-        P4["proof: 192 bytes (A, B, C) · prove ~1.7 min"]
+    subgraph PROVE1["Step 2 Prove Impl 7 pipeline"]
+        P1["Witness satisfies all constraint rows"]
+        P2["On the fly QAP plus sparse matrices"]
+        P3["h scalar plus batched MSMs"]
+        P4["Proof 192 bytes points A B C"]
         P1 --> P2 --> P3 --> P4
     end
 
-    subgraph VERIFY1["3 · Verify"]
-        V1["public input (the key statement) visible on-chain<br/>ONE pairing check"]
+    subgraph VERIFY1["Step 3 Verify"]
+        V1["Public inputs plus one pairing check"]
     end
 
     SETUP1 --> PROVE1 --> VERIFY1
 ```
 
-### Diagram B — Nova: fold as you go
+### Diagram B — Nova (Impl 9): fold, then one Groth16 compression
 
 ```mermaid
 flowchart TB
-    subgraph SETUP2["1 · Setup — none (transparent)"]
-        B1["step circuit cardano_ed25519_ownership_nova<br/>255 identical steps × 7,724 constraints = same ~1.97M total"]
-        B2["Pedersen commitment bases G_W, G_E<br/>deterministic hash-to-scalar — no ceremony, no toxic waste"]
+    subgraph SETUP2["Step 1 Setup one time ceremony for compression circuit"]
+        B1["Step circuit repeated 255 times<br/>7724 constraints each same total work"]
+        B2["Compression circuit plus one time trusted setup<br/>small reusable per step shape"]
+        B1 --> B2
     end
 
-    subgraph CHAIN2["2 · The chain — 255 identical steps"]
-        direction LR
-        S0["state_0"] --> S1["step 1"]
-        S1 --> S2["step 2"]
-        S2 --> SN["step 255"]
-        S1 -->|witness W₁| F1
-        S2 -->|witness W₂| F2
-        SN -->|witness W₂₅₅| F3
+    subgraph FOLD2["Step 2 Fold NIFS no per step proof"]
+        F0["Running relaxed instance U"]
+        F1["For each step witness derive challenge r"]
+        F2["Fold step into U two MSMs absorb cross term"]
+        F3["After 255 folds one final instance U N"]
+        F0 --> F1 --> F2 --> F3
     end
 
-    subgraph FOLD2["The folding loop — the heart of Nova (no pairings, no ceremony)"]
-        direction TB
-        F0["running instance U = (state, u, W̄, Ē)<br/>the running tally that accumulates every step"]
-        F1["mix: challenge r = BLAKE2b512(fold ‖ U ‖ W_i)"]
-        F2["combine: U ← U + r·(step) — two Pedersen MSMs,<br/>the cross-term error absorbed into the commitment Ē"]
-        F3["after 255 folds: ONE relaxed instance U_N —<br/>the 'total' of the whole chain"]
-        F0 --> F1 --> F2 --> F0
-        F2 --> F3
-    end
-
-    subgraph VER2["3 · Compress + verify — pairing-free"]
-        direction LR
-        C2["compress: a transparent sumcheck argument that U_N<br/>satisfies the relaxed equation — no ceremony, no proving key<br/>proof ≈ 318 KiB (sumcheck + hash-PC opening proofs)"]
-        V2["verify: re-squeeze r once per fold (O(1)/step)<br/>+ one sumcheck check — NO pairing<br/>final state and transcript are public"]
+    subgraph VER2["Step 3 Compress plus verify"]
+        C2["Groth16 proof of the final folded instance"]
+        V2["Re derive fold challenges plus one pairing check"]
         C2 --> V2
     end
 
-    SETUP2 --> CHAIN2
-    F3 --> VER2
+    SETUP2 --> FOLD2 --> VER2
 ```
 
 ### The trick: fold, don't re-prove
 
-Here is the intuition. Suppose you must prove the computation `state_0 → state_255` one step at a time.
+Here is the intuition. Suppose you must prove the computation `state_0 -> state_255` one step at a time.
 
-- **The Groth16 way (diagram A):** the whole function `state_0 → state_255` becomes one giant circuit, and you prove it in one shot. Elegant, but the setup, memory, and ceremony all scale with the *entire* computation — this is exactly the blow-up the sprint's sparse matrices (Impl 6) fight.
-- **The naive step-wise way:** prove each step with its own Groth16 proof and chain them. That *works* but degenerates: N proofs, N pairings, N ceremonies.
-- **The Nova way (diagram B):** don't prove steps at all. Keep a **running instance** `U` — think of it as a running total, like adding a column of numbers by keeping a subtotal instead of re-adding all the previous rows at each step. Each new step writes its witness into the subtotal with a random weight `r` chosen from the transcript (a Fiat–Shamir challenge). Because the challenge is random, an adversary can only make the *combined* instance valid by having every step be valid — mixing one dishonesty into a sum of random-weighted honest steps leaves a detectable residue. At the end, one small **compress** step runs a clean-up check (the sumcheck argument) that the subtotal is, in fact, a valid instance, and the verifier just re-derives the challenges (O(1) per fold) and checks that one sumcheck.
+- **The Groth16 way (diagram A):** the whole function becomes one giant circuit, and you prove it in one shot. Elegant, but setup, memory, and proving scale with the *entire* computation.
+- **The naive step-wise way:** prove each step with its own Groth16 proof and chain them. That works, but degenerates into N proofs, N pairings, N ceremonies.
+- **The Nova way (diagram B):** don't prove each step separately. Keep a **running instance** `U` (a running subtotal). Each new step is folded into `U` using a random Fiat–Shamir challenge `r`. Because `r` is unpredictable, a cheating step cannot hide inside the combined instance. At the end, compress **one** final instance with Groth16.
 
-Two engineering freedoms make this practical off-circuit:
+Why this is practical:
 
-- **No recursion of verifiers.** Nova never embeds a verifier inside a circuit, so there is no needs-for-a-curve-cycle or a pairing inside a circuit. Folding is a prover-side algebraic operation on commitments — two MSMs per step, all transparent.
-- **The "relaxed" equation absorbs error.** An ordinary R1CS instance must satisfy `(AZ)∘(BZ) = CZ` exactly. The folded instances use a *relaxed* equation `(AZ)∘(BZ) = u·(CZ) + E` with a slack scalar `u` and an explicit error commitment `Ē`. Mixing two valid steps produces a small cross-term `(AZ₁)∘(BZ₂) + (AZ₂)∘(BZ₁)` that the fold captures in `Ē`; the final compress step proves it too small to hide anything — the accumulated error is a commitment to zero.
+- **No verifier inside a circuit.** Folding is prover-side algebra on commitments (two MSMs per step), not recursive proof verification.
+- **Relaxed R1CS absorbs cross-terms.** The folded instance uses `(A*Z)o(B*Z) = u*(C*Z) + E` (with slack `u` and error `E`) so step-to-step cross-terms are captured cleanly instead of breaking the equation.
 
-### Ceding nothing: the road to a trustless Nova
+### Nova with a trusted setup (Impl 9)
 
-By now you may be wondering *how* Nova got permission-free. It was not born that way: Nova in this repo is a **climb of three implementations — 8, 9, and 10** — and trustlessness appears only at the top of the climb. We describe the three steps one at a time; each one is done; once we reach the trustless step, we stop.
+In this repo, Nova's trusted-setup variant is **Implementation 9**: fold the steps transparently (NIFS), then compress the final folded instance with **one Groth16 proof**.
 
-```mermaid
-flowchart TB
-    V8["Step 1 · Impl 8 — prove every step with Groth16<br/>N proofs · N pairings · ceremony per step shape"] --> V9["Step 2 · Impl 9 — fold, then one Groth16 compression<br/>one pairing · one small reusable ceremony"]
-    V9 --> V10["Step 3 · Impl 10 — fold, then transparent sumcheck<br/>no ceremony, no proving key — TRUSTLESS"]
-    class V8,V9 trusted
-    class V10 trustless
-    classDef trusted fill:#fdecea,stroke:#c62828,color:#b71c1c
-    classDef trustless fill:#e4f4e4,stroke:#2e7d32,color:#1b5e20
-```
+- **Fold (transparent):** keep a running relaxed-R1CS instance and fold each step into it with a Fiat–Shamir challenge (`r`) and two Pedersen MSMs. No per-step proof, no verifier-in-circuit.
+- **Compress (trusted setup):** build a small compression circuit (reusing the step circuit's matrices) that checks the final relaxed equation, then prove it with Groth16. This needs a **one-time ceremony for that compression circuit** (reusable per step shape) — the same toxic-waste trust model as Groth16, but much smaller than proving every step.
+- **Verify:** re-derive fold challenges (O(1) per step) + **one pairing check** on the compression proof.
 
-#### Step 1 — Implementation 8: prove every step with Groth16 ✅ done
+For the 255-step Ed25519 step shape (reference numbers): bundle ~312.9 KiB (O(step), final `Z`/`E` public), on-chain verification = 1 pairing + commitment/state checks, fold ~185 ms/step; the compression circuit is ~2× the step constraints.
 
-> **Status:** ✅ done (baseline, superseded). This is the "step-chain" — the very first Nova in this repo, before folding existed.
-
-Each of the `N` identical step circuits is proven **standalone with Groth16**, and the chain is bound by a BLAKE2b512 transcript. Nothing about the scheme is new yet: it is the sprint's own proving machinery applied `N` times, which means **one ceremony per step shape** — the same toxic-waste dance as Part Two, repeated per step. For the 255-step Ed25519 step we have been following, the bundle is **~334.7 KiB** (one proof per step, O(N)) and on-chain verification needs **255 pairing checks**. The commands show how little was new — this is the sprint's own prover, per step:
-
-```bash
-# inspect the step circuit, then run one ceremony per step shape
-nova params --circuit step_circuit.r1cs
-nova ceremony --circuit step_circuit.r1cs --proving-key step.pk --verifying-key step.vk
-
-# prove every step with the step's proving key, bind the chain
-nova fold --circuit step_circuit.r1cs --proving-key step.pk \
-  --steps ./step_witnesses/ --out bundle.ivc.json
-
-# verify: the whole chain, N pairing checks
-nova verify --ivc bundle.ivc.json --verifying-key step.vk
-```
-
-Trustless? **No** — it inherited Groth16's trust model wholesale.
-
-#### Step 2 — Implementation 9: fold, then compress with one Groth16 proof ✅ done
-
-> **Status:** ✅ done (POC, superseded by step 3). This is where the fold from "the trick" first arrives in `nova-prover`.
->
-> **What we're improving:** implementation 8's cost model — one ceremony per step shape, `N` proofs in the bundle, `N` pairing checks on-chain. Everything that scaled with the number of steps.
-> **The idea:** don't prove the steps at all. Fold them into one instance (transparently), then prove *that one instance* with a single Groth16 proof.
-> **Why it's reasonable:** the fold is already a binding operation — the "running tally" from the trick — so the only object left that still needs a *proof* is the final folded instance itself. One Groth16 proof can vouch for all `N` steps at once.
-
-The fold is exactly the machinery from "the trick": a running Relaxed-R1CS instance `U = (x, u, W̄, Ē)`, one challenge `r` and two Pedersen MSMs per step, all transparent and off-circuit. Per step it is O(step) for the prover and O(1) for the verifier. By step 255 we hold *one instance* `U_N` — a claim that the whole chain's relaxed equation `(AZ)∘(BZ) = u·(CZ) + E` holds. Proving that single claim is now the whole remaining job.
-
-The compression works like this:
-
-- A small **compression circuit** — built in Rust (`nova-prover/src/compression.rs`), no circom needed — reuses the step circuit's sparse `A`/`B`/`C` matrices and checks the relaxed equation row by row, with `Z`, `u`, and `E` as its public inputs. Its size is `2·n_constraints` of the step (~15.4K constraints for the 7.7K-constraint Ed25519 step).
-- Prove *that* circuit with Groth16 → one ~192-byte proof. This is the sprint's prover unchanged.
-- The verifier's job becomes: re-derive the folds' challenges off the transcript (O(1) per step), then run **one pairing check** on the compression proof.
-
-The scoreboard vs step 8, for the 255-step Ed25519 step we are following:
-
-| | Step 1 (Impl 8) | Step 2 (Impl 9) |
-|---|---|---|
-| Bundle | ~334.7 KiB (O(N) — one proof per step) | ~312.9 KiB (O(step) — reveals final `Z`/`E`) |
-| On-chain verify | 255 pairing checks | **1 pairing check** + accumulator recomputation |
-| Ceremony | one per step shape | **one small reusable compression circuit** (~2·step constraints) |
-
-The commands tell the story:
-
-```bash
-# one-time ceremony for the small, reusable compression circuit
-trusted-setup ceremony-dev --sparse --circuit compression.r1cs \
-  --proving-key compression.pk --verifying-key compression.vk
-
-# fold N steps → ONE relaxed instance (and emit the compression circuit)
-nova fold --nifs --circuit step_circuit.r1cs --steps ./step_witnesses/ \
-  --compression-r1cs compression.r1cs --out bundle.ivc.json
-
-# prove the single folded instance with Groth16
-nova compress --circuit step_circuit.r1cs --steps ./step_witnesses/ \
-  --proving-key compression.pk --out compression.proof.json
-
-# verify: transcript/state-chain check + ONE pairing check
-nova verify --ivc bundle.ivc.json --compression-proof compression.proof.json \
-  --compression-vk compression.vk
-```
-
-The fold itself costs ~47 s for our 255 steps (≈185 ms/step, measured on this machine's single core); proving and checking the one compression proof then adds a single pairing.
-
-Two limitations remain, and both point straight at step 3:
-
-- **The final `Z` and `E` are public inputs of the compression proof**, so the bundle is O(step) and the state is not hidden — no zero-knowledge.
-- **The compression proof is still Groth16**, so the scheme still hangs on a ceremony — smaller (one reusable circuit) than step 8's per-shape ones, but a ceremony nonetheless.
-
-Trustless? **No** — the compression proof is a pairing-based object and still needs toxic waste; just much less of it, and only once. Closing that last door is exactly what step 3 does.
-
-#### Step 3 — Implementation 10: fold, then compress transparently ✅ done — trustless
-
-> **Status:** ✅ done. The last swap on the climb — and the whole point of it.
->
-> **What we're improving:** the last lever trust still had on steps 1–2: a Groth16 compression proof means a ceremony, secret scalars, and an SRS that someone could corrupt. Step 3 removes trust itself.
-> **The idea:** replace the Groth16 compression *proof* with a **transparent sumcheck argument** — an object whose validity anyone can verify from public parameters alone.
-> **Why it's reasonable:** the sumcheck protocol is essentially information-theoretic. It argues about polynomial identities using nothing but field arithmetic and public challenge coins, so it needs no hidden scalars, no SRS, and no ceremony — transparency is a property of the argument's construction, not an extra feature bolted on.
-
-**How trustlessness was achieved.** The clean way to see it is to audit the whole system for things a user must take on faith. In steps 1–2 the ledger looked like this:
-
-| In steps 1–2, trust hung on… | What step 3 does with it |
-|------------------------------|--------------------------|
-| Groth16 proving key from a ceremony — secret scalars `τ, α, β, γ, δ` hidden behind the compression circuit's SRS | Gone. The compression is now a sumcheck argument: nothing is secret, there is no SRS to precompute, no MPC to run |
-| Proofs are pairing-based objects (the compression proof verifies with a pairing) | Gone from compression *and* from verification — sumcheck + hash-PC need no pairing object at all |
-| The fold's Pedersen commitment bases | Clean already — derived deterministically (hash-to-scalar), never ceremony-bound |
-| Anything else worth trusting? | The only assumptions left are **standard public maths**: discrete log (Pedersen binding) and a hash (the hash-PC) — research-grade computational assumptions, not a trusted-setup assumption |
-
-That is the exact sense of "trustless" here: the set of things you must take on faith shrank from *{secret scalars, ceremony participants, SRS integrity}* to *{well-studied public assumptions}*. Nobody runs a ceremony, there is nothing to corrupt, and the parameters are reproducible from source by anyone. This is the textbook definition of a **transparent SNARK**.
-
-The mechanics in one breath: after the 255 folds, the claim "the relaxed equation holds for `U_N`" is checked by running a **sumcheck protocol** — the prover commits to a witness polynomial, the verifier challenges evaluation points, and the **hash-PC** (a hash-based polynomial commitment, no pairings) supplies short opening proofs that the claimed evaluations are the honest ones. The verifier re-squeezes the fold challenges in O(1) per step, checks the transcript/state chain, and runs the sumcheck check — **no pairings anywhere**.
-
-And notice what the commands now *don't* contain. There is no ceremony step:
-
-```bash
-# fold N steps → ONE relaxed instance (transparent, no keys of any kind)
-nova fold --nifs --circuit step_circuit.r1cs --steps ./step_witnesses/ --out bundle.ivc.json
-
-# compress: prove the final instance with a transparent sumcheck argument
-nova compress --sumcheck --circuit step_circuit.r1cs --steps ./step_witnesses/ --out sumcheck.proof.json
-
-# verify: transcript/state-chain check + sumcheck (pairing-free)
-nova verify --ivc bundle.ivc.json --sumcheck-proof sumcheck.proof.json
-```
-
-What step 3 buys beyond transparency:
-
-- **Zero-knowledge.** Step 2's compression made the final `Z`/`E` public inputs — anyone saw the final state. The sumcheck path no longer reveals them; the bundle hides the state (constant ~317.8 KiB, in both `N` and step width).
-- **Pairing-free verification.** The last pairing in the whole pipeline is gone.
-
-And what it costs — the honest ledger, one final row on the scoreboard:
-
-| | Step 1 (Impl 8) | Step 2 (Impl 9) | Step 3 (Impl 10) |
-|---|---|---|---|
-| Bundle | ~334.7 KiB (O(N)) | ~312.9 KiB (O(step)) | **~317.8 KiB (constant)** |
-| On-chain verify | 255 pairings | 1 pairing | **0 pairings (sumcheck + hash-PC)** |
-| Ceremony | per step shape | one small reusable circuit | **none** |
-| Zero-knowledge | No | No | **Yes** |
-
-Trustless? **Yes** — this is the moment Nova becomes trustless: step 3 of the climb. The price is exactly where you would expect: ~318 KiB per bundle, three orders of magnitude heavier than Groth16's 192 bytes. Becoming trustless buys a ceremony-free, pairing-free, zero-knowledge system with proof size to match. One qualification, so the word is used honestly: "trustless" is a statement about *setup* — no ceremony, no secrets — not about quantum computers. The Pedersen layer is still discrete-log based, so under Shor's algorithm Nova breaks just as Groth16 does; the post-quantum road is the same swap to lattice commitments for both. That is where we stop.
-
-### What the trick costs — the trade-offs
+This is the Nova path we cover here: it keeps the Groth16/pairing verifier shape, but pays setup once for a small compression circuit instead of once per step proof.
 
 The trade-off ledger, stated as honestly as the sprint's:
 
 - **You must linearize your computation.** Nova works on one *identical step shape* repeated N times, with a public state inflow and outflow (`n_pub_in == n_pub_out`). A Merkle path or an Ed25519 limb loop linearizes beautifully; an arbitrary R1CS circuit does not — you must restructure it into a state machine, and that is author work in circom, not an implementation decision.
-- **Prover time is not free.** You still touch every constraint — the fold is O(step) per step, so N folds are O(N·step) ≈ the same total work as the monolithic prover. There is no 100× prover speedup lurking here: for this exact circuit the measured total is ~55 s (fold 47 s + compress ~8 s) vs ~1.7 min monolithic — comparable, not miraculous. The wins are elsewhere: memory (O(step) instead of ~2.5 GiB peak), per-step re-proving of any prefix, and the setup.
-- **Proofs are orders of magnitude bigger.** ~318 KiB (sumcheck + hash-PC, constant in `N` and step width) vs 192 bytes — the price of transparency. Small enough to ship, too big for the thinnest datums.
-- **Verification is pairing-free, not free.** No on-chain pairing opcode (the single most expensive Plutus operation), but the verifier still re-derives one challenge per fold and checks the sumcheck and the hash-PC openings. The win is *what* the script computes (native field arithmetic), not a zero-cost check.
-- **ZK cuts both ways.** Nova's step 3 (Impl 10) is genuinely zero-knowledge: the Pedersen commitments (and the sumcheck) hide the intermediate state, while Groth16 puts every public input on the cutting-room floor for the verifier to see. That is a feature for selective disclosure and a nuisance when you actually want the public state visible on-chain (you must re-expose it as a public input — the final transcript the CLI prints).
-- **Soundness moves off the ceremony, but stays in the store.** Nova removes the single most dangerous operational step Groth16 has — the trusted ceremony — because its commitment bases are deterministic and its compression (Impl 10) is transparent. But Nova is *not* post-quantum either: the Pedersen commitments are still discrete-log based, exactly the assumption Shor's algorithm dismantles. The sumcheck layer is information-theoretic, which is why the post-quantum road for both systems is the same one — swap the curve-based commitment for a lattice one (the direction this stack's `lattice-prover/` explores).
+- **Prover work is still there.** You still touch every constraint — folding is O(step) per step, so N folds are O(N·step) (comparable total work to a monolithic proof). The wins are structure and setup: O(step) memory instead of one huge circuit, per-step folding, and only a small compression-circuit ceremony.
+- **Proofs are larger than Groth16.** For the 255×7724 reference shape the bundle is ~312.9 KiB (O(step), final `Z`/`E` public) vs Groth16's 192 B — the price of carrying the IVC/fold data.
+- **Verification cost moves.** The verifier re-derives one challenge per fold and then runs **one pairing check** on the compression proof (plus commitment/state checks) — much cheaper than N step proofs, but not "free".
+
+### E2E: Nova Impl 9 (NIFS + Groth16 compression)
+
+This is the concrete review point: transparent NIFS folding, then a **Groth16-compressed** final proof (so: one small ceremony). Same 3-step `SumOfProducts` shape as above (`state_out = state_in + a*b`, `n_pub_in == n_pub_out`).
+
+```bash
+NOVA=clis/nova/target/release/nova
+TS=clis/trusted-setup/target/release/trusted-setup
+
+# compile the step circuit once (circom --prime bls12381 ... -> .r1cs/.wasm)
+# prepare step_0000.wtns ... (inputs: state_in,a,b = 0,2,3 / 6,6,6 / 42,6,8)
+
+# 1. Fold (transparent NIFS, no proving key) + emit the compression circuit
+$NOVA fold --nifs \
+  --circuit /tmp/nova-demo/sum_of_products_nova.r1cs \
+  --steps /tmp/steps --out /tmp/bundle.ivc.json \
+  --compression-r1cs /tmp/compression.r1cs
+
+# 2. ONE-TIME trusted setup for the compression circuit (the Impl 9 trust point)
+$TS ceremony-dev --sparse --circuit /tmp/compression.r1cs \
+  --proving-key /tmp/compression.pk --verifying-key /tmp/compression.vk
+
+# 3. Compress to one Groth16 proof
+$NOVA compress \
+  --circuit /tmp/nova-demo/sum_of_products_nova.r1cs \
+  --steps /tmp/steps --proving-key /tmp/compression.pk \
+  --out /tmp/compression.proof.json
+
+# 4. Verify (one pairing + commitment/state checks)
+$NOVA verify --ivc /tmp/bundle.ivc.json \
+  --compression-proof /tmp/compression.proof.json \
+  --compression-vk /tmp/compression.vk
+# -> Verified 3 steps: compression proof OK, commitments OK, state chain OK
+```
+
+Observed (this machine): step circuit `5 wires / 1 constraint`; compression circuit `9 wires / 2 constraints / 8 public`; compression pk/vk `7.0K/1.6K` (dev, sparse); compression proof `1.8K` (json); NIFS bundle `875 B`; verify `compression proof OK, commitments OK, state chain OK`.
 
 ### At a glance
 
-| Angle | Groth16 Impl 7 (this sprint) | Nova Impl 10 (transparent sumcheck) |
-|-------|-------------------------------|--------------------------------|
-| **Trusted setup** | Per-circuit MPC ceremony (Part Two above) — the whole toxic-waste dance | **None** — and none was needed at first: implementation 8 needed a ceremony per step shape (each step was a Groth16 proof), implementation 9 trimmed it to one small reusable compression circuit, and implementation 10 removed it entirely (Pedersen bases are derived deterministically, hash-to-scalar) |
-| **Proof size** | 192 bytes — three curve points + public inputs, constant | ~318 KiB (sumcheck + hash-PC) — constant in step count `N` and step width; the price of transparency |
-| **On-chain verification** | One pairing check (~20% of a Plutus script's CPU budget) | sumcheck + hash-PC — **pairing-free**. Removes the pairing (the single most expensive curve operation), but the ~318 KiB bundle is heavy |
-| **Recursive composition** | Not native — each proof stands alone; a chain of steps needs a proof per step | **Native IVC** — `N` steps fold into one instance; verifier's per-step cost is O(1) |
-| **Prover cost** | Fast (O(n log n) FFT + Pippenger); Poseidon ~624 ms/proof on this machine | Fast per fold (2 MSMs/step); 255 × 7,724-constraint steps fold in ~47 s for this circuit |
-| **Setup portability** | One proving key per circuit; a new circuit = a new ceremony | One deterministic setup reused for *any* step shape; nothing to leak |
-| **Zero-knowledge** | Not ZK on-chain — the public inputs are visible | **ZK** — Pedersen commitments hide the public inputs/state |
-| **Soundness model** | Knowledge-of-exponent (KEA) + trusting ceremony participants | Pedersen binding (curve DL) + sumcheck (information-theoretic, pairing-free) |
-| **Post-quantum** | No — discrete log / pairings | No in this implementation — the Pedersen layer is curve-based (DL). The sumcheck layer is information-theoretic, so swapping in lattice commitments is the road to PQ |
-| **Sweet spot** | Single prove→verify: one circuit, one proof, one check | Proofs about *longer computations*: many identical steps folded into one pairing-free check |
+| Angle | Groth16 Impl 7 (this sprint) | Nova Impl 9 (NIFS + Groth16 compression) |
+|-------|-------------------------------|------------------------------------------|
+| **Trusted setup** | Per-circuit MPC ceremony — the toxic-waste dance | **One-time, compression circuit only** (reusable per step shape) |
+| **Proof / bundle size** | 192 B (`A,B,C`) + public inputs, constant | Groth16 compression proof + NIFS bundle (O(step)); ~312 KiB bundle for 255×7724 |
+| **On-chain verification** | One pairing check (~20% script CPU) | **1 pairing** + commitment/state checks |
+| **Recursive composition** | Not native | **Native IVC** (NIFS fold) |
+| **ZK** | No (public inputs visible) | No |
+| **Soundness model** | KEA + ceremony trust | KEA + ceremony trust (smaller surface) |
+| **Post-quantum** | No | No |
 
-Which do you reach for? For a **one-shot statement** — "I own this key" and nothing more — Groth16 stays the right tool: smallest proof, one pairing, and a ceremony that Part Two above showed how to run safely. For a **step-by-step computation** — an Ed25519 signature verified limb-by-limb, a Merkle path walked one hash at a time, a serial state machine — Nova removes both the ceremony and the per-step proof blow-up, trading a much larger proof (~318 KiB) for a pairing-free verifier that fits Cardano's execution-cost model without paying for an on-chain pairing.
+Which do you reach for? For a **one-shot statement** — "I own this key" and nothing more — Groth16 stays the right tool: smallest proof, one pairing. For a **step-by-step computation** that must keep a pairing verifier, Nova Impl 9 gives the IVC fold with a *single, small* ceremony.
 
 The stacks share their foundation on purpose: `nova-prover` reuses the R1CS/QAP engine, ceremony, and circom adapter of `groth16-prover` / `trusted-setup` and adds the IVC layer on top — the same `.r1cs` computation can be packaged either way, and the choice is a workflow one, not a rewrite.
 
-One last word before we leave Nova. **Transparent is an endpoint for *setup*, not the end of the story.** A transparent Nova can still be *bolstered* — slimmed down to on-chain-sized proofs, and hardened for the quantum era — which is exactly what the [`paweljakubas/nova-slim`](https://github.com/paweljakubas/nova-slim) project does: the same sumcheck foundations we saw in step 3, carrying both slim proofs and post-quantum security. That belongs to a later installment of this series; for now, step 3 gives us everything needed to understand it.
+---
+
+## E2E: zkVMs (OpenVM and Jolt) — the no-circuit alternative
+
+The systems above all start from an R1CS/circuit. zkVMs flip that: you write a normal Rust program (a high-level language), run it inside a VM, and prove that execution. No hand-written circuit, no R1CS constraint authoring, no witness generator, no ceremony — the "circuit" is the VM itself.
+
+The trade-off is visible in the numbers below: setup is simpler for developers, but proofs are larger and proving is heavier than Groth16 for the same statement.
+
+> **Prereqs:** OpenVM examples need `cargo-openvm` (`cargo openvm --version`, v2.x) and the OpenVM toolchain; Jolt examples use the pinned Rust toolchain from each project (`rust-toolchain.toml`). See [`zkVM/README.md`](../zkVM/README.md) for setup.
+
+> **What each command means (so the logs make sense):**
+> - `cargo run` (host execution) — runs the guest logic as a normal program to sanity-check the answer. It does **not** produce a proof.
+> - `cargo openvm build && cargo openvm keygen` — compiles the guest to the OpenVM target and generates proving/verifying keys for that compiled program.
+> - `cargo openvm prove app ...` — executes the guest and produces an app proof.
+> - `cargo openvm verify app` — verifies that proof against the app verifying key.
+> - Jolt's single `cargo run --release` does the whole flow in one binary: preprocess, prove, verify, and (in our examples) check the expected output.
+
+### The code: no circuit, just Rust
+
+This is the main ergonomic win. The SumOfProducts statement is plain arithmetic — no R1CS, no witness generation, no trusted-setup artifacts.
+
+**OpenVM** (`zkVM/openvm/sum-of-products/src/main.rs`) — read private bytes, compute, reveal the public output:
+
+```rust
+let bytes = openvm::io::read_vec(); // 8 x little-endian u64 factors (private input)
+let mut f = [0u64; 8];
+for (i, chunk) in bytes.chunks_exact(8).enumerate() {
+    f[i] = u64::from_le_bytes(chunk.try_into().unwrap());
+}
+let out = f[0] * f[1] + f[2] * f[3] + f[4] * f[5] + f[6] * f[7];
+let mut output = [0u8; 32];
+output[..8].copy_from_slice(&out.to_le_bytes());
+openvm::io::reveal_bytes32(output); // public output
+```
+
+**Jolt** (`zkVM/jolt/sum-of-products/guest/src/lib.rs`) — the whole guest is one annotated function; `UntrustedAdvice` keeps the factors private:
+
+```rust
+#[jolt::provable(heap_size = 32768, max_trace_length = 65536)]
+fn sum_of_products(factors: jolt::UntrustedAdvice<[u64; 8]>) -> u64 {
+    let f = *factors;
+    f[0] * f[1] + f[2] * f[3] + f[4] * f[5] + f[6] * f[7]
+}
+```
+
+Compare that with the Groth16 path for the same statement: write/compile a Circom circuit (`.circom` -> `.r1cs`/`.wasm`), generate a witness, run a ceremony to get `.pk`/`.vk`, then prove. The zkVM trades proof size/prover cost for this developer simplicity.
+
+### 1) Same statement as Groth16: SumOfProducts
+
+To compare apples to apples, both zkVMs prove the same statement as the tutorial circuit (`circom/SumOfProducts`): the prover knows secret factors `[1,2,3,4,5,6,7,8]` whose sum of products is `100`.
+
+- **Private input:** the 8 factors.
+- **Public output:** `100` (the value the verifier learns/checks).
+
+#### OpenVM (RV32IM)
+
+Project: [`zkVM/openvm/sum-of-products/`](../zkVM/openvm/sum-of-products). The guest reads 64 bytes (eight `u64` values, little-endian) and reveals the result as 32 bytes.
+
+```bash
+cd zkVM/openvm/sum-of-products
+
+# 1. Host execution only (no proof) — quick sanity check
+printf '{"input":["0101000000000000000200000000000000030000000000000004000000000000000500000000000000060000000000000007000000000000000800000000000000"]}' > /tmp/sop_openvm.json
+cargo openvm run --input /tmp/sop_openvm.json
+# out = 100
+
+# 2. Build + keygen, then prove + verify
+cargo openvm build && cargo openvm keygen
+cargo openvm prove app --input /tmp/sop_openvm.json
+cargo openvm verify app
+```
+
+OpenVM expects the input as JSON: `{"input":["01<hex>"]}`. The `01` prefix means "raw bytes" (the 64-byte little-endian encoding of `[1,2,3,4,5,6,7,8]`).
+
+Measured on this machine: proof verifies (`Proof verified successfully!`), app proof **~524 KiB** (`536634` bytes).
+
+#### Jolt (RV64IMAC, Dory/BN254)
+
+Project: [`zkVM/jolt/sum-of-products/`](../zkVM/jolt/sum-of-products). The factors are passed as `jolt::UntrustedAdvice<[u64; 8]>` (private advice — not part of the public statement), and the function returns `100` as the public output.
+
+```bash
+cd zkVM/jolt/sum-of-products
+cargo run --release    # preprocess + prove + verify + fixture check
+```
+
+Measured on this machine: preprocessing **~5.6 s**, prove **~6.0 s**, verify **~0.55 s**, proof **~63.8 KiB** (`/tmp/jolt-sop.proof`), output `out = 100 (fixture OK)`.
+
+#### What the comparison shows
+
+| | Groth16 (this tutorial) | OpenVM (SumOfProducts) | Jolt (SumOfProducts) |
+|---|---:|---:|---:|
+| Private / public | factors private, `out` public | factors in guest input, `out` revealed | factors = private advice, `out` = public output |
+| Proof size | **192 B** (+ public inputs) | **~524 KiB** | **~63.8 KiB** |
+| Setup / ceremony | circuit-specific trusted setup | program keys (`keygen`) | preprocessing (transparent) |
+| Proving | ms-scale for this toy | app prove+verify succeeded on this machine | ~6 s prove on this machine |
+
+The point is not that zkVMs are "worse" — it is that they buy a different thing: you wrote Rust instead of a circuit. For tiny statements, Groth16's proof size wins by orders of magnitude; for arbitrary programs, zkVMs win on developer effort.
+
+### 2) Larger example: Cardano key ownership
+
+Both in-tree zkVMs also prove the Cardano ownership statement — knowledge of a 96-byte master `XPrv` that derives the payment public key at `m/1852H/1815H/0H/0/0` (BIP32-Ed25519 / CIP-1852). Public output (both): `63658c2ec89f2fc978bd99c4ee00c6057d6a5b0baa29dc9d62beb4c5e511862c`.
+
+#### OpenVM (RV32IM, STARK + Halo2/BN254 app proof)
+
+Project: [`zkVM/openvm/cardano-key-ownership-strong/`](../zkVM/openvm/cardano-key-ownership-strong).
+
+```bash
+cd zkVM/openvm/cardano-key-ownership-strong
+cargo run                              # host execution / fixture check (no proof)
+cargo openvm build && cargo openvm keygen
+
+# 96-byte master XPrv as raw bytes (01 prefix), passed as JSON:
+echo '{"input":["01000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"]}' > /tmp/strong_master.json
+cargo openvm prove app --input /tmp/strong_master.json
+cargo openvm verify app
+```
+
+Measured (README, AMD Ryzen 9 9950X3D): build ~26 s, prove **~20.8 min**, **~702 KiB** app proof, 3,255,938 instructions, output matches fixture.
+
+#### Jolt (RV64IMAC, Dory/BN254)
+
+Project: [`zkVM/jolt/cardano-key-ownership-strong/`](../zkVM/jolt/cardano-key-ownership-strong).
+
+```bash
+cd zkVM/jolt/cardano-key-ownership-strong
+cargo run --release    # preprocess + prove + verify + fixture check
+```
+
+Measured (README, same host): preprocessing **~80 s**, prove **~267 s**, verify **~1.05 s**, proof **~88.9 KiB**, total **~4.5 min**, output matches fixture.
+
+### 3) Aiken/UPLC inside a zkVM (both)
+
+`zkVM/` also runs real Aiken-compiled `.flat` UPLC programs inside the guest (a `no_std` evaluator). This means the thing being proved is an actual on-chain program's execution — see [`zkVM/E2E_DEMO.md`](../zkVM/E2E_DEMO.md) and [`zkVM/e2e-examples/`](../zkVM/e2e-examples/).
+
+```bash
+# OpenVM (hello_hash UPLC) — host run only, prints the resulting hash
+cd zkVM/openvm/hello-aiken
+cargo run --bin uplc -- ../../hello-world/hello_hash.flat --data-bytes 48656c6c6f2c20776f726c6421
+# UPLC output sha256 = 315f5bdb76d078c43b8ac0064e4a0164612b1fce77c869345bfc94c75894edd3
+
+# Jolt (hello_hash UPLC) — full preprocess + prove + verify
+cd zkVM/jolt/hello-aiken
+cargo run --release --bin uplc -- ../../hello-world/hello_hash.flat --data-bytes 48656c6c6f2c20776f726c6421
+# output (hex): 315f5bdb76d078c43b8ac0064e4a0164612b1fce77c869345bfc94c75894edd3
+```
+
+The Jolt command proves the UPLC evaluation (not just a host run): expect preprocessing/proving time on the order of minutes, and a proof written to `/tmp/jolt-uplc-hello-aiken.proof`.
+
+Trade-off: no circuit/ceremony and you can prove arbitrary Rust/UPLC, but proofs are much larger than Groth16 and (today) there is no native Cardano verifier — a BN254→BLS12-381 wrap is needed for on-chain use (`zkVM/onchain/`).
 
 ---
 
@@ -1843,41 +1896,45 @@ Everything so far lives in the *pairing family*: proofs measured in bytes, verif
 
 ### Quantum-era folding (HyperNova, LatticeFold, Lova, …)
 
-**Essence:** replace the discrete-log assumption (which Shor's algorithm destroys) with *module-lattice* hardness — the same family the post-quantum world standardized on. HyperNova / LatticeFold / Lova generalize Nova's folding to lattice commitments; `paweljakubas/nova-slim` is this stack's lineage's version of that idea: slim proofs and post-quantum, built on the sumcheck machinery of step 3.
+**Essence:** replace the discrete-log assumption (which Shor's algorithm destroys) with *module-lattice* hardness — the same family the post-quantum world standardized on. HyperNova / LatticeFold / Lova generalize folding to lattice commitments; this is the post-quantum direction for folding-style systems (out of scope for this installment).
 
 ### The comparison table
 
-> **Reading the numbers.** The Groth16 and Nova rows are measured in this repo / on this machine. The other rows are representative published ranges for comparable (~1.97M-constraint) statements — treat them as orders of magnitude, not benchmarks.
+> **Reading the numbers.** Groth16/Nova rows are measured/documented in this repo (or stated refs). OpenVM/Jolt rows include the SumOfProducts numbers measured on this machine (same statement as the tutorial circuit) plus the larger key-ownership numbers from the zkVM READMEs (AMD Ryzen 9 9950X3D). Other rows are representative published ranges for a comparable (~1.97M-constraint) statement — orders of magnitude, not benchmarks.
 
-| Approach | Trusted setup | Proof size | Verification (rough) | Post-quantum | Essence in one line |
-|---|---|---|---|---|---|
-| **Groth16 (Impl 7)** | MPC ceremony, per circuit | **192 B** · measured | one pairing · ~0.2 s off-chain | No | smallest proofs; this installment's whole sprint |
-| **Nova — trustless (Impl 10)** | **none** | ~318 KiB · measured | sumcheck + hash-PC, pairing-free · ~8 s tooling, full proof | No | IVC: fold N identical steps into one instance |
-| **nova-slim** | none | few KiB (slim) | pairing-free sumcheck | **Yes** | Nova, bolstered: slim + quantum-safe (later installment) |
-| **PLONK** | universal updatable SRS (once) | ~400–600 B | one pairing + MSM | No | universal circuit, custom gates |
-| **Bulletproofs++** | none | ~1–3 KiB | inner-product walk, no pairing | No | setup-free, logarithmic proofs |
-| **STARKs (FRI)** | none | ~45 KiB–1 MB | hash spot-checks, ~ms | **Yes** | hash-committed trace, many random checks |
-| **JOLT** | none | ~100 KB–1 MB | lookup + hash checks, fast | **Yes** | lookup-based zkVM over execution traces |
-| **zkVMs (RISC Zero)** | none | ~70 KB–1 MB | recursive STARK verify, ~ms | **Yes** | prove a whole program, not a circuit |
-| **Quantum-era folding** | none | moderate | folded lattice checks (heavier field work) | **Yes** | Nova's fold on lattice commitments — installment 5's settlement |
+| Approach | Trusted setup | Proof / artifact size | Verification (shape) | Prover cost (reported / measured) | ZK | Post-quantum | Cardano on-chain path |
+|---|---|---:|---|---:|---|---|---|
+| **Groth16 (Impl 7)** | MPC ceremony, per circuit | **192 B** + public inputs | **1 pairing** (constant) | SumOfProducts: ms-scale; key-ownership: ~1.7 min (1.97M-constraint, ref) | No | No | Native (Aiken Groth16) |
+| **Nova Impl 9 (NIFS + Groth16 compression)** | **one-time, compression circuit only** | Groth16 proof + NIFS bundle (O(step); ~312 KiB / 255×7724) | **1 pairing** + commitment/state checks | ~185 ms/step fold (7.7K) + 1 Groth16 compress | No | No | Native pairing path |
+| **OpenVM zkVM (RV32IM, STARK+Halo2/BN254)** | none (program keygen) | **~524 KiB** (SumOfProducts, this machine) / **~702 KiB** (key-ownership, ref) | `verify app` / STARK verify; no native Aiken verifier | SumOfProducts: app prove+verify OK (this machine); key-ownership: **~20.8 min** prove (3.26M instr, ref) | program-dependent (outputs revealed) | partial (STARK) / depends | needs BN254→BLS12-381 wrap |
+| **Jolt zkVM (RV64IMAC, Dory/BN254)** | none (preprocessing) | **~63.8 KiB** (SumOfProducts, this machine) / **~88.9 KiB** (key-ownership, ref) | ~0.55 s verify (SumOfProducts, this machine) / ~1.05 s (key-ownership); no native Aiken verifier | SumOfProducts: 5.6 s preprocess + **6.0 s prove** (this machine); key-ownership: **267 s prove** (~4.5 min total, ref) | private advice supported (`UntrustedAdvice`) | No (BN254/Dory) | needs BN254→BLS12-381 wrap |
+| **PLONK** | universal updatable SRS (once) | ~400–600 B | 1 pairing + MSM | (circuit-dependent) | Yes (variants) | No | pairing (if SRS-compatible) |
+| **Bulletproofs++** | none | ~1–3 KiB | inner-product walk, no pairing | (circuit-dependent) | Yes | No | no pairing, but DL + size |
+| **STARKs (FRI)** | none | ~45 KiB–1 MB | hash spot-checks, ~ms | fast prover | can be | **Yes** | no pairing; large proof |
+| **zkVMs (RISC Zero class)** | none | ~70 KB–1 MB | recursive STARK verify, ~ms | (program-dependent) | program-dependent | **Yes** | no pairing; large proof |
 
-Three axes decide between the rows. **Proof size and trust go together**: the pairing family (Groth16, PLONK) delivers sub-KB proofs and pays with a ceremony; the transparent family forfeits size instead. **Post-quantum is a hard divide**: only the hash/lattice lines — STARKs, JOLT, zkVMs, quantum-era folding, and nova-slim — survive Shor's algorithm; Groth16, PLONK, and Bulletproofs++ do not. **The Nova line turns on one pivot**: trusted at step 1, transparent at step 3, and via nova-slim quantum-safe *and* slim afterwards. The mechanics for that pivot are exactly the step-3 sumcheck, and that is where installment 5 of this series lands.
+Three axes decide between the rows. **Proof size and trust go together**: the pairing family (Groth16/PLONK) delivers sub-KB proofs and pays with a ceremony; transparent families trade size for no setup. **Post-quantum is a hard divide**: only hash/lattice lines (STARKs, some zkVMs, lattice-folding lines) survive Shor; Groth16/PLONK/Bulletproofs and the in-tree Pedersen-Nova/Jolt-BN254 do not. For Nova in this repo we focus on the trusted-setup variant (Impl 9): one small compression-circuit ceremony, one pairing check.
+
+### Other ZKP projects in the Cardano ecosystem
+
+This tutorial focuses on the engines in this repo, but there are other ZK efforts in Cardano worth knowing:
+
+- **[zkFold](https://zkfold.io/)** — ZK rollup / smart-contract tooling (Symbolic, UPLC-to-circuit tooling) aimed at scaling and privacy on Cardano. ([IOG layer-2 panel](https://www.iog.io/news/layer-2-expansion-beyond-hydra), [Project Catalyst](https://projectcatalyst.io/funds/11/cardano-open-developers/zkfold-zero-knowledge-prover-backend))
+- **[Midnight](https://midnight.network/)** (IOG) — a privacy-focused Cardano partner chain using zero-knowledge proofs for selective disclosure / programmable privacy. ([IOG announcement](https://www.iog.io/news/iog-announces-new-blockchain-to-protect-data-and-safeguard-technology-freedoms))
+- **[Halo2-Plutus verifier](https://github.com/input-output-hk/plutus-halo2-verifier-gen)** (IOG) — open-source tooling to verify Halo2 proofs inside Plutus smart contracts (e.g. ZK-bridge use cases). ([IOG blog](https://www.iog.io/en/blog/posts/2025/08/26/unlocking-zero-knowledge-proofs-for-cardano-the-halo2-plutus-verifier))
+- **[zeroj](https://github.com/bloxbean/zeroj)** (Java, bloxbean) — pure-Java Groth16 prover / trusted-setup / on-chain verifier toolkit for Cardano (BLS12-381).
 
 ---
 
 ## Farewell — and what's next
 
-**Where this installment left us.** We took the installment-1 pipeline — dense monomial, long division, scalar-by-scalar proof assembly, fixed dev scalars — and climbed seven rungs to a production-grade prover. The same Poseidon proof that took ~26 s at the bottom runs in **624 ms** at the top, from a real Circom `.r1cs`/`.wtns` circuit, with matrix memory down **1,389×**; the h-commitment that was a multi-thousand-point MSM is a single scalar; and a ceremony once fixed to printable primes (`τ = 6`) is now understood as the system's heartbeat — the five scalars `τ, α, β, γ, δ` held secret and random by an MPC, because knowing `τ` is the ability to forge. Beyond the sprint, we climbed Nova's three steps to trustlessness, and judged the whole landscape of alternatives — PLONK, Bulletproofs++, STARKs, JOLT, zkVMs, lattice folding — against the rows we measured.
+**Where this installment left us.** We took the installment-1 pipeline — dense monomial, long division, scalar-by-scalar proof assembly, fixed dev scalars — and climbed seven rungs to a production-grade prover. The same Poseidon proof that took ~26 s at the bottom runs in **624 ms** at the top, from a real Circom `.r1cs`/`.wtns` circuit, with matrix memory down **1,389×**; the h-commitment that was a multi-thousand-point MSM is a single scalar; and a ceremony once fixed to printable primes (`τ = 6`) is now understood as the system's heartbeat — the five scalars `τ, α, β, γ, δ` held secret and random by an MPC, because knowing `τ` is the ability to forge. We also reviewed Nova (trusted-setup Impl 9: fold steps, then one Groth16 compression) and compared Groth16, Nova, and zkVMs against the wider landscape.
 
-> **Honesty caveat — what this installment left at the trailhead.** Two things are designed and explained here but not demonstrated end to end. First, the **real multi-party ceremony**: the forgery attack, the secrecy argument, and the MPC machinery are all in front of you, but the orchestration itself (the PPoT challenge flow) was deferred — it still sits in the `[next]` slot of the sprint table, awaiting its hands-on walkthrough. Second, **Nova's transparency is a statement about setup, not about assumptions**: "no ceremony" buys trustlessness over a discrete-log Pedersen layer, which is not post-quantum — the exact seam installment 5's lattice survey will revisit.
+> **Honesty caveat — what this installment left at the trailhead.** The **real multi-party ceremony** is explained and we ran the local `phase2` workflow, but the full production PPoT coordination (independent operators, public transcript/beacon, operational hardening) is not demonstrated end to end here.
 
-### Installment 3 — a practical problem, end to end
+### Installment 3 — practical use cases, end to end
 
-Which brings us to the point of this whole exercise. The next installment stops optimizing the engine and starts *using* it: **proving Cardano key ownership**. You hold a private key; you want to convince an on-chain verifier that the public key behind a Cardano address was derived from a key you control — without revealing it, and without asking the on-chain script to trust a signature. That statement is the ~1.97M-constraint `cardano_ed25519_ownership` circuit; its proof is **192 bytes and one pairing check**, small enough to travel in a Cardano transaction and cheap enough to gate a spending script on. Nova is waiting in the wings: the same ownership statement split into 255 identical steps, folded into a single pairing-free proof — the choose-your-package question resolved, as the Nova walkthrough left it, by the shape of the computation.
-
-### The installments after
-
-Installment 4 applies the same stack to **selective disclosure** — proving predicates (`age ≥ 21`, `country ∈ S`) without revealing credential fields or the holder's address. Installment 5 closes the series on the frontier the landscape table opened: **quantum-resistant, lattice-based** systems — the nova-slim direction included — and when the pairing-based assumption this series is built on will, and will not, be safe.
+Which brings us to the point of this whole exercise. The next installment stops optimizing the engine and starts *using* it. We will cover several interesting, practical applications where these methods act as the ZKP engine (and compare which engine fits which shape): **proving Cardano key ownership** on-chain (the ~1.97M-constraint `cardano_ed25519_ownership` circuit — a 192 B Groth16 proof / one pairing check, vs a folded Nova proof for the step-shaped variant), **selective disclosure** over credentials, and other real-world flows where you prove a fact without revealing the secret behind it. The “choose your package” question — Groth16 vs Nova vs zkVM — gets answered by the shape of the computation.
 
 The code for all installments lives in the [cardano-foundation/bls](https://github.com/cardano-foundation/bls) repository.
 

@@ -103,7 +103,7 @@ The output `input.json` contains:
 
 ## Full Groth16 pipeline
 
-With `input.json` in hand, the rest of the pipeline is identical to the `SumOfProducts` walkthrough from the first-principles article, except the circuit is ~1.97M constraints and **must use the sparse prover** (dense matrices would require ~15 TB RAM).
+With `input.json` in hand, the rest of the pipeline is identical to the `SumOfProducts` walkthrough from the first-principles article, except the circuit is ~1.97M constraints and **must use the sparse prover** (dense matrices would require ~334 TiB RAM).
 
 ```bash
 # 1. Generate the witness

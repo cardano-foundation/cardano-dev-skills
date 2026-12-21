@@ -30,22 +30,22 @@ The library's scope has been carefully defined through a systematic evaluation p
 
 ### Delivered Features
 
-All three verifiers below are implemented, covered by unit and property-based tests (64/64 tests passing, both positive and negative cases), and build cleanly under `aiken check`/`aiken build`. Each is **verification-only**: none of the three includes a proof-generation toolchain, and Groth16/Plonk additionally require a trusted-setup ceremony (circuit-specific and universal, respectively) that this library does not run or provide. Full architecture, design rationale, and security arguments for each are written up in `zkp/docs/`.
+All three verifiers below are implemented, covered by unit and property-based tests (64/64 tests passing, both positive and negative cases), and build cleanly under `aiken check`/`aiken build`. Each is **verification-only**: none of the three includes a proof-generation toolchain, and Groth16/Plonk additionally require a trusted-setup ceremony (circuit-specific and universal, respectively) that this library does not run or provide. Full architecture, design rationale, and security arguments for each are written up in `docs/`.
 
 #### Groth16
-- A generic Groth16 proof verifier in Aiken (`zkp/lib/groth`) that accepts any circuit-specific verification key and proof — including ones produced by an external circom + SnarkJS toolchain — without this library needing any knowledge of the circuit itself
+- A generic Groth16 proof verifier in Aiken (`lib/groth`) that accepts any circuit-specific verification key and proof — including ones produced by an external circom + SnarkJS toolchain — without this library needing any knowledge of the circuit itself
 - A test suite verifying real, externally-generated Groth16 proofs, and correctly rejecting a tampered one, plus property-based tests that any changed public input or replaced proof point is rejected
-- See `zkp/docs/groth16-implementation-report.md`
+- See `docs/groth16-implementation-report.md`
 
 #### Plonk
-- A generic Plonk proof verifier in Aiken (`zkp/lib/plonk`), including a batched KZG opening and a Keccak-256 Fiat–Shamir transcript compatible with SnarkJS's Plonk verifier convention
-- A test suite verifying a real, externally-generated Plonk proof, and correctly rejecting both a tampered proof and a mismatched public-input list, plus property-based tests that any changed public input or evaluation scalar is rejected
-- See `zkp/docs/plonk-implementation-report.md`
+- A generic Plonk proof verifier in Aiken (`lib/plonk`), including a batched KZG opening and a Keccak-256 Fiat–Shamir transcript hashed as SnarkJS hashes it, so proofs from an external circom + SnarkJS toolchain verify, and a second path for provers that hash compressed points
+- A test suite verifying a real Plonk proof made with SnarkJS, and correctly rejecting both a tampered proof and a mismatched public-input list, plus property-based tests that any changed public input or evaluation scalar is rejected
+- See `docs/plonk-implementation-report.md`
 
 #### Bulletproofs
-- A generic Bulletproofs range-proof verifier *and* reference prover in Aiken (`zkp/lib/bullet`) — the only one of the three with no trusted setup, so this library implements and tests both sides directly, with no external fixtures required
+- A generic Bulletproofs range-proof verifier *and* reference prover in Aiken (`lib/bullet`) — the only one of the three with no trusted setup, so this library implements and tests both sides directly, with no external fixtures required
 - A test suite covering valid proofs, boundary values (0 and `2^n - 1`), and multiple tampering/rejection cases, plus property-based tests that every in-range value can be proven and that tampered proofs and other commitments are rejected
-- See `zkp/docs/bulletproofs-implementation-report.md`
+- See `docs/bulletproofs-implementation-report.md`
 
 ### Non-Committed / Aspirational Features
 
@@ -57,4 +57,4 @@ All three verifiers below are implemented, covered by unit and property-based te
 
 ## Implementation
 
-Our implementation will be supported largely by the new builtin functions provided by PlutusV3 that relate to the BLS12-381 curve. Some of the type signatures for both type definitions and functions of the library can be found within the `.ak` files throughout the rest of the repository. These implementations will focus on efficient verification while maintaining security guarantees. See `zkp/docs/` for a full implementation report per protocol, covering architecture, design decisions, and security arguments.
+Our implementation will be supported largely by the new builtin functions provided by PlutusV3 that relate to the BLS12-381 curve. Some of the type signatures for both type definitions and functions of the library can be found within the `.ak` files throughout the rest of the repository. These implementations will focus on efficient verification while maintaining security guarantees. See `docs/` for a full implementation report per protocol, covering architecture, design decisions, and security arguments.

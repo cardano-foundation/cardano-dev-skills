@@ -25,7 +25,9 @@ Cardano's on-chain governance system ([CIP-1694](https://github.com/cardano-foun
 import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
 
 // Initialize
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -322,7 +324,9 @@ Delegate your voting power to a registered DRep:
 ```tsx
 import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -354,7 +358,9 @@ Configure your stake to always abstain from voting:
 ```tsx
 import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -382,7 +388,9 @@ Register yourself as a DRep with metadata:
 ```tsx
 import { MeshTxBuilder, BlockfrostProvider, hashDrepAnchor } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -436,7 +444,9 @@ Update your DRep profile information:
 ```tsx
 import { MeshTxBuilder, BlockfrostProvider, hashDrepAnchor } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -475,7 +485,9 @@ Retire from being a DRep and reclaim your deposit:
 ```tsx
 import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -506,7 +518,9 @@ Cast a vote as a DRep:
 ```tsx
 import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -553,7 +567,9 @@ Include reasoning for your vote:
 ```tsx
 import { MeshTxBuilder, BlockfrostProvider, hashDrepAnchor } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -612,7 +628,9 @@ import {
   applyCborEncoding
 } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -670,7 +688,9 @@ Submit an info action (used for polls and sentiment checks — has no on-chain e
 ```tsx
 import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -710,7 +730,9 @@ Propose a treasury withdrawal to one or more reward addresses:
 ```tsx
 import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -754,7 +776,9 @@ Propose a motion of no confidence in the current constitutional committee:
 ```tsx
 import { MeshTxBuilder, BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const txBuilder = new MeshTxBuilder({
   fetcher: provider,
   verbose: true,
@@ -803,7 +827,9 @@ import {
   hashDrepAnchor
 } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 function getTxBuilder() {
   return new MeshTxBuilder({

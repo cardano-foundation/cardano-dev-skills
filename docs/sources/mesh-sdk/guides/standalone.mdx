@@ -14,7 +14,7 @@ import { HowToSchema } from "@/components/seo";
     { name: "Create project", text: "Initialize a new project with package.json configured for ES modules." },
     { name: "Install dependencies", text: "Install tsx for TypeScript execution and @meshsdk/core for blockchain interaction." },
     { name: "Create script", text: "Write a TypeScript script that builds and submits a transaction." },
-    { name: "Configure credentials", text: "Add your Blockfrost API key and wallet mnemonic." },
+    { name: "Configure credentials", text: "Add your Demeter API key and wallet mnemonic." },
     { name: "Run the script", text: "Execute the script with npm run dev to submit the transaction." }
   ]}
 />
@@ -32,7 +32,7 @@ Standalone scripts let you interact with Cardano without a web framework. This i
 ### Prerequisites
 
 - Node.js 18+ installed
-- A Blockfrost API key (free tier available)
+- A Demeter API key for a Blockfrost port ([free tier available](https://demeter.run/docs/blockfrost))
 - A funded Cardano wallet (testnet or mainnet)
 
 ### Time to complete
@@ -112,7 +112,9 @@ import {
 import { MeshWallet } from "@meshsdk/wallet";
 
 // Configure the blockchain provider
-const provider = new BlockfrostProvider("YOUR_BLOCKFROST_KEY");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 // Initialize wallet with mnemonic
 const wallet = new MeshWallet({
@@ -160,7 +162,7 @@ console.log("Transaction submitted:", txHash);
 
 Before running, replace the placeholder values:
 
-1. Get a Blockfrost API key from [blockfrost.io](https://blockfrost.io/)
+1. Create a Blockfrost port on preprod in the [Demeter console](https://console.demeter.run) and copy its API key
 2. Generate a wallet mnemonic using `generateMnemonic()` from `@meshsdk/core` or use an existing one
 3. Fund the wallet using the [Cardano testnet faucet](https://docs.cardano.org/cardano-testnets/tools/faucet)
 
@@ -195,15 +197,17 @@ import {
 import { MeshWallet } from "@meshsdk/wallet";
 
 // Load from environment variables for security
-const BLOCKFROST_KEY = process.env.BLOCKFROST_KEY!;
+const DEMETER_API_KEY = process.env.DEMETER_API_KEY!;
 const MNEMONIC = process.env.MNEMONIC!;
 
-if (!BLOCKFROST_KEY || !MNEMONIC) {
-  console.error("Missing BLOCKFROST_KEY or MNEMONIC environment variables");
+if (!DEMETER_API_KEY || !MNEMONIC) {
+  console.error("Missing DEMETER_API_KEY or MNEMONIC environment variables");
   process.exit(1);
 }
 
-const provider = new BlockfrostProvider(BLOCKFROST_KEY);
+const provider = new BlockfrostProvider(
+  `https://${DEMETER_API_KEY}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`,
+);
 
 async function main() {
   const wallet = new MeshWallet({
@@ -248,7 +252,7 @@ main().catch(console.error);
 Run with environment variables:
 
 ```bash
-BLOCKFROST_KEY=your_key MNEMONIC="your twelve word phrase" npm run dev
+DEMETER_API_KEY=your_key MNEMONIC="your twelve word phrase" npm run dev
 ```
 
 ## Next Steps
@@ -266,11 +270,11 @@ BLOCKFROST_KEY=your_key MNEMONIC="your twelve word phrase" npm run dev
 
 **Solution:** Fund the wallet using the [Cardano testnet faucet](https://docs.cardano.org/cardano-testnets/tools/faucet) or transfer ADA from another wallet.
 
-### Invalid Blockfrost key
+### 401 from the provider
 
 **Cause:** The API key is incorrect or for the wrong network.
 
-**Solution:** Verify the key at [blockfrost.io](https://blockfrost.io/). Use a Preprod key for testnet (`networkId: 0`, and `network: "preprod"` on the builder) or Mainnet key for mainnet (`networkId: 1`, and `network: "mainnet"`).
+**Solution:** Check the key in the [Demeter console](https://console.demeter.run), and that it is the first label of the host. Use a preprod port and `cardano-preprod` in the host for testnet (`networkId: 0`, and `network: "preprod"` on the builder), or a mainnet port and `cardano-mainnet` for mainnet (`networkId: 1`, and `network: "mainnet"`).
 
 ### Transaction failed
 

@@ -38,8 +38,10 @@ Use the same network everywhere: in the builder, the provider and the wallet. A 
 ```tsx
 import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
-// A Blockfrost project ID for preprod starts with "preprod"
-const provider = new BlockfrostProvider("<YOUR_PREPROD_PROJECT_ID>");
+// A Demeter Blockfrost port on preprod: the key goes in the host
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const builder = new TxBuilder({ network: "preprod", provider });
 ```
 
@@ -51,7 +53,7 @@ Each hosted provider issues keys or endpoints per network. Use a testnet key wit
 
 | Provider | How the network is chosen | Example |
 |----------|---------------------------|---------|
-| [Blockfrost](/providers/blockfrost) | By the project ID: create a separate project per network in the Blockfrost dashboard. The ID starts with `preprod`, `preview` or `mainnet`, and Mesh reads the network from that prefix | `new BlockfrostProvider("<YOUR_PREPROD_PROJECT_ID>")` |
+| [Blockfrost API on Demeter](/providers/blockfrost) | By the host: create a Blockfrost port per network in the <Link href="https://console.demeter.run">Demeter console</Link>, and put that port's key in a host for the same network: `cardano-preprod`, `cardano-preview` or `cardano-mainnet` | `new BlockfrostProvider("https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0")` |
 | [Koios](/providers/koios) | By the first argument: `"preprod"`, `"preview"` or `"api"` (mainnet). The API key is optional | `new KoiosProvider("preprod", "<YOUR_API_KEY>")` |
 | [Maestro](/providers/maestro) | By the `network` option: `"Preprod"`, `"Preview"` or `"Mainnet"`, with a key for that network | `new MaestroProvider({ network: "Preprod", apiKey: "<YOUR_API_KEY>" })` |
 | [UTxO RPC](/providers/utxorpc) | By the endpoint URL of the server you connect to | See the provider page |
@@ -70,10 +72,10 @@ For unit tests with no network at all, use `TxEmulator` from `@meshsdk/tx-emulat
 Check that your wallet is on the same network you selected in the faucet, and that you pasted an `addr_test1` address.
 
 ### `NETWORK_MISMATCH` when building
-The builder's `network`, the provider and the wallet disagree. A preprod Blockfrost key with `network: "preview"` is a common cause.
+The builder's `network`, the provider and the wallet disagree. A provider URL on `cardano-preprod` with `network: "preview"` is a common cause.
 
-### 403 or "Project not found" from Blockfrost
-The project ID belongs to another network. Create a project for the network you use.
+### 401 from the Demeter Blockfrost port
+The key is missing from the host, or it belongs to a port on another network. Put the key first in the host, and create a port for the network you use. See [Blockfrost Provider](/providers/blockfrost#troubleshooting).
 
 ## Related
 

@@ -1,28 +1,36 @@
 ---
 title: "Blockfrost Provider"
-description: "Use BlockfrostProvider from @meshsdk/core to fetch Cardano UTxOs, assets and protocol parameters, evaluate scripts and submit transactions."
+description: "Use BlockfrostProvider from @meshsdk/core with Demeter or another Blockfrost-compatible API to fetch Cardano UTxOs, assets and protocol parameters, evaluate scripts and submit transactions."
 ---
 
 import Link from "fumadocs-core/link";
 
-To use Blockfrost with Mesh, create a `BlockfrostProvider` from `@meshsdk/core` with your Blockfrost project ID (API key), then pass it to `TxBuilder` or a wallet, or call its fetch methods directly. Blockfrost keys are per network: the provider reads the network from the key's prefix (`mainnet`, `preprod` or `preview`), so a Preprod key talks to Preprod.
+`BlockfrostProvider` from `@meshsdk/core` talks to any API that serves the Blockfrost REST interface. To use it, create a Blockfrost port on <Link href="https://demeter.run/docs/blockfrost">Demeter</Link>, pass its URL with your key in the host, then pass the provider to `TxBuilder` or a wallet, or call its fetch methods directly.
+
+> **Note:** Hosted Blockfrost (blockfrost.io) is <Link href="https://blog.blockfrost.io/blockfrost-is-shutting-down/">shutting down</Link>. Sign-ups closed on 1 December 2026, Preview closes on 15 December 2026, Preprod on 30 December 2026 and Mainnet on 31 January 2027. Blockfrost recommends Demeter, which runs the same API, so moving an app is a change of URL.
 
 ## What is the Blockfrost provider?
 
-<Link href="https://blockfrost.io/">Blockfrost</Link> provides instant access to Cardano blockchain data through a reliable REST API. Use the Blockfrost provider to fetch UTXOs, submit transactions, query account information, and more, without running your own node.
+`BlockfrostProvider` implements Mesh's fetcher, submitter, evaluator and listener interfaces over the Blockfrost REST API. Use it to fetch UTxOs, submit transactions, evaluate scripts and query account information, without running your own node.
 
-**When to use Blockfrost:**
-- Building production dApps that need reliable blockchain access
-- Rapid prototyping without infrastructure setup
-- Applications requiring high availability and low latency
+**Where the API comes from:**
+- <Link href="https://demeter.run/docs/blockfrost">Demeter</Link> runs a hosted Blockfrost-compatible port for mainnet, preprod and preview, with a free tier
+- <Link href="https://github.com/blockfrost/blockfrost-backend-ryo">Blockfrost backend (run your own)</Link> serves the same API from your own node and db-sync
+- <Link href="/yaci">Yaci DevKit</Link> serves a Blockfrost-compatible API for a local devnet
 
-## How do I connect to Blockfrost?
+## How do I connect to Demeter?
+
+1. Sign in at <Link href="https://console.demeter.run">console.demeter.run</Link> and create a project.
+2. Add a **Blockfrost** port on the network you want: `cardano-preprod` for testing, `cardano-mainnet` for production.
+3. Copy the API key from the port's page.
+4. Pass the port's URL to `BlockfrostProvider`, with the key as the first label of the host:
 
 ```tsx
 import { BlockfrostProvider } from "@meshsdk/core";
 
-// Initialize with your API key from https://blockfrost.io
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  `https://${process.env.DEMETER_API_KEY}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`,
+);
 
 // Fetch UTXOs for an address
 const utxos = await provider.fetchAddressUTxOs(
@@ -30,20 +38,31 @@ const utxos = await provider.fetchAddressUTxOs(
 );
 ```
 
-Get your free API key at [blockfrost.io](https://blockfrost.io).
+`BlockfrostProvider` sends no key header when you give it a URL, so the key goes in the host, as <Link href="https://demeter.run/docs/blockfrost#mesh">Demeter's Mesh guide</Link> shows. A key works only on the network of its port: for another network, change `cardano-preprod` in the host to `cardano-mainnet` or `cardano-preview` and use that port's key. Keep the key on the server, or proxy requests through your backend, as [Production Deployment](/guides/production-deployment) shows.
 
 ## What options does BlockfrostProvider take?
 
+```tsx
+new BlockfrostProvider(baseUrl: string, cachingOptions?: BlockfrostCachingOptions);
+```
+
 | Option | Type | Description |
 |--------|------|-------------|
-| `apiKey` | `string` | Your Blockfrost API key (required for hosted service) |
-| `url` | `string` | Custom Blockfrost URL for self-hosted instances |
+| `baseUrl` | `string` | URL of a Blockfrost-compatible API, such as a Demeter port, a Blockfrost backend you run, or Yaci DevKit |
+| `cachingOptions` | `{ enableCaching?: boolean; offlineFetcher?: OfflineFetcher }` | Cache fetched data in an [Offline Fetcher](/providers/offline-fetcher) |
 
-**Self-hosted Blockfrost:**
+**Blockfrost backend you run yourself:**
 
 ```tsx
-const provider = new BlockfrostProvider("https://your-blockfrost-instance.com");
+const provider = new BlockfrostProvider("https://your-blockfrost-instance.com/api/v0");
 ```
+
+### What does Demeter's Blockfrost port leave out?
+
+- Mempool endpoints, `/metrics`, IPFS, NutLink and webhooks are not served. Mesh's provider methods do not use them.
+- Responses are cached for up to a few minutes, so a transaction you just submitted can take a few seconds to show up.
+- `evaluateTx` calls `/utils/txs/evaluate/utxos`, which counts as 10 requests.
+- `fetchHandle` and `fetchHandleAddress` look up mainnet ADA Handles: call them on a mainnet port.
 
 ## API Reference
 
@@ -262,7 +281,9 @@ Evaluate execution units for a transaction containing Plutus scripts. Use this t
 ```tsx
 import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const builder = new TxBuilder({ network: "preprod", provider });
 
 // Build your transaction
@@ -292,7 +313,7 @@ const evaluation = await provider.evaluateTx(built.tx);
 ]
 ```
 
-Use these values to set precise budgets in your redeemer, as its `exUnits`. The builder checks units you state, and works out those you leave out, locally by default or through Blockfrost with `evaluator: provider`:
+Use these values to set precise budgets in your redeemer, as its `exUnits`. The builder checks units you state, and works out those you leave out, locally by default or through the provider with `evaluator: provider`:
 
 ```tsx
 const redeemer = {
@@ -323,7 +344,9 @@ Subscribe to transaction confirmation events.
 ```tsx
 import { BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 // After submitting a transaction
 await built.submit();
@@ -340,7 +363,7 @@ provider.onTxConfirmed(txHash, () => {
 
 ### get
 
-Make custom requests to any Blockfrost endpoint.
+Make custom requests to any endpoint of the Blockfrost API.
 
 ```tsx
 const transactions = await provider.get(
@@ -355,7 +378,9 @@ import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 import { MeshWallet } from "@meshsdk/wallet";
 
 // Initialize provider
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 // Create wallet instance
 const wallet = new MeshWallet({
@@ -387,16 +412,20 @@ provider.onTxConfirmed(txHash, () => {
 
 ## Troubleshooting
 
-### "Project not found" or 403 error
-Your API key is invalid or doesn't have access to the requested network. Verify:
-- The key is correct and active at [blockfrost.io/dashboard](https://blockfrost.io/dashboard)
-- You're using a key for the correct network (mainnet vs testnet)
+### 401 error with an empty body
+The key is missing or unknown. Verify:
+- The key is the first label of the host: `https://<key>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`
+- The host's network matches the network of the port the key comes from
+- The port is active in the <Link href="https://console.demeter.run">Demeter console</Link>
 
-### "Rate limit exceeded" (429 error)
-You've exceeded the request limit for your plan. Solutions:
-- Implement request caching
-- Upgrade your Blockfrost plan
-- Add request throttling to your application
+### 429 error (rate limit)
+You went over the per-minute or daily limit of your Demeter plan. Demeter sends no rate-limit headers, so back off and retry. Other fixes:
+- Cache data that rarely changes, such as protocol parameters, or pass `{ enableCaching: true }`
+- Throttle requests in your application
+- Move the port to a paid tier in the Demeter console
+
+### 400 error with "Invalid path"
+The endpoint is not served by Demeter's Blockfrost port: mempool, `/metrics`, IPFS and NutLink are left out. Mesh's provider methods do not call them, but a custom `provider.get()` call might.
 
 ### "Transaction submit error"
 Common causes:
@@ -407,17 +436,19 @@ Common causes:
 ### Slow response times
 - Use `fetchAddressUTxOs` with asset filter when you only need specific assets
 - Cache frequently-accessed data like protocol parameters
-- Consider self-hosting Blockfrost for high-volume applications
+- Run your own Blockfrost backend for high-volume applications
 
 ## References
 
-- [Blockfrost API Documentation](https://docs.blockfrost.io/) - Official Blockfrost API reference and endpoint documentation
-- [Blockfrost Dashboard](https://blockfrost.io/dashboard) - Manage your API keys and monitor usage
+- [Demeter Blockfrost port](https://demeter.run/docs/blockfrost) - Endpoints, keys, limits and the Mesh setup
+- [Demeter console](https://console.demeter.run) - Create ports and manage API keys
+- [Blockfrost OpenAPI spec](https://github.com/blockfrost/openapi) - The REST endpoints that `BlockfrostProvider` calls
+- [Blockfrost is shutting down](https://blog.blockfrost.io/blockfrost-is-shutting-down/) - Shutdown dates for the hosted service
 - [Cardano Developer Portal](https://developers.cardano.org) - Official Cardano development resources
 - [Cardano eUTXO Model](https://docs.cardano.org/about-cardano/learn/eutxo-explainer/) - Understanding the transaction model behind UTxO queries
 
 ## Related
 
 - <Link href="/providers">All Providers</Link> - Compare Blockfrost with other providers
-- <Link href="/apis/txbuilder/basics">Transaction Builder</Link> - Build transactions using Blockfrost
-- <Link href="/guides/standalone">Standalone Setup</Link> - Use Blockfrost in Node.js applications
+- <Link href="/apis/txbuilder/basics">Transaction Builder</Link> - Build transactions with this provider
+- <Link href="/guides/standalone">Standalone Setup</Link> - Use the provider in Node.js applications

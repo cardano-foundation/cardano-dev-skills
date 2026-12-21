@@ -29,7 +29,9 @@ import { BrowserWallet } from "@meshsdk/wallet";
 const wallet = await BrowserWallet.enable("eternl");
 
 // Initialize provider and transaction builder
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const builder = new TxBuilder({ network: "preprod", provider });
 
 // Build and submit a transaction: the wallet pays, its UTxOs and change address are read

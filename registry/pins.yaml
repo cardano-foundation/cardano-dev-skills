@@ -17,7 +17,7 @@
 # a safety net so a missing pin never breaks a fetch — not the intended path
 # for a new source: unpinned content has no recorded provenance, and every
 # fetch re-resolves it to whatever the tip happens to be at the time.
-"Adder": 597e5170a3c1367b3b7d986a25c717cb5af57ad8
+"Adder": f3a3718aaafd9a7c11b22ef676b92a87714ebb7f
 "Aiken": 7644b3879af2fc9d25df35249fb9b688c17238b1
 "Aiken BLS Signatures": 31fe5e6e0a1fa262c2d61579a41dae4cedf4eb61
 "Aiken Design Patterns": 1e8d8ce84fe8c0ed9ab3257c2076049fee86bd29

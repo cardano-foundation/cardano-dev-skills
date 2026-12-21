@@ -65,6 +65,12 @@
 // submitted with. A failure no redeemer caused, such as an unresolvable input,
 // is one error with no purpose, fee or execution units.
 //
+// The report also carries the messages each redeemer's script traced, a
+// failed script's included, in (purpose, index) order and then in emission
+// order; a v1beta trace carries its redeemer's purpose and index. When
+// MaxResponseBytes is set, the traces are the longest ordered prefix whose
+// encoding in the report fits within it; otherwise every trace is returned.
+//
 // # Field masks
 //
 // A request's field_mask prunes the response with standard FieldMask
@@ -139,9 +145,10 @@
 // match: the pattern still matches through another input or output, and is
 // unevaluable only when nothing else matches it.
 //
-// has_address reads every output a transaction touches: its outputs and
-// collateral return, and the outputs its regular, reference and collateral
-// inputs resolve to. moves_asset and consumes read only what the transaction
+// has_address reads its outputs and collateral return, and the outputs its
+// regular and collateral inputs resolve to; like cardano-node, it leaves out
+// reference inputs, which the transaction reads but does not spend.
+// moves_asset and consumes read only what the transaction
 // spends, and moves_asset also what it creates: the regular inputs and outputs
 // of a valid transaction, the collateral inputs and collateral return of a
 // phase-2 invalid one. An asset held only by a reference input is not moved.

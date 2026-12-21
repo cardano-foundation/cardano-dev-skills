@@ -7,7 +7,7 @@ description: How to change your vote on a Governance Action
 1. **To change your vote:**
    1. Go to Governance Actions page,&#x20;
    2. Click on "Voted on by me"
-   3.  Click on the "View Details"  button on the Action that you want to change.
+   3.  Click the row of the Action that you want to change.
 
 
        <figure><img src="/img/gitbook/Artboard%20Copy%205.webp" alt=""><figcaption></figcaption></figure>

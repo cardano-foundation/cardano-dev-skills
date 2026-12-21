@@ -12,7 +12,7 @@ import CompiledBinaries from '../../../compiled-binaries.mdx'
 :::info
 
 🚧 **Work in progress** 🚧
-Mithril setup help user to configure a Mithril environment (for now only `mithril-signer`)
+Mithril setup helps users configure a Mithril environment (currently only `mithril-signer`)
 
 :::
 
@@ -170,29 +170,23 @@ Display the help menu:
 You should see:
 
 ```bash
-This program shows, downloads and verifies certified blockchain artifacts.
+This program helps setting up Mithril environments.
 
 Usage: mithril-setup [OPTIONS] <COMMAND>
 
 Commands:
-  signer                      Mithril signer installation command
-  help                        Print this message or the help of the given subcommand(s)
+  signer  Set up a Mithril signer
+  help    Print this message or the help of the given subcommand(s)
 
 Options:
-      --run-mode <RUN_MODE>
-          Run Mode
-
-          [env: RUN_MODE=]
-          [default: dev]
-
-  -v, --verbose...
-          Verbosity level (-v=warning, -vv=info, -vvv=debug, -vvvv=trace)
-
-  -h, --help
-          Print help (see a summary with '-h')
-
-  -V, --version
-          Print version
+      --run-mode <RUN_MODE>      Run Mode [env: RUN_MODE=] [default: dev]
+  -v, --verbose...               Verbosity level (-v=warning, -vv=info, -vvv=debug, -vvvv=trace)
+      --json                     Enable JSON output for command results
+      --log-format-json          Enable JSON output for logs displayed according to verbosity level
+      --log-output <LOG_OUTPUT>  Redirect the logs to a file
+      --unstable                 Enable unstable commands
+  -h, --help                     Print help
+  -V, --version                  Print version
 ```
 
 Run in release mode with the default configuration:
@@ -200,7 +194,7 @@ Run in release mode with the default configuration:
 <Tabs groupId="system" queryString>
   <TabItem value="linux-mac" label="Linux / Mac">
   ```bash
-  ./mithril-setup
+  ./mithril-setup signer --unstable
   ```
   </TabItem>
 </Tabs>
@@ -210,7 +204,7 @@ Run in release mode with a specific mode:
 <Tabs groupId="system" queryString>
   <TabItem value="linux-mac" label="Linux / Mac">
   ```bash
-  ./mithril-setup --run-mode preview
+  ./mithril-setup signer --unstable --run-mode preview
   ```
   </TabItem>
 </Tabs>
@@ -223,6 +217,59 @@ If you wish to delve deeper and access several levels of logs from the Mithril s
 - Add `-vv` for more logs (INFO)
 - Add `-vvv` for even more logs (DEBUG)
 - Add `-vvvv` for all logs (TRACE).
+
+:::
+
+## Setting up the Mithril signer
+
+Run the signer setup with:
+
+<Tabs groupId="system" queryString>
+  <TabItem value="linux-mac" label="Linux / Mac">
+  ```bash
+  make run
+  ```
+  </TabItem>
+</Tabs>
+
+Or, with the binary already built:
+
+<Tabs groupId="system" queryString>
+  <TabItem value="linux-mac" label="Linux / Mac">
+  ```bash
+  ./mithril-setup signer --unstable
+  ```
+  </TabItem>
+</Tabs>
+
+The setup:
+
+1. Discovers the Cardano nodes running locally and reads the configuration of the block producer node.
+2. Fills in the Mithril values from the targeted Cardano network (aggregator endpoint, era reader, run interval, etc.).
+3. Opens a table with all the pre-filled values, for you to review:
+   - Select a value with the `↑`/`↓` arrow keys.
+   - Press `Enter` to edit it, then `Enter` again to save it, or `Esc` to cancel. Saving an empty value unsets it.
+   - Move to the `Continue` button (or press `Ctrl+S`) and press `Enter` to generate the setup.
+   - Press `Esc` to move to the `Abort` button, or `Ctrl+C` to abort at any time.
+4. 🚧 **Work in progress** 🚧 Displays the command to run the Mithril signer.
+
+:::info
+
+Rows flagged as `Missing` must be filled in before the setup can be generated.
+
+Some values must follow a format, such as a number, a URL or a JSON object. A value that does not is flagged as `Invalid`, and the reason is shown in the footer of the table.
+
+:::
+
+:::warning
+
+The discovery of the Cardano node fails if:
+
+- no Cardano node is running
+- no block producer, or several block producers, are running: run only one of them
+- the block producer uses a configuration not handled by Mithril yet, such as a KES agent, a bulk credentials file or a non-producing node
+
+The reason is then shown in a popup, and the table opens with the values that could not be discovered left for you to fill in.
 
 :::
 

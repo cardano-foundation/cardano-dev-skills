@@ -21,7 +21,7 @@ The Amaru process should not exceed 1 GB of RSS memory under standard conditions
 ## 2. Installing Amaru
 
 :::info version reference
-Amaru releases follow a calendar-based scheme (e.g. `10.11.20261204`). Always check the [releases page](https://github.com/pragma-org/amaru/releases) for the latest version before installing. Amaru is still in an exploratory phase, so expect frequent releases and occasional breaking changes.
+Amaru releases follow a calendar-based scheme (e.g. `10.11.20261217`). Always check the [releases page](https://github.com/pragma-org/amaru/releases) for the latest version before installing. Amaru is still in an exploratory phase, so expect frequent releases and occasional breaking changes.
 :::
 
 Pick whichever method fits your environment:
@@ -32,7 +32,7 @@ Pick whichever method fits your environment:
 Statically-linked executables for Linux, macOS, and Windows, with shell completion scripts, are attached to every [release](https://github.com/pragma-org/amaru/releases) and [nightly build](https://nightly.amaru.global/). Download the archive for your platform and put the `amaru` binary on your `$PATH`.
 
 ```bash
-VERSION=10.11.20261204 ARCH=x86_64  # check releases page for latest; also available for aarch64
+VERSION=10.11.20261217 ARCH=x86_64  # check releases page for latest; also available for aarch64
 curl -fsSL -o amaru-$VERSION-linux-$ARCH.tar.gz "https://github.com/pragma-org/amaru/releases/download/v$VERSION/amaru-$VERSION-linux-$ARCH.tar.gz"
 tar -xf amaru-$VERSION-linux-$ARCH.tar.gz
 ```
@@ -46,14 +46,14 @@ Also installs a dedicated system user and a systemd service, it's the recommende
 
 **Debian/Ubuntu:**
 ```bash
-VERSION=10.11.20261204 ARCH=x86_64  # check releases page for latest; also available for aarch64
+VERSION=10.11.20261217 ARCH=x86_64  # check releases page for latest; also available for aarch64
 curl -fsSL -o amaru-$VERSION-linux-$ARCH.deb "https://github.com/pragma-org/amaru/releases/download/v$VERSION/amaru-$VERSION-linux-$ARCH.deb"
 sudo apt install ./amaru-$VERSION-linux-$ARCH.deb
 ```
 
 **Fedora/RHEL/CentOS:**
 ```bash
-VERSION=10.11.20261204 ARCH=x86_64  # check releases page for latest; also available for aarch64
+VERSION=10.11.20261217 ARCH=x86_64  # check releases page for latest; also available for aarch64
 curl -fsSL -o amaru-$VERSION-linux-$ARCH.rpm "https://github.com/pragma-org/amaru/releases/download/v$VERSION/amaru-$VERSION-linux-$ARCH.rpm"
 sudo dnf install ./amaru-$VERSION-linux-$ARCH.rpm
 ```
@@ -149,8 +149,9 @@ amaru node run --network preprod
 | `--db-chain` | Directory for the chain database (defaults to `./chain.<network>.db`)             |
 | `--db-ledger` | Directory for the ledger database (defaults to `./ledger.<network>.db`)           |
 | `--peers-listen-on` | Address to accept incoming peer connections on (default `0.0.0.0:3001`)           |
-| `--peer` | Upstream peer(s) to sync from; repeatable or comma-separated                      |
-| `--peers-max-upstream` | Maximum number of upstream (outbound) peers Amaru maintains at once (default `3`) |
+| `--peer` | Upstream peer(s) to keep connected; repeatable or comma-separated. Not counted toward `--peers-max-upstream` |
+| `--peers-max-upstream` | Maximum number of dynamically selected upstream peers (default `50`). `--peer` addresses are extra |
+| `--peers-max-downstream` | Inbound peers kept at once (default `100`). At least one more, and up to 30% more, are answered for 1s and then closed |
 | `--submit-api-listen-on` | If set, exposes an HTTP `POST /api/submit/tx` endpoint for transaction submission |
 
 For the full list of options run `amaru node run --help`.

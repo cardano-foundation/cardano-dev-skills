@@ -342,10 +342,7 @@ func (n *Node) meshChain() mesh.MeshChain {
 // Blocks above the IndexerDB's tip are hidden, since their transactions are
 // not indexed yet.
 func (n *Node) meshDatabase() mesh.MeshDatabase {
-	db := mesh.NewMeshDatabase(n.indexerDB)
-	return mesh.NewBoundedDatabase(db, (&indexerMeshChain{
-		store: n.indexerStore,
-	}).tip)
+	return mesh.NewBoundedDatabase(mesh.NewMeshDatabase(n.indexerDB))
 }
 
 // indexerMeshChain reports the IndexerDB's tip as the Mesh chain tip.
@@ -386,6 +383,10 @@ func (n *Node) utxorpcQueryDatabase() utxorpc.QueryDatabase {
 			return utxorpc.NewLedgerQueryDatabase(n.ledgerState)
 		}
 		backfill := n.storageFeatureBackfill.Load()
+		var datumGeneration func() (uint64, bool)
+		if datumEnabled {
+			datumGeneration = backfill.datumReadGeneration
+		}
 		ready := func(kind utxorpc.ReadinessKind) (bool, error) {
 			if backfill == nil {
 				return false, nil
@@ -395,7 +396,7 @@ func (n *Node) utxorpcQueryDatabase() utxorpc.QueryDatabase {
 		return utxorpc.NewFeatureLedgerQueryDatabase(
 			n.ledgerState,
 			n.datumIndexDB,
-			datumEnabled,
+			datumGeneration,
 			txEnabled,
 			ready,
 		)

@@ -43,7 +43,7 @@ In this guide, you mint an NFT collection on Cardano using native scripts. Carda
 ### Prerequisites
 
 - [Bun](https://bun.sh/docs/installation) installed
-- A Blockfrost API key ([get one free](https://blockfrost.io/))
+- A Demeter API key for a Blockfrost port on preprod ([create one free](https://demeter.run/docs/blockfrost))
 - Basic TypeScript knowledge
 
 ### Time to complete
@@ -133,7 +133,7 @@ Create a `.env` file:
 
 ```bash
 MNEMONIC=your twenty four word mnemonic phrase goes here
-BLOCKFROST_KEY=your_blockfrost_preprod_api_key
+DEMETER_API_KEY=your_demeter_preprod_api_key
 ```
 
 **What to expect:** Your credentials are stored securely and not committed to git.
@@ -158,15 +158,17 @@ import { MeshWallet } from "@meshsdk/wallet";
 import type { NativeScript, AssetMetadata } from "@meshsdk/core";
 
 // Load environment variables
-const BLOCKFROST_KEY = process.env.BLOCKFROST_KEY!;
+const DEMETER_API_KEY = process.env.DEMETER_API_KEY!;
 const MNEMONIC = process.env.MNEMONIC!;
 
-if (!BLOCKFROST_KEY || !MNEMONIC) {
-  throw new Error("Missing BLOCKFROST_KEY or MNEMONIC in environment");
+if (!DEMETER_API_KEY || !MNEMONIC) {
+  throw new Error("Missing DEMETER_API_KEY or MNEMONIC in environment");
 }
 
 // Initialize provider and wallet
-const provider = new BlockfrostProvider(BLOCKFROST_KEY);
+const provider = new BlockfrostProvider(
+  `https://${DEMETER_API_KEY}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`,
+);
 
 const wallet = new MeshWallet({
   networkId: 0,
@@ -353,13 +355,13 @@ import { MeshWallet } from "@meshsdk/wallet";
 import type { NativeScript } from "@meshsdk/core";
 
 // Configuration
-const BLOCKFROST_KEY = process.env.BLOCKFROST_KEY!;
+const DEMETER_API_KEY = process.env.DEMETER_API_KEY!;
 const MNEMONIC = process.env.MNEMONIC!;
 const LOCK_SLOT = 90000000;
 const COLLECTION_SIZE = 9;
 const IMAGE_IPFS = "ipfs://QmPS4PBvpGc2z6Dd6JdYqfHrKnURjtRGPTJWdhnAXNA8bQ";
 
-if (!BLOCKFROST_KEY || !MNEMONIC) {
+if (!DEMETER_API_KEY || !MNEMONIC) {
   throw new Error("Missing environment variables");
 }
 
@@ -390,7 +392,9 @@ function createMetadata(
 
 async function main() {
   // Initialize
-  const provider = new BlockfrostProvider(BLOCKFROST_KEY);
+  const provider = new BlockfrostProvider(
+    `https://${DEMETER_API_KEY}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`,
+  );
   const wallet = new MeshWallet({
     networkId: 0,
     fetcher: provider,
@@ -461,7 +465,7 @@ main().catch(console.error);
 
 - **Add unique images** - Upload artwork to IPFS and use unique hashes per NFT
 - **Expand metadata** - Add more attributes following the [CIP-25 specification](https://cips.cardano.org/cip/CIP-25)
-- **Deploy to mainnet** - Change `networkId` to `1`, the builder's `network` to `"mainnet"`, and use a mainnet Blockfrost key
+- **Deploy to mainnet** - Change `networkId` to `1`, the builder's `network` to `"mainnet"`, and use the key of a mainnet Demeter port with `cardano-mainnet` in the provider URL
 - <Link href="/guides/multisig-minting">Multi-signature minting</Link> - Let users pay for minting
 
 ## Troubleshooting
@@ -500,6 +504,6 @@ main().catch(console.error);
 
 - <Link href="https://cips.cardano.org/cip/CIP-25">CIP-25 Metadata Standard</Link> - Official NFT metadata specification
 - <Link href="https://docs.cardano.org/cardano-testnets/tools/faucet">Cardano Testnet Faucet</Link> - Get free test ADA
-- <Link href="https://blockfrost.io/">Blockfrost</Link> - API provider for Cardano
+- <Link href="https://demeter.run/docs/blockfrost">Demeter Blockfrost port</Link> - Hosted Blockfrost API for Cardano
 - <Link href="/guides/minting-on-nodejs">Server-Side Minting</Link> - Mint and distribute tokens
 - <Link href="/apis/txbuilder/minting">Minting API Reference</Link> - Advanced minting options

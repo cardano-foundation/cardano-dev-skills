@@ -41,7 +41,9 @@ Every contract follows the same initialization pattern:
 import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // 1. Set up your provider
-const provider = new BlockfrostProvider("<Your-API-Key>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 // 2. Create a transaction builder on your network ("mainnet" for production)
 const builder = new TxBuilder({ network: "preprod", provider });

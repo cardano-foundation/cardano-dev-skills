@@ -10,7 +10,7 @@ This page covers installing the binary, running it as a systemd service under it
 ## 1. Installing Amaru as a systemd service
 
 :::info version reference
-Amaru releases follow a calendar-based scheme (e.g. `10.11.20261204`). Always check the [releases page](https://github.com/pragma-org/amaru/releases) for the latest version before installing. Amaru is still in an exploratory phase, so expect frequent releases and occasional breaking changes.
+Amaru releases follow a calendar-based scheme (e.g. `10.11.20261217`). Always check the [releases page](https://github.com/pragma-org/amaru/releases) for the latest version before installing. Amaru is still in an exploratory phase, so expect frequent releases and occasional breaking changes.
 :::
 
 For production use, run amaru under systemd so it restarts automatically on failure or reboot.
@@ -21,14 +21,14 @@ The **Debian / RPM package** is the recommended path as it installs a dedicated 
 
 **Debian/Ubuntu:**
 ```bash
-VERSION=10.11.20261204 ARCH=x86_64  # check releases page for latest; also available for aarch64
+VERSION=10.11.20261217 ARCH=x86_64  # check releases page for latest; also available for aarch64
 curl -fsSL -o amaru-$VERSION-linux-$ARCH.deb "https://github.com/pragma-org/amaru/releases/download/v$VERSION/amaru-$VERSION-linux-$ARCH.deb"
 sudo apt install ./amaru-$VERSION-linux-$ARCH.deb
 ```
 
 **Fedora/RHEL/CentOS:**
 ```bash
-VERSION=10.11.20261204 ARCH=x86_64  # check releases page for latest; also available for aarch64
+VERSION=10.11.20261217 ARCH=x86_64  # check releases page for latest; also available for aarch64
 curl -fsSL -o amaru-$VERSION-linux-$ARCH.rpm "https://github.com/pragma-org/amaru/releases/download/v$VERSION/amaru-$VERSION-linux-$ARCH.rpm"
 sudo dnf install ./amaru-$VERSION-linux-$ARCH.rpm
 ```
@@ -101,17 +101,20 @@ AMARU_NETWORK="mainnet"
 # <HOSTNAME[:PORT]> Upstream peer addresses to synchronize from.
 # AMARU_PEER=
 
+# <BOOL> Bind outbound connections to an ephemeral local port instead of the listen port.
+AMARU_PEERS_EPHEMERAL_OUTBOUND_PORT=false
+
 # <HOSTNAME[:PORT]> The address to listen on for incoming connections.
 AMARU_PEERS_LISTEN_ON="0.0.0.0:3001"
 
-# <UINT> The maximum number of downstream peers allowed to connect.
-AMARU_PEERS_MAX_DOWNSTREAM=10
+# <UINT> How many inbound peers to keep.
+AMARU_PEERS_MAX_DOWNSTREAM=100
 
-# <UINT> The maximum number of upstream peers to connect to.
-AMARU_PEERS_MAX_UPSTREAM=3
+# <UINT> The maximum number of dynamically selected upstream peers.
+AMARU_PEERS_MAX_UPSTREAM=50
 
 # <([static|shared|snapshot|ledger|inbound](!|~)UINT[@DURATION][,])*> Using-slot mix formula (floors `!n`, weights `~n`, (optional) half-lives `@Nd`).
-AMARU_PEERS_MIX="static!2@15m, inbound~6, shared~6, snapshot~3@1h, ledger~3@24h"
+AMARU_PEERS_MIX="inbound~6, shared~6, snapshot~3@1h, ledger~3@24h"
 
 # <UINT[ms|s|min|h]> After removing a misbehaving upstream peer, wait this long before allowing it to be re-added.
 AMARU_PEERS_REMOVAL_COOLDOWN="10min"
@@ -137,6 +140,9 @@ AMARU_S3_PUBLIC_URL="https://pub-b844360df4774bb092a2bb2043b888e5.r2.dev"
 # <auto|REGION> S3-compatible region.
 AMARU_S3_REGION="auto"
 
+# <BOOL> Write Amaru's CIP-0203 producer tag into forged block headers.
+AMARU_SOFTWARE_TAG=true
+
 # <HOSTNAME[:PORT]> Address for the HTTP transaction submit API.
 # AMARU_SUBMIT_API_LISTEN_ON=
 
@@ -146,11 +152,11 @@ AMARU_S3_REGION="auto"
 # <FILEPATH> Concatenate raw CBOR trace entries to this file when the node shuts down.
 # AMARU_TRACE_BUFFER_DUMP=
 
-# <BYTE_SIZE> Maximum in-memory log retention for the TUI.
-AMARU_TUI_LOG_RETENTION="100MiB"
-
 # <BOOL> Show the embedded terminal dashboard in an interactive terminal.
 AMARU_TUI=true
+
+# <BYTE_SIZE> Maximum in-memory log retention for the TUI.
+AMARU_TUI_LOG_RETENTION="100MiB"
 
 # <MILLISECONDS> Interval between two OTLP metrics exports.
 OTEL_METRIC_EXPORT_INTERVAL=1000
@@ -211,9 +217,9 @@ Every `amaru node run` [flag](01-amaru-fast-forward.md#4-running-the-node) has a
 ```bash title="/etc/default/amaru"
 [...]
 AMARU_TRACE=INFO
-AMARU_PEER=my-own-peer.example.com:3001,1.2.3.4:3001
-AMARU_PEERS_MAX_UPSTREAM=30
-AMARU_PEERS_MAX_DOWNSTREAM=30
+AMARU_PEER=X.X.X.X:3001,relay2.example.com:3001
+AMARU_PEERS_MAX_UPSTREAM=50
+AMARU_PEERS_MAX_DOWNSTREAM=100
 AMARU_LOG_OTLP=true
 ```
 
@@ -246,11 +252,11 @@ You can get the full config list with the TUI under the config menu (press `ESC`
 ││Option                   Env                          Value                                                                                     ││min fee a                     44                                                             ││
 ││--peer                   AMARU_PEER                                                                                                             ││min fee b                     155381                                                         ││
 ││--peers-listen-on        AMARU_PEERS_LISTEN_ON        0.0.0.0:3001                                                                              ││stake credential deposit      2000000                                                        ││
-││--peers-max-downstream   AMARU_PEERS_MAX_DOWNSTREAM   10                                                                                        ││stake pool deposit            500000000                                                      ││
-││--peers-max-upstream     AMARU_PEERS_MAX_UPSTREAM     3                                                                                         ││monetary expansion            3/1000                                                         ││
+││--peers-max-downstream   AMARU_PEERS_MAX_DOWNSTREAM   100                                                                                       ││stake pool deposit            500000000                                                      ││
+││--peers-max-upstream     AMARU_PEERS_MAX_UPSTREAM     50                                                                                        ││monetary expansion            3/1000                                                         ││
 ││--peers-removal-cooldown AMARU_PEERS_REMOVAL_COOLDOWN 10min                                                                                     ││treasury expansion            1/5                                                            ││
 ││--peers-snapshot         AMARU_PEERS_SNAPSHOT         embedded (16f0489218fe4c4605b24f28a9d5489f1ab808f2)                                       ││min pool cost                 170000000                                                      ││
-││--peers-mix              AMARU_PEERS_MIX              static!2@15m, inbound~6, shared~6, snapshot~3@1h, ledger~3@24h                            ││lovelace per UTxO byte        4310                                                           ││
+││--peers-mix              AMARU_PEERS_MIX              inbound~6, shared~6, snapshot~3@1h, ledger~3@24h                            ││lovelace per UTxO byte        4310                                                           ││
 │└────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘│prices                        {mem=577/10000, cpu=721/10000000}                              ││
 │┌─ TUI options ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐│collateral percentage         150                                                            ││
 ││Option              Env                     Value                                                                                               ││ref script fee per byte       15/1                                                           ││

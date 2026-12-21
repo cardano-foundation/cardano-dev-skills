@@ -77,7 +77,9 @@ export class BlockfrostWithHeights extends BlockfrostProvider {
   }
 }
 
-const provider = new BlockfrostWithHeights("<YOUR_API_KEY>");
+const provider = new BlockfrostWithHeights(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 ```
 
 `details.reason` of `CANNOT_OBSERVE` says what the provider lacks: `noTip`, `noSearch`, `noDepth` or `noValidity`. Plans work on `TxEmulator` and on Blockfrost with the subclass above. A provider that cannot search can still submit, as the builder's `submitter`, while another provider reads.

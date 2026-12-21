@@ -150,6 +150,12 @@ cd zkVM/uplc-guest && cargo run --bin uplc-eval -- ../hello-world/kdf_hkdf.flat
 
 # Cardano-native Groth16 e2e
 cd clis/groth16 && cargo test
+
+# Crypto lint (baseline-gated; new deny/warn/info findings fail).
+# Requires cargo-cryptolint 0.17.0 and Rust 1.100.1 (pinned in rust-toolchain.toml).
+cargo-cryptolint --manifest-path groth16-prover/Cargo.toml --baseline cargo-cryptolint.baseline.txt
+cargo-cryptolint --manifest-path clis/trusted-setup/Cargo.toml --baseline cargo-cryptolint.baseline.txt
+cargo-cryptolint --manifest-path clis/trusted-setup/macros/Cargo.toml --baseline cargo-cryptolint.baseline.txt
 ```
 
 See also: [`zkVM/E2E_DEMO.md`](./zkVM/E2E_DEMO.md), [`zkVM/benchmarks.md`](./zkVM/benchmarks.md).

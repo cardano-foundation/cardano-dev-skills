@@ -350,6 +350,7 @@ type Config struct {
 	genesisCorroborationPeers                                                           int
 	genesisChainSyncJumping                                                             bool
 	blockProducer                                                                       bool
+	services                                                                            []NodeService
 	shelleyVRFKey, shelleyKESKey, shelleyOperationalCertificate                         string
 	shelleyKESAgentSocket, shelleyKESAgentMode                                          string
 	shelleyKESAgentSignTimeout                                                          time.Duration
@@ -739,6 +740,7 @@ func (n *Node) configValidate() error {
 		"barkEventBufferSize":              n.config.cfg.BarkEventBufferSize,
 		"barkEventMaxSubscribers":          n.config.cfg.BarkEventMaxSubscribers,
 		"barkEventMaxSubscribersPerClient": n.config.cfg.BarkEventMaxSubscribersPerClient,
+		"barkMaxRequestBytes":              n.config.cfg.BarkMaxRequestBytes,
 	} {
 		if v < 0 {
 			return fmt.Errorf("invalid %s %d: must not be negative", name, v)
@@ -746,6 +748,12 @@ func (n *Node) configValidate() error {
 	}
 	if errs := internalconfig.ValidateBarkEventSources(
 		n.config.cfg.BarkEventSources,
+	); len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	if errs := internalconfig.ValidateLedgerUtxoStorageSizes(
+		n.config.cfg.LedgerUtxoBlockCacheSize,
+		n.config.cfg.LedgerUtxoMemTableSize,
 	); len(errs) > 0 {
 		return errors.Join(errs...)
 	}
@@ -929,6 +937,7 @@ func NewConfig(opts ...ConfigOptionFunc) Config {
 			TracingServiceName:       "dingo",
 			TracingSampleRatio:       1,
 			TracingTransportCapacity: 65536,
+			BarkMaxRequestBytes:      internalconfig.DefaultBarkMaxRequestBytes,
 			// Fail closed: self-validate locally-forged blocks before
 			// adoption and diffusion unless an operator explicitly opts
 			// out. Mirrors internalconfig's own package-level default
@@ -1045,6 +1054,9 @@ func (c *Config) syncCompatFields() {
 	c.tlsCertFilePath, c.tlsKeyFilePath = c.cfg.TlsCertFilePath, c.cfg.TlsKeyFilePath
 	c.apiConfig = c.cfg.API
 	c.barkBaseUrl, c.barkPort, c.barkBlockDownloadHosts = c.cfg.BarkBaseUrl, c.cfg.BarkPort, c.cfg.BarkBlockDownloadHosts
+	// WithOutboundSourcePort stores the port in cfg.RelayPort; the
+	// connection manager reads this mirror (newConnectionManager).
+	c.outboundSourcePort = c.cfg.RelayPort
 	c.barkBlockDownloadAllowPrivateAddresses = c.cfg.BarkBlockDownloadAllowPrivateAddresses
 	c.barkHost = c.cfg.BarkHost
 	c.barkClientCAFilePath = c.cfg.BarkClientCAFilePath
@@ -2375,6 +2387,15 @@ func WithLedgerUtxoCheckpoint(epochs, keep int) ConfigOptionFunc {
 	}
 }
 
+// WithLedgerUtxoStorage sets the live UTxO set's Badger block cache and
+// memtable sizes in bytes; zero keeps Badger's default for that size.
+func WithLedgerUtxoStorage(blockCacheSize, memTableSize int64) ConfigOptionFunc {
+	return func(c *Config) {
+		c.cfg.LedgerUtxoBlockCacheSize = blockCacheSize
+		c.cfg.LedgerUtxoMemTableSize = memTableSize
+	}
+}
+
 // WithLedgerValidateAheadEnabled verifies the witness signatures of the
 // validated blocks of a block-apply chunk on worker goroutines while earlier
 // blocks of the chunk validate and write. Not consensus-affecting; on by
@@ -2444,8 +2465,9 @@ func WithBarkHost(host string) ConfigOptionFunc {
 	}
 }
 
-// WithBarkClientCAFilePath retains the legacy input.
-// It does not enable authentication or authorization.
+// WithBarkClientCAFilePath sets the PEM bundle of CAs that may sign Bark
+// client certificates. It restricts no caller on its own; a service checks
+// certificates only once fingerprints are set for it.
 func WithBarkClientCAFilePath(path string) ConfigOptionFunc {
 	return func(c *Config) {
 		c.cfg.BarkClientCAFilePath = path
@@ -2482,8 +2504,8 @@ func WithBarkArchiveCallerLookupsPerSecond(rate int) ConfigOptionFunc {
 	}
 }
 
-// WithBarkOperatorCertificateFingerprints retains the legacy input.
-// It does not enable authentication or authorization.
+// WithBarkOperatorCertificateFingerprints pins the client certificates that
+// may call Bark's database service. Empty leaves the service anonymous.
 func WithBarkOperatorCertificateFingerprints(
 	fingerprints []string,
 ) ConfigOptionFunc {
@@ -2510,6 +2532,15 @@ func WithBarkEventService(
 	}
 }
 
+// WithBarkMaxRequestBytes sets the largest request message Bark reads,
+// compressed and decompressed. NewConfig defaults it to
+// internalconfig.DefaultBarkMaxRequestBytes and zero is unlimited.
+func WithBarkMaxRequestBytes(maxBytes int) ConfigOptionFunc {
+	return func(c *Config) {
+		c.cfg.BarkMaxRequestBytes = maxBytes
+	}
+}
+
 // WithBarkEventNodeID sets the origin_node_id Bark's EventService puts on
 // this node's events. Empty, the default, selects a random identifier for
 // each process run.
@@ -2528,8 +2559,9 @@ func WithBarkLifecycleEnabled(enabled bool) ConfigOptionFunc {
 	}
 }
 
-// WithBarkLifecycleOperatorCertificateFingerprints retains the legacy input.
-// It does not enable authentication or authorization.
+// WithBarkLifecycleOperatorCertificateFingerprints pins the client
+// certificates that may call Bark's lifecycle service. Empty leaves the
+// service anonymous.
 func WithBarkLifecycleOperatorCertificateFingerprints(
 	fingerprints []string,
 ) ConfigOptionFunc {
@@ -2994,8 +3026,8 @@ func (c *Config) BarkBlockDownloadAllowPrivateAddresses() bool {
 	return c.cfg.BarkBlockDownloadAllowPrivateAddresses
 }
 
-// BarkOperatorCertificateFingerprints retains the legacy input.
-// It does not enable authentication or authorization.
+// BarkOperatorCertificateFingerprints returns the client certificates pinned
+// for Bark's database service.
 func (c *Config) BarkOperatorCertificateFingerprints() []string {
 	return slices.Clone(c.cfg.BarkOperatorCertificateFingerprints)
 }
@@ -3006,6 +3038,12 @@ func (c *Config) BarkOperatorCertificateFingerprints() []string {
 // lookup rate; zero means Bark's default.
 func (c *Config) BarkArchiveLookupsPerSecond() int {
 	return c.barkArchiveLookupsPerSecond
+}
+
+// BarkMaxRequestBytes returns the largest request message Bark reads; zero
+// means unlimited.
+func (c *Config) BarkMaxRequestBytes() int {
+	return c.cfg.BarkMaxRequestBytes
 }
 
 // BarkArchiveCallerLookupsPerSecond returns the configured per-caller
@@ -3044,8 +3082,8 @@ func cloneBarkEventSources(sources []BarkEventSource) []BarkEventSource {
 	return out
 }
 
-// BarkLifecycleOperatorCertificateFingerprints retains the legacy input.
-// It does not enable authentication or authorization.
+// BarkLifecycleOperatorCertificateFingerprints returns the client
+// certificates pinned for Bark's lifecycle service.
 func (c *Config) BarkLifecycleOperatorCertificateFingerprints() []string {
 	return slices.Clone(c.cfg.BarkLifecycleOperatorCertificateFingerprints)
 }
@@ -3534,6 +3572,24 @@ func (c *Config) LedgerUtxoCheckpointEpochs() int {
 // retained.
 func (c *Config) LedgerUtxoCheckpointKeep() int {
 	return c.cfg.LedgerUtxoCheckpointKeep
+}
+
+// LedgerUtxoBlockCacheSize returns the live UTxO set's Badger block cache size
+// in bytes; zero keeps Badger's default.
+func (c *Config) LedgerUtxoBlockCacheSize() int64 {
+	if c.cfg == nil {
+		return 0
+	}
+	return c.cfg.LedgerUtxoBlockCacheSize
+}
+
+// LedgerUtxoMemTableSize returns the live UTxO set's Badger memtable size in
+// bytes; zero keeps Badger's default.
+func (c *Config) LedgerUtxoMemTableSize() int64 {
+	if c.cfg == nil {
+		return 0
+	}
+	return c.cfg.LedgerUtxoMemTableSize
 }
 
 // LedgerValidateAheadEnabled returns whether state-independent validation

@@ -91,6 +91,7 @@ type Connection struct {
 	peerSharingEnabled    bool
 	queryMode             bool
 	handshakeTimeout      time.Duration
+	handshakeStateTimeout time.Duration
 	queryReplyVersionMap  protocol.ProtocolVersionMap
 	protocolMu            sync.RWMutex
 	protocolsReady        bool
@@ -881,10 +882,7 @@ func (c *Connection) setupConnection() error {
 		c.beforeMuxerHook()
 	}
 	// Populate connection ID
-	c.id = ConnectionId{
-		LocalAddr:  c.conn.LocalAddr(),
-		RemoteAddr: c.conn.RemoteAddr(),
-	}
+	c.id = connection.NewConnectionId(c.conn.LocalAddr(), c.conn.RemoteAddr())
 	// Create muxer instance, unless a Close has already begun shutdown,
 	// which would not see a muxer created after it read c.muxer.
 	c.setupMu.Lock()
@@ -976,7 +974,14 @@ func (c *Connection) setupConnection() error {
 	}
 	// Perform handshake
 	var handshakeFullDuplex bool
-	handshakeConfig := handshake.NewConfig(
+	handshakeOptions := []handshake.HandshakeOptionFunc{}
+	if c.handshakeStateTimeout > 0 {
+		handshakeOptions = append(
+			handshakeOptions,
+			handshake.WithTimeout(c.handshakeStateTimeout),
+		)
+	}
+	handshakeOptions = append(handshakeOptions,
 		handshake.WithProtocolVersionMap(protoVersions),
 		handshake.WithFinishedFunc(
 			func(ctx handshake.CallbackContext, version uint16, versionData protocol.VersionData) error {
@@ -1008,6 +1013,7 @@ func (c *Connection) setupConnection() error {
 			},
 		),
 	)
+	handshakeConfig := handshake.NewConfig(handshakeOptions...)
 	if c.beforeHandshakeHook != nil {
 		c.beforeHandshakeHook()
 	}

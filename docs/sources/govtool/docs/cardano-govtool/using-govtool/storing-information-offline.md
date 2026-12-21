@@ -73,7 +73,7 @@ For vote rationale ("Provide context about your vote"), you don't need to store 
 
 
     <figure><img src="/img/gitbook/13.webp" alt=""><figcaption></figcaption></figure>
-14. Return to GovTool, paste the URL into the URL field, and click "Submit" (or "Continue", depending on the form)
+14. Return to GovTool, paste the URL into the URL field, and click "Submit" (in the "Create Governance Action" flow, "Continue to wallet")
 
 
     <figure><img src="/img/gitbook/14.webp" alt=""><figcaption></figcaption></figure>

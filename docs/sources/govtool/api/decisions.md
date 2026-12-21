@@ -5938,6 +5938,44 @@ the directory, though the registration form refuses one. On mainnet on 2026-11-0
   on the contract, and absent means the provider cannot count.
 - The Haskell backend sent no count, so the field is an addition, not a restored one.
 
+## D178 — Accounts serve their delegation history
+
+**Date:** 2026-12-01
+**Evidence:** issue 1658 asks for a delegator's own delegation history. The contract has had
+`AccountsApi.listDelegationHistory` since its first version and db-sync implements it; the
+backend declared `account.delegationHistory` unavailable only because no route called it.
+
+- `GET /account/{stakeKey}/delegation-history?page=&pageSize=` lists the account's governance
+  delegation certificates, newest first: `{ elements, page, pageSize, total }`, each row
+  `{ target: { type: drep | abstain | noConfidence, dRepId }, at: { epoch, time }, txHash }`.
+- The newest row is the latest certificate, not necessarily the delegation that stands: an
+  account that deregisters its stake key, or whose DRep retires (the ledger clears that
+  delegation from protocol 10), loses it without a new certificate. The current delegation is
+  `GET /ada-holder/get-current-delegation/{stakeKey}`, which checks both.
+- Pages count from 1, as in the contract, with a default of page 1 of 10 and at most
+  `MAX_PAGE_SIZE` rows. `page=0` or `pageSize=0` answers 400 rather than being read as 1: the
+  legacy lists answer the same envelope from page 0, and a caller paging this route like them
+  would otherwise get the first page twice. `dRepId` is the CIP-129 id and null for the
+  predefined targets; `time` is null where the provider does not date the event. `stakeKey`
+  takes the forms the ada-holder routes take, and is checked before anything else: a malformed
+  one answers 400 under every provider.
+- The backend reads the whole history (`readAll`, `kind: 'governance'`) and orders and pages it
+  itself: the contract fixes no order, and a provider may omit `total`. Pool delegations are
+  left out even if a provider returns them.
+- One read stops at `MAX_DELEGATION_CERTIFICATES`, 1,000 certificates (two provider pages);
+  re-delegating every mainnet epoch takes over thirteen years to pass it. An account with more
+  answers 422 `LimitExceededError`, found from the provider's `total` on the first page, or,
+  without one, once 1,001 rows are read. The refusal is cached like an answer, so such an
+  account costs one read per cache entry, not one per request: one provider page when the
+  provider reports `total`, three without.
+- The feature follows the provider, as `survey.linkedVoting` does: `ProviderSurface` reads
+  `chain.accounts.listDelegationHistory`, so db-sync serves it and Koios, Blockfrost and the
+  fixture, which do not implement the method, declare it unavailable with cause `noSource`. The
+  route answers 501 there for a well-formed key.
+- The cache namespace is wallet state: a new block clears it with the current delegation, so
+  the wallet's own delegation shows on its next read. It is keyed by the stake address the key
+  names, so every spelling of one account (hex in either case, bech32) shares one entry.
+
 ## D179 — `/network/total-stake` reports a missing figure as null
 
 **Date:** 2026-12-02
@@ -6030,3 +6068,117 @@ to completely render something for seo, rather serving index.html from nginx see
   IPFS.
 - Non-production sites send `X-Robots-Tag: noindex` when `SEO_NOINDEX` is set; robots.txt allows
   everything everywhere, since a blocked page's `noindex` is never read.
+
+## D181 — The directory sorts by delegators where rows carry counts
+
+**Date:** 2026-12-02
+**Amends:** D157 (which DRep sorts are gated) and D177 (what the count is used for).
+**Evidence:** issue 1991 asks to sort the DRep directory by its number of delegators; since D177
+db-sync and Koios fill `delegatorCount` on every row, and Blockfrost and the fixture leave it out.
+
+- `/drep/list?sort=Delegators` orders the cached directory snapshot by `delegatorCount`, most
+  first. A tie goes to the larger voting power, and a DRep without a count goes last.
+- `/system/features` offers it as the `delegators` value of `drepDirectory.sort` only when the
+  directory snapshot carries counts. The backend sorts in memory and the contract's `DRepSort` is
+  unchanged, so the evidence is the field on the rows, not a provider declaration. A snapshot that
+  cannot be read withholds the value until the feature set is next built.
+- The route asks the same question of the same snapshot, so the answer holds for the whole
+  directory, not for the rows one request read. Where the snapshot carries no counts it answers
+  501 for every search, as activity sorting does under a provider that does not declare it
+  (D157). Where it does, a search by id that finds no DRep returns an empty page, as every other
+  sort does.
+
+## D182 — Directory rows carry the DRep's latest registration; activity counts from its first
+
+**Date:** 2026-12-09
+**Amends:** D177 (what a `/drep/list` row carries) and D34, whose "since the DRep registered" did
+not say which registration.
+**Evidence:** the redesigned DRep dashboard counts participation from a DRep's registration and
+shows a "Registered" row in its history log. The only date a row carried was
+`latestRegistrationDate`, the newest registration or update certificate, so editing a profile
+restarted the count. That dating is deliberate: the Haskell `list-dreps.sql` read
+`last_register_time` off the newest `drep_registration` row with a non-negative deposit, updates
+included, and this backend restored it in October 2026. The contract has kept the registration
+apart from the update since D38 (`Registration.latest` and `Registration.latestUpdate`). The
+db-sync and Koios providers, the two that compute the contract's `activity`, start it at a DRep's
+first registration (the `win` step of the db-sync provider's vote listing, `certFacts().first` in
+Koios's), so "since registration" named two dates. A registration can also have no time: none of
+the fixture capture's 30 registrations has one.
+
+- `/drep/list` rows carry three fields from the DRep's latest registration certificate:
+  `registrationDate`, its ISO time (`null` when the provider gives it no time),
+  `registrationTxHash`, its transaction, and `registrationEpoch`, its epoch. The hash and the epoch
+  are never null: every DRep has a registration, and the contract requires its epoch (`at.epoch`),
+  so a registration with no time still has one. An update never moves the three; a registration
+  after retiring does, since the contract keeps only the latest registration (D38).
+- Two windows, each named where it is defined:
+  - Since the latest registration: these fields. The dashboard counts its participation from
+    `registrationEpoch`. A retired DRep can vote on nothing, and a retirement takes the votes cast
+    before it out of any tally counted after it (D160), so an earlier start would add the actions
+    open while the DRep was retired and votes that no longer count.
+  - Since the first registration: the contract's `activity`, as db-sync and Koios compute it.
+    `votable` runs from the first registration to the retirement, or to now while registered,
+    spells retired in between included; `voted` counts every action the DRep has voted on. The
+    directory's Activity sort reads only `voted` (D157 keeps the count off the wire), so it ranks a
+    DRep by every action it has voted on, under any registration, and has no start date.
+  - The two differ only for a DRep that retired and registered again: the dashboard's figure then
+    covers the current registration, and the Activity order the DRep's whole record. They are not
+    aligned here. Moving the provider window is a mapper change in db-sync and Koios, and the one
+    part of `activity` GovTool uses, `voted`, does not depend on where the window starts.
+  - A figure shown from either window says which in its label.
+- `latestRegistrationDate` and `latestTxHash` are unchanged: the registration-date sort orders by
+  them, the sitemap dates a DRep's page by them, and they are the Haskell row's fields.
+- `/drep/info`'s `dRepRegisterTxHash` also stays the newest registration or update while the DRep
+  is registered with an anchor. The Haskell `get-drep-info.sql` named the same certificate (its
+  `DRepRegister`: the newest `drep_registration` row with an anchor and no refund, updates
+  included), and the dashboard's DRep card links it as the transaction behind the DRep's current
+  profile. Changing it would change a legacy body; a caller that wants the registration reads the
+  DRep's directory row.
+- The three fields are additions; the Haskell row carried none of them.
+
+## D183 — The redesigned forum list and details pages drop ten test ids
+
+**Date:** 2026-12-08
+**Amends:** D144's "Kept: every testid".
+
+- The proposals list's filter popover and status radios became a filter sidebar, a search field and
+  a sort control, so these ids are gone: `filter-button`, `reset-filters`, the type rows'
+  `<type>-radio-wrapper` and `<type>-radio`, the sort options, `submitted-for-vote-radio` and
+  `active-proposal-radio` with their wrappers, and the list cards' `copy-link` (the list shows rows,
+  which have none).
+- The details page lost `review-and-vote-button` and `proposal-details-header-comment-button`.
+- In their place: the sidebar's type rows are `<type>-checkbox` (`FilterSidebar`, `proposal-type-filter`),
+  `filters-button` opens it on phones, the search is `search-input` and each row is
+  `proposal-<type>-card`. The budget archive keeps its own `filter-button`, `reset-filters` and
+  `copy-link`.
+- No Playwright spec reads the dropped ids.
+
+## D184 — The DRep dashboard's backend reads fail closed
+
+**Date:** 2026-12-08
+**Amends:** D164's "fails open, as for every feature".
+
+- `useIsFeatureServed` (`hooks/queries/useDRepDashboard.ts`) gates the DRep dashboard's reads of routes
+  a backend may not have yet: delegators, the DRep's full history, delegation history and delegation
+  growth. It is true only once `/system/features` has loaded and does not list the feature as
+  unavailable.
+- It fails closed, unlike `useFeatureFlag`'s gates, which stay open while the feature set is loading
+  or after it failed. The dashboard calls these routes only once a backend has declared them, so an
+  older backend sees no requests it would answer 404. A panel it gates is left out, or falls back to
+  what the backend does serve (My Delegations shows the current delegation), rather than showing an
+  error.
+- Every other gate still fails open, as D164 says.
+
+## D185 — Notifications: derived in the browser now, a service contract for later
+
+**Date:** 2026-12-08
+
+- The contract a notifications service implements is `docs/api/notifications.md`: discovery through
+  `GET /notifications/config` (version 1), sign-in with CIP-30 `signData` and a bearer token kept in
+  `sessionStorage` per stake address, the feed, the preferences and what the service may store.
+- No backend serves it yet. While `/notifications/config` does not answer with a usable config, the
+  frontend works in local mode: it derives notifications from the routes it already reads, keeps
+  read state and preferences in `localStorage` per stake address, and offers in-app delivery only.
+  A service that answers version 1 switches every user over with no frontend change.
+- Links from the service open only over http(s); the email setup page (`emailSetupUrl`) only over
+  https, since it asks for an address.

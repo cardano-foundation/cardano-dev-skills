@@ -247,6 +247,11 @@ type Node struct {
 	shutdownErr     error
 	startedAt       time.Time
 	remoteLifecycle remoteLifecycle
+	// serviceStops stops the running NodeServices (see node_services.go);
+	// serviceStopsMu guards it, since a stop abandoned at a deadline goes on
+	// shrinking it while the node shuts down.
+	serviceStopsMu sync.Mutex
+	serviceStops   []func()
 	// startupLifecycleMu keeps the startup rollback and normal shutdown from
 	// operating on the same partially initialized component concurrently. Run
 	// holds it until startup has either completed or unwound its LIFO cleanup;
@@ -523,6 +528,19 @@ func New(cfg Config) (*Node, error) {
 		metricsRegistration.Rollback()
 		return nil, fmt.Errorf("register metrics: %w", err)
 	}
+	// External plugins' metrics survive a live rebuild: the plugin processes
+	// are not restarted by it, so their collectors register against the
+	// pre-wrap registry. This precedes the EventBus because a failure here
+	// must not leave a started bus behind with no Node to stop it.
+	rollbackPluginMetrics := func() {}
+	if n.config.promRegistry != nil {
+		rollback, err := pluginHost.SetMetrics(n.config.promRegistry)
+		if err != nil {
+			metricsRegistration.Rollback()
+			return nil, err
+		}
+		rollbackPluginMetrics = rollback
+	}
 	// NewEventBus starts background async-worker goroutines, so create the bus
 	// only after configuration validates. If it were created earlier, a
 	// validation failure would return a nil Node while leaving those goroutines
@@ -532,6 +550,7 @@ func New(cfg Config) (*Node, error) {
 		n.config.logger,
 	)
 	if err != nil {
+		rollbackPluginMetrics()
 		metricsRegistration.Rollback()
 		// TryNewEventBus names the failed registration in its error.
 		return nil, err
@@ -719,10 +738,11 @@ func defaultAPIPort(capability plugin.Capability) uint {
 // empty-Host default ("0.0.0.0") expose them on every interface; with none of
 // these mounted, "" is returned unchanged so bark's own existing default
 // behavior (all interfaces) is preserved for deployments only using it for the
-// read-only Archive service. Bark serves every RPC and event to anonymous
-// callers, so the bind address is the only exposure control: a caller that can
-// reach the listener can invoke the lifecycle RPCs or subscribe to events,
-// which is why these default to loopback.
+// read-only Archive service. Bark serves these to anonymous callers unless the
+// operator pins client certificates for the database or lifecycle service, and
+// the EventService is always anonymous, so the bind address is the default
+// exposure control and loopback is the default whenever any of them is
+// mounted.
 func effectiveBarkHost(configuredHost string, lifecycleEnabled bool) string {
 	if configuredHost != "" {
 		return configuredHost
@@ -770,7 +790,6 @@ func (n *Node) newOuroborosConfig(
 		ChainsyncBlockTimeout:          n.config.chainsyncStallTimeout,
 		EnableLeios:                    enableLeiosNetworking,
 		LeiosPersistenceRetentionSlots: n.config.leiosPersistenceRetentionSlots,
-		LeiosMinOfferLead:              n.config.cardanoNodeConfig.LeiosMinOfferLeadSlots(),
 		// Bounds how long a LocalStateQuery session holds one ledger snapshot.
 		LocalStateQueryViewMaxLifetime: n.config.LocalStateQueryViewMaxLifetimeDuration(),
 		// Current prototype votes sign their announcing ranking-block hash and
@@ -929,12 +948,22 @@ func (n *Node) ouroboros() *ouroborosPkg.Ouroboros {
 var (
 	_ mempool.TxValidationSessionProvider = (*ledger.LedgerState)(nil)
 	_ mempool.TxSizeLimitProvider         = (*ledger.LedgerState)(nil)
+	_ mempool.TxExUnitsLimitChecker       = (*ledger.LedgerState)(nil)
 )
+
+// Without the mempool session, revalidation would fall back to the forging
+// session and judge validity intervals at the wall-clock slot instead of the
+// slot after the applied tip.
+var _ mempool.MempoolTxValidationSessionProvider = (*ledger.LedgerState)(nil)
 
 // The mempool resolves confirmed input addresses for its address index
 // through the same validator's session, again by interface assertion; losing
 // the method would leave those inputs out of the index with no error.
 var _ mempool.ResolvingTxValidationSessionProvider = (*ledger.LedgerState)(nil)
+
+// Revalidation finds that session by interface assertion; without it,
+// revalidation would fall back to the admission session and its rules.
+var _ mempool.ResolvingTxRevalidationSessionProvider = (*ledger.LedgerState)(nil)
 
 // The mempool evicts a Leios certifying ranking block's certified closure as
 // confirmed (and restores it on rollback) through the same validator, again
@@ -1939,6 +1968,7 @@ func (n *Node) Run(ctx context.Context) (runErr error) {
 			ArchiveMaxConcurrentFetches:              n.config.barkArchiveMaxConcurrentFetches,
 			ArchiveLookupsPerSecond:                  n.config.barkArchiveLookupsPerSecond,
 			ArchiveCallerLookupsPerSecond:            n.config.barkArchiveCallerLookupsPerSecond,
+			MaxRequestBytes:                          n.config.BarkMaxRequestBytes(),
 		}
 		if remoteLifecycleEnabled {
 			barkConfig.Node = n
@@ -2263,6 +2293,12 @@ func (n *Node) Run(ctx context.Context) (runErr error) {
 		}
 	}
 
+	var servicesErr error
+	started, servicesErr = n.startNodeServices(n.ctx, started)
+	if servicesErr != nil {
+		return servicesErr
+	}
+
 	// The IndexerDB's planner maintenance starts only after every API
 	// listener is serving. Its startup pass runs first on the manager's
 	// worker, serialized with later epoch refreshes, without
@@ -2304,10 +2340,15 @@ func (n *Node) Run(ctx context.Context) (runErr error) {
 // barkLifecycleService builds the DatabaseService Bark mounts. Its operations
 // delegate to n, but manifest verification reads the trust key from the
 // configuration it is given, so it must carry n's lifecycle configuration for
-// VerifySnapshot to check the same key Node.Snapshot signs with.
+// VerifySnapshot to check the same key Node.Snapshot signs with, and n's live
+// UTxO set sizes for the restore that verification runs.
 func (n *Node) barkLifecycleService() *dblifecycle.Service {
 	svc := dblifecycle.NewService(
-		&internalconfig.Config{DatabaseLifecycle: n.config.databaseLifecycle},
+		&internalconfig.Config{
+			DatabaseLifecycle:        n.config.databaseLifecycle,
+			LedgerUtxoBlockCacheSize: n.config.LedgerUtxoBlockCacheSize(),
+			LedgerUtxoMemTableSize:   n.config.LedgerUtxoMemTableSize(),
+		},
 		n.destinationRegistry,
 		n.config.logger,
 	)
@@ -2432,6 +2473,33 @@ func ntcCloseLogLevel(err error) slog.Level {
 		return slog.LevelDebug
 	}
 	return slog.LevelWarn
+}
+
+// handleConnManagerTeardown releases every ConnectionId-keyed record of a
+// departed node-to-node connection. The connection manager runs it before it
+// registers another connection with the same ConnectionId, which a reconnect
+// between two nodes that dial from their listening ports does, so the state
+// removed here cannot belong to that replacement. It must stay synchronous:
+// handing any part to an event subscriber would let the replacement register
+// and start feeding that subscriber before the removal lands.
+func (n *Node) handleConnManagerTeardown(e connmanager.ConnectionClosedEvent) {
+	if o := n.ouroboros(); o != nil {
+		o.HandleConnClosedEvent(
+			event.NewEvent(connmanager.ConnectionClosedEventType, e),
+		)
+	}
+	if n.chainSelector != nil {
+		n.chainSelector.RemovePeer(e.ConnectionId)
+	}
+	n.deleteChainsyncIngressEligibility(e.ConnectionId)
+	// wallClockLedger is nil while a live rebuild replaces the ledger, which
+	// starts without any connection state.
+	if ls := n.wallClockLedger.Load(); ls != nil {
+		ls.HandleConnectionClosed(ledger.ConnectionClosedEvent{
+			ConnectionId: e.ConnectionId,
+			Error:        e.Error,
+		})
+	}
 }
 
 func (n *Node) handleConnManagerClosedOwner(
@@ -2593,34 +2661,6 @@ func (n *Node) subscribeConnectionEvents() {
 	// These are closures rather than method values because this runs before
 	// n.ouroboros is constructed; each resolves it when the event fires,
 	// which cannot happen until the listeners below are open.
-	// Connection closure is a one-shot lifecycle transition. Ouroboros must
-	// release the protocols and state attached to that connection.
-	n.subscribeRequiredEvent(
-		connmanager.ConnectionClosedEventType,
-		func(evt event.Event) { n.ouroboros().HandleConnClosedEvent(evt) },
-	)
-	// Translate connmanager connection-closed events to ledger-owned events so
-	// ledger/ does not import connmanager/.
-	// The translated close event drives ledger cleanup and is not replayed.
-	n.subscribeRequiredEvent(
-		connmanager.ConnectionClosedEventType,
-		func(evt event.Event) {
-			e, ok := evt.Data.(connmanager.ConnectionClosedEvent)
-			if !ok {
-				return
-			}
-			n.eventBus.Publish(
-				ledger.ConnectionClosedEventType,
-				event.NewEvent(
-					ledger.ConnectionClosedEventType,
-					ledger.ConnectionClosedEvent{
-						ConnectionId: e.ConnectionId,
-						Error:        e.Error,
-					},
-				),
-			)
-		},
-	)
 	// Inbound connections are delivered once; dropping the event leaves the
 	// accepted connection unhandled for its lifetime.
 	n.subscribeRequiredEvent(
@@ -2940,20 +2980,6 @@ func (n *Node) subscribeChainSelectorEvents() {
 				return
 			}
 			o.RecordForkBattleParticipants(e.RolledBackBlocks)
-		},
-	)
-	// Subscribe to connection closed events to remove peers from chain selector
-	// Connection removal updates selector eligibility and ingress bookkeeping;
-	// the close event is not replayed if this subscription detaches.
-	n.subscribeRequiredEvent(
-		connmanager.ConnectionClosedEventType,
-		func(evt event.Event) {
-			e, ok := evt.Data.(connmanager.ConnectionClosedEvent)
-			if !ok {
-				return
-			}
-			n.chainSelector.RemovePeer(e.ConnectionId)
-			n.deleteChainsyncIngressEligibility(e.ConnectionId)
 		},
 	)
 	// Forward peer-governance eligibility and priority updates to the chain

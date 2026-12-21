@@ -29,6 +29,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	ouroboros "github.com/blinklabs-io/gouroboros"
 	"github.com/blinklabs-io/gouroboros/ledger/alonzo"
 	"github.com/blinklabs-io/gouroboros/ledger/byron"
 	lcommon "github.com/blinklabs-io/gouroboros/ledger/common"
@@ -93,11 +94,6 @@ type CardanoNodeConfig struct {
 	TestBabbageHardForkAtEpoch   *uint64 `yaml:"TestBabbageHardForkAtEpoch"`
 	TestConwayHardForkAtEpoch    *uint64 `yaml:"TestConwayHardForkAtEpoch"`
 	TestDijkstraHardForkAtEpoch  *uint64 `yaml:"TestDijkstraHardForkAtEpoch"`
-
-	// LeiosMinOfferLead is how many slots an endorser block must lie above the
-	// immutable tip for the node to offer it to peers. Nil leaves the reference
-	// default; see LeiosMinOfferLeadSlots.
-	LeiosMinOfferLead *uint64 `yaml:"LeiosMinOfferLead"`
 
 	// LeiosAdaptiveEndorsements is the reference node's section for scaling
 	// the endorser blocks a block producer forges after announcements miss
@@ -363,19 +359,6 @@ func setIfPresent(dst *int, src *int) {
 	if src != nil {
 		*dst = *src
 	}
-}
-
-// DefaultLeiosMinOfferLead is the reference node's default for
-// LeiosMinOfferLead: an hour of one-second slots.
-const DefaultLeiosMinOfferLead uint64 = 3600
-
-// LeiosMinOfferLeadSlots returns the configured LeiosMinOfferLead, or
-// DefaultLeiosMinOfferLead when it is unset. A nil receiver is unset.
-func (c *CardanoNodeConfig) LeiosMinOfferLeadSlots() uint64 {
-	if c == nil || c.LeiosMinOfferLead == nil {
-		return DefaultLeiosMinOfferLead
-	}
-	return *c.LeiosMinOfferLead
 }
 
 // LeiosAdaptiveEndorsements is the LeiosAdaptiveEndorsements section of the
@@ -812,6 +795,15 @@ func (c *CardanoNodeConfig) LoadByronGenesisFromReader(r io.Reader) error {
 // ShelleyGenesis returns the Shelley genesis config specified in the cardano-node config
 func (c *CardanoNodeConfig) ShelleyGenesis() *shelley.ShelleyGenesis {
 	return c.shelleyGenesis
+}
+
+// IsPrimeMainnet identifies Apex Fusion Prime by its verified Shelley genesis.
+// Its network magic and address network ID are shared with Cardano mainnet.
+func (c *CardanoNodeConfig) IsPrimeMainnet() bool {
+	const primeShelleyHash = "4fad52e08057e9cbfe71411719205c14c2e61e4dd4123541d0b6fa92971c89b0"
+	return c != nil && c.shelleyGenesis != nil &&
+		c.shelleyGenesis.NetworkMagic == ouroboros.NetworkPrimeMainnet.NetworkMagic &&
+		c.ShelleyGenesisHash == primeShelleyHash
 }
 
 // LoadShelleyGenesisFromReader loads a Shelley genesis config from an io.Reader

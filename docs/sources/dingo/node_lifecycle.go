@@ -75,6 +75,7 @@ import (
 	"github.com/blinklabs-io/dingo/config/cardano"
 	"github.com/blinklabs-io/dingo/connmanager"
 	"github.com/blinklabs-io/dingo/database"
+	"github.com/blinklabs-io/dingo/database/ledgerdb/badgerutxo"
 	"github.com/blinklabs-io/dingo/database/lifecycle"
 	"github.com/blinklabs-io/dingo/database/models"
 	"github.com/blinklabs-io/dingo/database/nodesettings"
@@ -124,6 +125,13 @@ type namedStop struct {
 // manager stops last.
 func (n *Node) quiesceComponentStops() []namedStop {
 	var stops []namedStop
+	// Services read the ledger, so they stop before it can be closed.
+	if n.hasNodeServices() {
+		stops = append(stops, namedStop{
+			name: "node services",
+			stop: func() error { n.stopNodeServices(); return nil },
+		})
+	}
 	// First: a Mithril run holds network ingest, pauses chain ingest and
 	// applies blocks to the ledger about to be closed.
 	if n.mithrilCoordinator != nil {
@@ -357,7 +365,7 @@ func (n *Node) quiesceForLiveLifecycleOp(ctx context.Context) error {
 		}
 	}
 	if n.peerGov != nil {
-		if stopErr := n.peerGov.Stop(ctx); stopErr != nil {
+		if stopErr := stopPeerGovernor(ctx, n.peerGov); stopErr != nil {
 			err = errors.Join(
 				err,
 				fmt.Errorf("peer governor shutdown: %w", stopErr),
@@ -1473,6 +1481,10 @@ func (n *Node) reinitializeAndResume(ctx context.Context) error {
 		}},
 		{"API servers", n.reinitializeAPIServers},
 		{"block producer", n.reinitializeBlockProducer},
+		{"node services", func() error {
+			_, err := n.startNodeServices(n.ctx, nil)
+			return err
+		}},
 	}
 	for _, step := range steps {
 		if err := step.fn(); err != nil {
@@ -1567,6 +1579,48 @@ func (n *Node) Snapshot(
 		description,
 		manifestOpts...,
 	)
+	return manifest, err
+}
+
+// SnapshotSCLS exports the live UTxO set as an SCLS snapshot in destDir. It
+// reads one checkpointable read transaction of the set and never quiesces the
+// node. It takes snapshotMu, so it never runs beside a Snapshot, Restore or
+// Truncate.
+func (n *Node) SnapshotSCLS(
+	ctx context.Context,
+	destDir string,
+	name string,
+	description string,
+) (lifecycle.Manifest, error) {
+	n.snapshotMu.Lock()
+	defer n.snapshotMu.Unlock()
+
+	if n.db == nil || n.utxoSet == nil {
+		return lifecycle.Manifest{}, errors.New(
+			"node has no live UTxO set to export",
+		)
+	}
+	manifestOpts, err := dblifecycle.ManifestOptions(n.config.databaseLifecycle)
+	if err != nil {
+		return lifecycle.Manifest{}, err
+	}
+	identity := dblifecycle.SCLSSnapshotIdentity{
+		StorageMode: n.db.Config().StorageMode,
+		Network:     n.db.Config().Network,
+		BlobPlugin: n.config.pluginSelections[plugin.CapabilityStorageBlob].
+			Provider,
+		MetadataPlugin: n.config.pluginSelections[plugin.CapabilityStorageMetadata].
+			Provider,
+	}
+	var manifest lifecycle.Manifest
+	err = n.utxoSet.WithStore(func(store *badgerutxo.Store) error {
+		var exportErr error
+		manifest, exportErr = dblifecycle.WriteSCLSSnapshot(
+			ctx, store, identity, destDir, name, description,
+			manifestOpts...,
+		)
+		return exportErr
+	})
 	return manifest, err
 }
 
@@ -1972,10 +2026,13 @@ func (n *Node) swapInRestoredDataDir(
 	if err := lifecycle.RemoveRestoreWorkDir(backupDir); err != nil {
 		return "", fmt.Errorf("clear pre-restore backup: %w", err)
 	}
+	if err := preserveLeiosSigningState(dataDir, stagingDir); err != nil {
+		return "", fmt.Errorf("preserve leios signing state: %w", err)
+	}
 	if err := os.Rename(dataDir, backupDir); err != nil {
 		return "", fmt.Errorf("move aside current data directory: %w", err)
 	}
-	if err := fsyncdir.Sync(parentDir); err != nil {
+	if err := syncRestoreDataParent(parentDir, dataDir, backupDir); err != nil {
 		// dataDir was already renamed to backupDir above -- unlike the
 		// rename itself failing, dataDir is NOT left in place here, so
 		// the caller's usual "swap failed, dataDir still holds the
@@ -1992,7 +2049,11 @@ func (n *Node) swapInRestoredDataDir(
 		cause := fmt.Errorf("activate restored data directory: %w", err)
 		return "", rollbackRestoreSwap(dataDir, backupDir, stagingDir, cause)
 	}
-	return confirmRestoreSwap(parentDir, backupDir, fsyncdir.Sync(parentDir))
+	return confirmRestoreSwap(
+		parentDir,
+		backupDir,
+		syncRestoreDataParent(parentDir, dataDir, backupDir),
+	)
 }
 
 // rollbackRestoreSwap reinstates the original directory after its rename has
@@ -2005,7 +2066,7 @@ func rollbackRestoreSwap(dataDir, backupDir, preservedDir string, cause error) e
 		)
 	}
 	parentDir := filepath.Dir(dataDir)
-	if err := fsyncdir.Sync(parentDir); err != nil {
+	if err := syncRestoreDataParent(parentDir, dataDir, backupDir); err != nil {
 		return fmt.Errorf(
 			"%w (rolled back, but sync %q after rollback failed: %w)",
 			cause, parentDir, err,
@@ -2103,7 +2164,9 @@ func (n *Node) reconcileInterruptedLiveRestoreSwap() error {
 				backupDir, dataDir, err,
 			)
 		}
-		if err := fsyncdir.Sync(filepath.Dir(dataDir)); err != nil {
+		if err := syncRestoreDataParent(
+			filepath.Dir(dataDir), dataDir, backupDir,
+		); err != nil {
 			return fmt.Errorf(
 				"sync %q after rolling back interrupted restore swap: %w",
 				filepath.Dir(dataDir), err,
@@ -2114,6 +2177,13 @@ func (n *Node) reconcileInterruptedLiveRestoreSwap() error {
 	case dataErr != nil:
 		return fmt.Errorf("stat data directory %q: %w", dataDir, dataErr)
 	default:
+		if present, err := hasLeiosSigningState(dataDir, backupDir); err != nil {
+			return err
+		} else if present {
+			if err := fsyncdir.SyncStrict(filepath.Dir(dataDir)); err != nil {
+				return err
+			}
+		}
 		n.config.logger.Warn(
 			"found a completed live restore swap whose pre-restore backup "+
 				"was never confirmed and removed; starting on the restored "+
@@ -2138,6 +2208,8 @@ func (n *Node) restoreStorageConfig() lifecycle.RestoreStorageConfig {
 		AlonzoLovelacePerUtxoWord: cardano.AlonzoLovelacePerUtxoWord(
 			n.config.cardanoNodeConfig, "", n.config.network,
 		),
+		UtxoSetBlockCacheSize: n.config.LedgerUtxoBlockCacheSize(),
+		UtxoSetMemTableSize:   n.config.LedgerUtxoMemTableSize(),
 	}
 	if n.hasIndexerDB() && n.config.cfg != nil &&
 		storageadopt.SupportsAPIAdoption(n.config.pluginSelections[plugin.CapabilityStorageMetadata].Provider) {
@@ -2413,6 +2485,10 @@ func (n *Node) Truncate(
 		tmpDB := tmpRuntime.Database
 		setOpts, closeSet, err := dblifecycle.TruncateOptions(
 			n.config.dataDir,
+			dblifecycle.UtxoSetSizes(
+				n.config.LedgerUtxoBlockCacheSize(),
+				n.config.LedgerUtxoMemTableSize(),
+			)...,
 		)
 		if err != nil {
 			return 0, fmt.Errorf(

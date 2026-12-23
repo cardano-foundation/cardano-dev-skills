@@ -207,7 +207,7 @@ When you flip `CARDANO_NETWORK` between scaffolded environments, update only the
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc --noEmit",
-    "test": "node --test dist/",               // or vitest / jest; see references/layout-aiken-mesh.md
+    "test": "tsx --test test/*.test.ts",
     "tx:lock": "tsx src/hello/lock.ts",        // first-tx helper from the scaffold
     "tx:redeem": "tsx src/hello/redeem.ts"
   },
@@ -216,6 +216,7 @@ When you flip `CARDANO_NETWORK` between scaffolded environments, update only the
     "dotenv": "^16.4.5"
   },
   "devDependencies": {
+    "@meshsdk/tx-emulator": "2.0.0",           // PIN: match the off-chain Mesh core release
     "@types/node": "^20.0.0",
     "tsx": "^4.0.0",
     "typescript": "^5.4.0"

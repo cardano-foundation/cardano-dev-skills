@@ -39,7 +39,7 @@ A common shape: backend in Python or Java, plus a small TypeScript frontend that
 If the answer to question 1 is TypeScript, you still need to pick between Evolution SDK and Mesh SDK. Factual differences:
 
 - **Evolution SDK** — pure JavaScript runtime (no WASM dependency at the build step); composable transaction builder; ships TypeScript types throughout. Wraps the Effect library internally — the public API hides most of it, but Effect types may surface in advanced usage. See https://effect.website/ if you want to go deeper.
-- **Mesh SDK** — broader tutorial coverage and the largest TypeScript-side community; ships React components for wallet connect out of the box; high-level transaction builder; relies on a WASM core (`@meshsdk/core-csl`) for serialization.
+- **Mesh SDK** — includes a CIP-30 browser wallet adapter, a parts-based `TxBuilder` and local Scalus evaluation. Mesh uses `@meshsdk/core-cst` for serialization.
 
 Both stacks consume the same `plutus.json`, so switching later is moderate-cost — your validator and datum design carry across; the off-chain code is rewritten. There is no editorial preference here; both are actively maintained and production-used.
 

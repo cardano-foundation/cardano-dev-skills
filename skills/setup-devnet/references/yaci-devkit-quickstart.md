@@ -161,8 +161,9 @@ devkit cli    # runs cardano-cli against the DevKit node
 ### A dependent transaction starts before its inputs are indexed
 
 Wait for a Store tip before starting the suite. After funding a disposable
-wallet, poll for its funding UTxOs, including a separate ADA-only collateral
-UTxO when the test spends a Plutus script. After each submission, poll for the
+wallet, poll for its funding UTxOs. Mesh 2.0 selects collateral from the
+payer’s UTxOs and handles collateral return. Fund a separate ADA-only output
+if your SDK requires one. After each submission, poll for the
 expected regular output by transaction hash and output index before using it
 in the next transaction. Use a timeout that identifies the missing output.
 A submission response only confirms acceptance for processing.

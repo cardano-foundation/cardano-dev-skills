@@ -89,77 +89,47 @@ for (const key in window.cardano) {
 
 ### Step 4: Framework-specific integration
 
-#### React with Mesh SDK (recommended for React)
+#### React and Next.js with Mesh SDK
 
 ```bash
-npm install @meshsdk/react @meshsdk/core
+npm install --save-exact @meshsdk/core@2.0.0
 ```
+
+Discover injected wallets after mount and request access on a click. In the
+Next.js App Router, keep this component on the client. Pass the connected
+`wallet` to the balance and transaction handlers in Steps 5 and 6.
 
 ```tsx
-// App.tsx - Wrap with MeshProvider
-import { MeshProvider } from "@meshsdk/react";
-
-function App() {
-  return (
-    <MeshProvider>
-      <MyDApp />
-    </MeshProvider>
-  );
-}
-```
-
-```tsx
-// WalletConnect.tsx
-import { CardanoWallet, useWallet } from "@meshsdk/react";
-
-function WalletConnect() {
-  const { connected, wallet } = useWallet();
-
-  const readBalance = async () => {
-    if (!connected) return;
-    const balance = await wallet.getBalance();
-    console.log("Balance:", balance);
-  };
-
-  return (
-    <div>
-      <CardanoWallet />
-      {connected && <button onClick={readBalance}>Get Balance</button>}
-    </div>
-  );
-}
-```
-
-#### Next.js with Mesh SDK
-
-```bash
-npm install @meshsdk/react @meshsdk/core
-```
-
-Important: CIP-30 requires `window`, so wallet code must be client-side only.
-
-```tsx
-// components/WalletButton.tsx
 "use client";
-import dynamic from "next/dynamic";
+import { useEffect, useState } from "react";
+import { BrowserWallet } from "@meshsdk/core";
 
-const CardanoWallet = dynamic(
-  () => import("@meshsdk/react").then((mod) => mod.CardanoWallet),
-  { ssr: false }
-);
+export default function WalletConnect() {
+  const [choices, setChoices] = useState<{ id: string; name: string }[]>([]);
+  const [wallet, setWallet] = useState<BrowserWallet>();
+  const [error, setError] = useState("");
 
-export default function WalletButton() {
-  return <CardanoWallet />;
-}
-```
+  useEffect(() => setChoices(BrowserWallet.getInstalledWallets()), []);
 
-```tsx
-// app/layout.tsx or _app.tsx
-"use client";
-import { MeshProvider } from "@meshsdk/react";
+  async function connect(id: string) {
+    setError("");
+    try {
+      setWallet(await BrowserWallet.enable(id));
+    } catch {
+      setError("Could not connect. Check wallet permissions and try again.");
+    }
+  }
 
-export default function Layout({ children }) {
-  return <MeshProvider>{children}</MeshProvider>;
+  if (wallet) return <button onClick={() => setWallet(undefined)}>Disconnect</button>;
+  return (
+    <main>
+      {choices.length === 0 && <p>No CIP-30 wallet detected.</p>}
+      {choices.map(({ id, name }) => (
+        <button key={id} onClick={() => connect(id)}>Connect {name}</button>
+      ))}
+      {error && <p role="alert">{error}</p>}
+    </main>
+  );
 }
 ```
 
@@ -281,29 +251,23 @@ const utxos = await wallet.getUtxos();           // Decoded UTxO objects
 const addresses = await wallet.getUsedAddresses(); // Bech32 addresses
 ```
 
-> Note: these Mesh examples target the released `@meshsdk/*` 1.9.x (npm
-> `latest`). Mesh 2.0 (currently beta-only) renames the wallet API
-> (`MeshCardanoBrowserWallet`, `getBalanceMesh()`, `getChangeAddressBech32()`,
-> …) — don't mix the two API generations.
-
 ### Step 6: Building, signing, and submitting transactions
 
 #### With Mesh SDK
 
 ```typescript
-import { MeshTxBuilder, MeshWallet } from "@meshsdk/core";
+import { output, TxBuilder } from "@meshsdk/core";
 
-const txBuilder = new MeshTxBuilder({ fetcher: provider });
-
-// Simple ADA transfer
-const tx = await txBuilder
-  .txOut(recipientAddress, [{ unit: "lovelace", quantity: "5000000" }])
-  .changeAddress(await wallet.getChangeAddress())
-  .selectUtxosFrom(await wallet.getUtxos())
-  .complete();
-
-const signedTx = await wallet.signTx(tx);
-const txHash = await wallet.submitTx(signedTx);
+// Use the connected BrowserWallet, a matching network and provider,
+// and the recipient's validated bech32 address from the transfer form.
+const builder = new TxBuilder({ network, provider });
+const built = await builder.build(
+  output({ address: recipientAddress, value: { lovelace: 5_000_000n } }),
+  { payer: wallet },
+);
+await built.sign();
+await built.submit();
+const txHash = built.txHash;
 ```
 
 #### With Evolution SDK

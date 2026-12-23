@@ -246,17 +246,24 @@ proposals = requests.get("https://api.koios.rest/api/v1/proposal_list").json()
 #### Building governance transactions
 
 ```typescript
-// Using Mesh SDK
-import { MeshTxBuilder } from "@meshsdk/core";
+import { BrowserWallet, certificate, TxBuilder } from "@meshsdk/core";
 
-// DRep registration: CIP-95 wallets expose the DRep public key (hex, via
-// getPubDRepKey), not a bech32 ID. Mesh's docs take the ID from
-// wallet.getDRep() in its legacy CIP-105 form, see "DRep ID formats" above.
+// Use the selected extension ID and a provider on the wallet's network.
+const wallet = await BrowserWallet.enable(walletId, [{ cip: 95 }]);
 const drep = await wallet.getDRep();
 if (!drep) throw new Error("This wallet does not expose a DRep key");
-const tx = new MeshTxBuilder({ fetcher, submitter });
-tx.drepRegistrationCertificate(drep.dRepIDCip105, { anchorUrl, anchorDataHash });
-// ... build, sign, submit
+
+const builder = new TxBuilder({ network, provider });
+const built = await builder.build(
+  certificate.drepRegistration({
+    drep: { type: "KEY", value: drep.publicKeyHash },
+    // Optional metadata URL and 32-byte content hash in hex
+    anchor: { url: anchorUrl, dataHash: anchorDataHash },
+  }),
+  { payer: wallet },
+);
+await built.sign();
+await built.submit();
 ```
 
 ### Step 7: Common issues

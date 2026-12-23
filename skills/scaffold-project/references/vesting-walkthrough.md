@@ -49,16 +49,18 @@ The contract is identical across stacks. The off-chain code differs only in API.
 
 ### Mesh SDK
 
-Source of truth: `../../docs/sources/cardano-use-case-templates/vesting/offchain/meshjs/vesting.ts`.
+Use the script and datum layout from the vesting blueprint. Build each
+transaction with `new TxBuilder({ network, provider })` and pass the connected
+wallet as `{ payer: wallet }`.
 
-Patterns to lift into your scaffold:
+- Derive the V3 script and address as in the [Mesh lock example](layout-aiken-mesh.md).
+- Lock with `output({ address: scriptAddr, value: { lovelace }, datum: { type: "inline", data: mConStr0([lockUntilMs, ownerVkh, beneficiaryVkh]) } })`. Supply the amount as a bigint.
+- Spend with `spend.plutus({ utxo, script: { code, version: "V3" }, redeemer: { data: mConStr0([]) } })` and `guard.pubKey({ address: await wallet.getChangeAddress() })`. The signer must match the owner or beneficiary in the datum.
+- For the beneficiary, add `validity({ invalidBefore: deadlineSlot + 1 })`, where `deadlineSlot` contains the deadline on the configured network. The owner can reclaim at any time.
 
-- `applyParamsToScript(blueprint.validators[0].compiledCode, [], "JSON")` to get the compiled script CBOR.
-- `serializePlutusScript({ code, version: "V3" }, undefined, NETWORK_ID)` to derive the script address.
-- For the deposit (lock) transaction: `txOutInlineDatumValue(mConStr0([lockUntilMs, ownerVkh, beneficiaryVkh]))`.
-- For the withdraw (unlock) transaction: `spendingPlutusScriptV3()`, `txIn`, `txInScript`, `txInRedeemerValue("")`, `txInInlineDatumPresent`, `txInCollateral`, `requiredSignerHash`. When the beneficiary withdraws past the deadline, also call `invalidBefore(lockShortSlot + 1)`.
-
-Mesh quirk noted in the upstream code: do not pass an `evaluator` to `MeshTxBuilder` when running against Yaci DevKit. The default Blockfrost evaluator mis-parses Yaci's Ogmios response; Mesh's internal CPU estimator works.
+On Yaci DevKit, use the [scaffold’s custom network](layout-aiken-mesh.md#network-config-patterns).
+The builder selects collateral and evaluates Plutus locally with Scalus at
+`build()`. Inspect `details.failures` if it reports `EVALUATION_FAILED`.
 
 ### Evolution SDK
 
@@ -426,9 +428,9 @@ The frontend is the same shape regardless of which backend stack you picked. It 
 
 Three components:
 
-1. **Wallet connect button.** Hand off to `connect-wallet` skill for the CIP-30 details. Mesh's `<CardanoWallet />` component is the fastest path; Evolution exposes `selectWallet.fromAPI(walletApi)`.
+1. **Wallet connect button.** Hand off to `connect-wallet` skill for the CIP-30 details. Mesh connects with `BrowserWallet.enable(walletId)`; Evolution exposes `selectWallet.fromAPI(walletApi)`.
 2. **Lock funds form.** Fields: beneficiary address (bech32), unlock deadline (datetime-local input → POSIX ms), ADA amount. On submit, build the lock tx client-side using the same patterns as the off-chain code above, sign through the wallet, submit through the route handler.
-3. **Unlock funds button.** Visible only to the beneficiary (compare `wallet.getUsedAddresses()` against the datum's `beneficiary` field). Disabled until the deadline passes. On click, build the unlock tx with `invalidBefore` set strictly after the deadline.
+3. **Unlock funds button.** Visible only to the beneficiary (compare the payment key hash of the signing address with the datum's `beneficiary` field). Disabled until the deadline passes. On click, build the unlock tx with `invalidBefore` set strictly after the deadline.
 
 Project layout: the frontend is a sibling Next.js App Router app. For TypeScript backends (Mesh/Evolution) it lives in the same monorepo and can share types via a small shared package. For Python/Java backends the frontend is its own Next.js app and reads the same `plutus.json` (committed under `onchain/`) for the validator hex.
 
@@ -440,7 +442,7 @@ acme-dapp/
 └── frontend/                    # Next.js App Router
     ├── package.json
     ├── app/
-    │   ├── layout.tsx           # MeshProvider wrapper
+    │   ├── layout.tsx           # App Router root layout
     │   ├── page.tsx             # WalletButton + lock form + unlock list
     │   ├── api/blockfrost/[...path]/route.ts  # proxies Blockfrost; holds the project ID
     │   └── lib/

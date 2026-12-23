@@ -1,6 +1,6 @@
 # Layout: Aiken + Mesh SDK (Stack 2)
 
-Stack 2 targets a TypeScript team that wants the broadest tutorial coverage and a batteries-included off-chain toolchain. Aiken on-chain emits a CIP-57 `plutus.json` blueprint; Mesh SDK off-chain consumes it. Mesh ships React components for wallet connect and relies on a WASM core for serialization.
+Stack 2 targets a TypeScript team that wants the broadest tutorial coverage and a batteries-included off-chain toolchain. Aiken on-chain emits a CIP-57 `plutus.json` blueprint; Mesh SDK off-chain consumes it. The frontend connects through Mesh’s CIP-30 BrowserWallet.
 
 ## Directory tree -- monorepo (default for teams or full-stack)
 
@@ -38,7 +38,7 @@ acme-dapp/
 │   ├── tsconfig.json
 │   ├── next.config.mjs
 │   ├── app/
-│   │   ├── layout.tsx                      # MeshProvider wrapper
+│   │   ├── layout.tsx                      # App Router root layout
 │   │   ├── page.tsx
 │   │   └── lib/
 │   │       ├── blueprint.ts                # imports ../../../onchain/plutus.json
@@ -195,23 +195,31 @@ export function getValidator(title: string) {
 // requires explicit opt-in via the env var.
 
 import "dotenv/config";
-import { BlockfrostProvider } from "@meshsdk/core";
+import { BlockfrostProvider, customNetwork, networkConfig, YaciProvider } from "@meshsdk/core";
 
-export function getProvider() {
+export async function getProvider() {
   const network = process.env.CARDANO_NETWORK ?? "devnet";
 
   if (network === "devnet") {
-    // Yaci Store exposes a Blockfrost-compatible API under /api/v1. Passing a
-    // URL instead of a project ID points the provider at it.
     const url = process.env.YACI_STORE_URL ?? "http://localhost:8080";
-    return new BlockfrostProvider(url + "/api/v1");
+    const admin = process.env.YACI_ADMIN_URL ?? "http://localhost:10000";
+    const response = await fetch(admin + "/local-cluster/api/admin/devnet/genesis/shelley");
+    if (!response.ok) throw new Error(`Yaci genesis lookup failed: HTTP ${response.status}`);
+    const { systemStart, slotLength, epochLength, networkMagic } = await response.json();
+    return {
+      provider: new YaciProvider(url + "/api/v1", admin),
+      network: customNetwork({ systemStart, slotLengthMs: slotLength * 1000, epochLength, magic: networkMagic }),
+    };
   }
 
+  if (network !== "preview" && network !== "preprod" && network !== "mainnet") {
+    throw new Error(`Unsupported CARDANO_NETWORK: ${network}`);
+  }
   const projectId = process.env.BLOCKFROST_PROJECT_ID;
   if (!projectId) {
     throw new Error("BLOCKFROST_PROJECT_ID required when CARDANO_NETWORK is not devnet");
   }
-  return new BlockfrostProvider(projectId);
+  return { provider: new BlockfrostProvider(projectId), network: networkConfig(network) };
 }
 ```
 
@@ -225,7 +233,8 @@ export function getProvider() {
 
 import "dotenv/config";
 import {
-  MeshTxBuilder,
+  TxBuilder,
+  output,
   MeshWallet,
   applyParamsToScript,
   mConStr0,
@@ -235,17 +244,16 @@ import {
 import { getProvider } from "../provider.js";
 import { getValidator } from "../blueprint.js";
 
-const NETWORK_ID = 0;                    // 0 = testnet/devnet, 1 = mainnet
-
 async function main() {
-  const provider = getProvider();
+  const { provider, network } = await getProvider();
   const wallet = new MeshWallet({
-    networkId: NETWORK_ID,
+    networkId: network.networkId,
     fetcher: provider,
     submitter: provider,
     key: { type: "mnemonic", words: process.env.DEV_WALLET_MNEMONIC!.split(" ") },
   });
 
+  await wallet.init();
   const hello = getValidator("hello.hello.spend");      // title in plutus.json
   // Pass compiledCode through applyParamsToScript even with no parameters: it
   // returns the encoding Mesh hashes. Raw compiledCode hashes differently from
@@ -254,25 +262,25 @@ async function main() {
   const scriptAddr = serializePlutusScript(
     { code: script, version: "V3" },
     undefined,
-    NETWORK_ID,
+    network.networkId,
   ).address;
 
   const senderAddr = await wallet.getChangeAddress();
   const ownerHash = resolvePaymentKeyHash(senderAddr);
 
-  const utxos = await wallet.getUtxos();
+  const builder = new TxBuilder({ network, provider });
+  const built = await builder.build(
+    output({
+      address: scriptAddr,
+      value: { lovelace: 5_000_000n },
+      datum: { type: "inline", data: mConStr0([ownerHash]) },
+    }),
+    { payer: wallet },
+  );
 
-  const txBuilder = new MeshTxBuilder({ fetcher: provider, submitter: provider });
-  const unsignedTx = await txBuilder
-    .txOut(scriptAddr, [{ unit: "lovelace", quantity: "5000000" }])
-    .txOutInlineDatumValue(mConStr0([ownerHash]))    // HelloDatum { owner }: constructor 0, one field
-    .changeAddress(senderAddr)
-    .selectUtxosFrom(utxos)
-    .complete();
-
-  const signedTx = await wallet.signTx(unsignedTx);
-  const txHash = await wallet.submitTx(signedTx);
-  console.log("Locked. Tx hash:", txHash);
+  await built.sign();
+  await built.submit();
+  console.log("Locked. Tx hash:", built.txHash);
 }
 
 main().catch((err) => {
@@ -281,21 +289,66 @@ main().catch((err) => {
 });
 ```
 
-A matching `redeem.ts` queries the script address for UTxOs and spends the locked one back to the wallet, providing the datum and an empty redeemer. The body follows the standard Mesh spend pattern; the developer fills it in by handing off to `build-transaction`.
+In `redeem.ts`, find the locked UTxO by transaction hash and output index at
+`scriptAddr`. Follow the script-spend example in
+[`build-transaction`](../../build-transaction/references/sdk-comparison.md#spend-an-owner-locked-plutus-output).
+Pass the UTxO, the V3 script (`{ code: script, version: "V3" }`) and an empty
+constructor redeemer to `spend.plutus`. Add `guard.pubKey({ address: senderAddr })`
+so the owner's payment key hash appears in `tx.extra_signatories`. The builder
+reads the inline datum and selects collateral from the payer.
+
+### Off-chain tests with Mesh
+
+Use the exact `@meshsdk/tx-emulator` dev dependency in the [Mesh package
+template](config-templates.md). In `offchain/test/hello.test.ts`, use
+`node:test` and create a fresh ledger per test. Supply two distinct test-only
+mnemonics as word arrays. Omit the fetcher and submitter from both wallets so
+the builder reads UTxOs from the emulator and submits to that same ledger.
+
+```typescript
+import { MeshWallet, TxBuilder } from "@meshsdk/core";
+import { TxEmulator } from "@meshsdk/tx-emulator";
+
+async function setup(ownerWords: string[], otherWords: string[]) {
+  const emulator = await TxEmulator.create({ validator: "scalus", network: "preview" });
+  const builder = new TxBuilder({ network: "preview", provider: emulator });
+  async function fundedWallet(words: string[]) {
+    const wallet = new MeshWallet({ networkId: 0, key: { type: "mnemonic", words } });
+    await wallet.init();
+    emulator.fund(await wallet.getChangeAddress(), { lovelace: 100_000_000n });
+    return wallet;
+  }
+  return { emulator, builder, owner: await fundedWallet(ownerWords), other: await fundedWallet(otherWords) };
+}
+```
+
+1. Build the lock directly in the test using the `output` above, network ID
+   `0` and `{ payer: owner }`. Importing `lock.ts` runs its live `main()`.
+   Call `await built.sign()` then `await built.submit()`. Read the locked UTxO
+   from `emulator.utxos({ address: scriptAddr })` and check that its inline
+   datum contains the owner's payment key hash.
+2. Build the spend described above with the owner as payer and required signer.
+   Sign, submit and verify that the locked output is gone.
+3. On a fresh lock, keep the original datum and use `other` as both payer and
+   required signer. With `assert` from `node:assert/strict`, check
+   `await assert.rejects(builder.build(parts, { payer: other }), { code: "EVALUATION_FAILED" })`.
+   The validator rejects the spend during the build, before signing or submission.
+
+Run `npm test` in `offchain/` after building the blueprint. Use `aiken check`
+for validator unit tests and Yaci DevKit for provider and node integration.
 
 ## Network config patterns
 
-Three places to flip when switching networks:
-
-1. `CARDANO_NETWORK` in `.env` (devnet | preview | preprod | mainnet). Default to a testnet; never mainnet.
-2. The provider factory in `provider.ts` (already shown above) switches the Blockfrost URL based on the env var. On devnet the URL points at Yaci Store; on preview/preprod/mainnet, at the matching Blockfrost endpoint.
-3. `MeshWallet.networkId`: 0 for any testnet (devnet, preview, preprod); 1 for mainnet.
+Set `CARDANO_NETWORK` in `.env` (devnet | preview | preprod | mainnet). The
+provider factory supplies the matching Mesh network to the builder and wallet.
+For devnet, it reads Shelley genesis from `YACI_ADMIN_URL`.
 
 Each non-devnet network needs its own Blockfrost project ID from https://blockfrost.io (each has a distinct prefix: `preview...`, `preprod...`, `mainnet...`). Faucets for preview and preprod live at https://docs.cardano.org/cardano-testnets/tools/faucet — pick the matching selector on the page. On Yaci DevKit, fund an address with `topup <address> <ada>` at the yaci-cli prompt.
 
 ## Frontend (optional, default ON in the scaffold)
 
-When the developer opts in, scaffold a Next.js App Router app under `frontend/` (same monorepo as off-chain). Mesh's `<CardanoWallet />` React component handles wallet discovery and connection out of the box; tx building uses the same `MeshTxBuilder` pattern as the backend code.
+Use the same Mesh core release in the Next.js App Router frontend and
+`offchain/`. Connect through `BrowserWallet` in a client component.
 
 `frontend/package.json` essentials:
 
@@ -310,8 +363,7 @@ When the developer opts in, scaffold a Next.js App Router app under `frontend/` 
     "start": "next start"
   },
   "dependencies": {
-    "@meshsdk/core": "1.9.1",                   // PIN: exact, same version as the off-chain code
-    "@meshsdk/react": "1.9.0-beta.98",          // PIN: the 1.9 line; `latest` is a 2.0 beta
+    "@meshsdk/core": "2.0.0",                  // PIN: match offchain/package.json
     "next": "15.5.26",                          // PIN: exact
     "react": "^19.3.0",                         // Next 15 requires React 19 (its upgrade guide)
     "react-dom": "^19.3.0"
@@ -328,41 +380,16 @@ When the developer opts in, scaffold a Next.js App Router app under `frontend/` 
 `frontend/app/layout.tsx`:
 
 ```tsx
-"use client";
-import { MeshProvider } from "@meshsdk/react";
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  return (
-    <html lang="en">
-      <body>
-        <MeshProvider>{children}</MeshProvider>
-      </body>
-    </html>
-  );
+  return <html lang="en"><body>{children}</body></html>;
 }
 ```
 
-`frontend/app/page.tsx`:
+For `frontend/app/page.tsx`, use the complete client component in
+[connect-wallet Step 4](../../connect-wallet/SKILL.md#react-and-nextjs-with-mesh-sdk).
+Pass the selected `BrowserWallet` as the payer when building a transaction.
 
-```tsx
-"use client";
-import dynamic from "next/dynamic";
-
-const CardanoWallet = dynamic(
-  () => import("@meshsdk/react").then((m) => m.CardanoWallet),
-  { ssr: false }
-);
-
-export default function Page() {
-  return (
-    <main>
-      <h1>Hello, Mesh + CIP-30</h1>
-      <CardanoWallet />
-    </main>
-  );
-}
-```
-
-CIP-30 details (beyond `<CardanoWallet />`): hand off to `connect-wallet`. Keep `BLOCKFROST_PROJECT_ID` out of `NEXT_PUBLIC_*` env. Front Blockfrost calls behind a Next.js route handler so the project ID stays server-side. Wallet calls remain client-side because the wallet has no server.
+Keep `BLOCKFROST_PROJECT_ID` out of `NEXT_PUBLIC_*` env. Front Blockfrost calls behind a Next.js route handler so the project ID stays server-side. Wallet calls remain client-side because the wallet has no server.
 
 ## Next steps
 

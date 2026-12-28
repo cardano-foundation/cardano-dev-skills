@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"math"
 	"math/big"
+	"net"
 	"net/http"
 	"slices"
 	"strconv"
@@ -82,7 +83,6 @@ import (
 	oblockfetch "github.com/blinklabs-io/gouroboros/protocol/blockfetch"
 	ochainsync "github.com/blinklabs-io/gouroboros/protocol/chainsync"
 	ocommon "github.com/blinklabs-io/gouroboros/protocol/common"
-	okeepalive "github.com/blinklabs-io/gouroboros/protocol/keepalive"
 	olocalstatequery "github.com/blinklabs-io/gouroboros/protocol/localstatequery"
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -247,6 +247,11 @@ type Node struct {
 	shutdownErr     error
 	startedAt       time.Time
 	remoteLifecycle remoteLifecycle
+	// serviceStops stops the running NodeServices (see node_services.go);
+	// serviceStopsMu guards it, since a stop abandoned at a deadline goes on
+	// shrinking it while the node shuts down.
+	serviceStopsMu sync.Mutex
+	serviceStops   []func()
 	// startupLifecycleMu keeps the startup rollback and normal shutdown from
 	// operating on the same partially initialized component concurrently. Run
 	// holds it until startup has either completed or unwound its LIFO cleanup;
@@ -289,7 +294,16 @@ type Node struct {
 	// tick only needs to know whether a REBUILD is in flight -- not
 	// whether an unrelated, non-rebuilding Snapshot happens to be
 	// running, which this mutex would otherwise make indistinguishable.
-	liveLifecycleMu sync.Mutex
+	// Code that only uses these components holds it for reading, through
+	// TryRLock. Refusal then always means a lifecycle operation. With an
+	// exclusive lock two users refuse each other, and each reads that as an
+	// operation in progress and drops its work.
+	liveLifecycleMu sync.RWMutex
+	// activeConnectionMu serializes the chain-switch and selected-to-none
+	// handlers. Each rechecks the chain selector before it changes the active
+	// connection, so a switch that lands between the recheck and the clear of
+	// the other handler would be erased.
+	activeConnectionMu sync.Mutex
 	// ingestHold carries the network ingest hold across chainsync state
 	// rebuilds. Created by networkIngestHold.
 	ingestHoldOnce sync.Once
@@ -523,6 +537,19 @@ func New(cfg Config) (*Node, error) {
 		metricsRegistration.Rollback()
 		return nil, fmt.Errorf("register metrics: %w", err)
 	}
+	// External plugins' metrics survive a live rebuild: the plugin processes
+	// are not restarted by it, so their collectors register against the
+	// pre-wrap registry. This precedes the EventBus because a failure here
+	// must not leave a started bus behind with no Node to stop it.
+	rollbackPluginMetrics := func() {}
+	if n.config.promRegistry != nil {
+		rollback, err := pluginHost.SetMetrics(n.config.promRegistry)
+		if err != nil {
+			metricsRegistration.Rollback()
+			return nil, err
+		}
+		rollbackPluginMetrics = rollback
+	}
 	// NewEventBus starts background async-worker goroutines, so create the bus
 	// only after configuration validates. If it were created earlier, a
 	// validation failure would return a nil Node while leaving those goroutines
@@ -532,6 +559,7 @@ func New(cfg Config) (*Node, error) {
 		n.config.logger,
 	)
 	if err != nil {
+		rollbackPluginMetrics()
 		metricsRegistration.Rollback()
 		// TryNewEventBus names the failed registration in its error.
 		return nil, err
@@ -719,10 +747,11 @@ func defaultAPIPort(capability plugin.Capability) uint {
 // empty-Host default ("0.0.0.0") expose them on every interface; with none of
 // these mounted, "" is returned unchanged so bark's own existing default
 // behavior (all interfaces) is preserved for deployments only using it for the
-// read-only Archive service. Bark serves every RPC and event to anonymous
-// callers, so the bind address is the only exposure control: a caller that can
-// reach the listener can invoke the lifecycle RPCs or subscribe to events,
-// which is why these default to loopback.
+// read-only Archive service. Bark serves these to anonymous callers unless the
+// operator pins client certificates for the database or lifecycle service, and
+// the EventService is always anonymous, so the bind address is the default
+// exposure control and loopback is the default whenever any of them is
+// mounted.
 func effectiveBarkHost(configuredHost string, lifecycleEnabled bool) string {
 	if configuredHost != "" {
 		return configuredHost
@@ -733,18 +762,13 @@ func effectiveBarkHost(configuredHost string, lifecycleEnabled bool) string {
 	return ""
 }
 
-// defaultMaxTxSubmissionsPerSecond is the per-peer transaction offer rate the
-// node enforces on inbound TxSubmission.
-const defaultMaxTxSubmissionsPerSecond = 100
-
 // newOuroborosConfig builds the ouroboros configuration from the node's
 // dependencies and settings. Run stores the result in n.ouroborosConfig, and
 // the live restore path rebuilds from that copy, so the settings cannot differ
 // between the two.
 func (n *Node) newOuroborosConfig(
-	enableLeiosNetworking bool,
+	leiosUnconditional bool,
 	leiosTxFetchTailBudget time.Duration,
-	keepAliveTimeout time.Duration,
 ) ouroborosPkg.OuroborosConfig {
 	return ouroborosPkg.OuroborosConfig{
 		TracingContext:                 n.ctx,
@@ -768,9 +792,9 @@ func (n *Node) newOuroborosConfig(
 		IntersectPoints:                n.config.intersectPoints,
 		PromRegistry:                   n.retainedComponentPromRegistry(),
 		ChainsyncBlockTimeout:          n.config.chainsyncStallTimeout,
-		EnableLeios:                    enableLeiosNetworking,
+		EnableLeios:                    true,
+		LeiosFollowsChain:              !leiosUnconditional,
 		LeiosPersistenceRetentionSlots: n.config.leiosPersistenceRetentionSlots,
-		LeiosMinOfferLead:              n.config.cardanoNodeConfig.LeiosMinOfferLeadSlots(),
 		// Bounds how long a LocalStateQuery session holds one ledger snapshot.
 		LocalStateQueryViewMaxLifetime: n.config.LocalStateQueryViewMaxLifetimeDuration(),
 		// Current prototype votes sign their announcing ranking-block hash and
@@ -786,7 +810,7 @@ func (n *Node) newOuroborosConfig(
 		// connection, so the fetch is gated on the txs offer, not the block
 		// offer. Best-effort: a fetch failure never tears down the shared
 		// connection.
-		EnableLeiosTxFetch:                   enableLeiosNetworking,
+		EnableLeiosTxFetch:                   true,
 		LeiosTxFetchTailBudget:               leiosTxFetchTailBudget,
 		ChainsyncIngressEligible:             n.isChainsyncIngressEligible,
 		ChainsyncHasBestPeer:                 n.chainsyncHasBestPeer,
@@ -809,16 +833,10 @@ func (n *Node) newOuroborosConfig(
 		ChainsyncObserveRollForward:          n.chainsyncObserveRollForward,
 		ChainsyncSyncTarget:                  n.chainsyncSyncTarget,
 		ChainsyncObservePeerRollback:         n.chainsyncObservePeerRollback,
-		// On the Musashi prototype network every mini-protocol shares one muxer
-		// to a single relay; block/EB traffic can delay the relay's keep-alive
-		// pong past the tight 10s gouroboros default, making dingo drop the
-		// only relay and pay a reconnect + fork rollback. Wait up to the
-		// keep-alive server timeout there so a slow-but-alive relay is not
-		// dropped. Unset on other networks (fast dead-peer eviction retained).
-		KeepAliveTimeout: keepAliveTimeout,
-		// Production bound on peer TxSubmission work. The ouroboros package
-		// leaves the limiter off at zero, so the node must set it.
-		MaxTxSubmissionsPerSecond: defaultMaxTxSubmissionsPerSecond,
+		// Per-peer bound on inbound TxSubmission offers. The ouroboros
+		// package leaves the limiter off at zero, so the Config default must
+		// stay non-zero; zero reaches here only when an operator sets it.
+		MaxTxSubmissionsPerSecond: n.config.txSubmissionMaxPerSecond,
 	}
 }
 
@@ -929,12 +947,22 @@ func (n *Node) ouroboros() *ouroborosPkg.Ouroboros {
 var (
 	_ mempool.TxValidationSessionProvider = (*ledger.LedgerState)(nil)
 	_ mempool.TxSizeLimitProvider         = (*ledger.LedgerState)(nil)
+	_ mempool.TxExUnitsLimitChecker       = (*ledger.LedgerState)(nil)
 )
+
+// Without the mempool session, revalidation would fall back to the forging
+// session and judge validity intervals at the wall-clock slot instead of the
+// slot after the applied tip.
+var _ mempool.MempoolTxValidationSessionProvider = (*ledger.LedgerState)(nil)
 
 // The mempool resolves confirmed input addresses for its address index
 // through the same validator's session, again by interface assertion; losing
 // the method would leave those inputs out of the index with no error.
 var _ mempool.ResolvingTxValidationSessionProvider = (*ledger.LedgerState)(nil)
+
+// Revalidation finds that session by interface assertion; without it,
+// revalidation would fall back to the admission session and its rules.
+var _ mempool.ResolvingTxRevalidationSessionProvider = (*ledger.LedgerState)(nil)
 
 // The mempool evicts a Leios certifying ranking block's certified closure as
 // confirmed (and restores it on rollback) through the same validator, again
@@ -947,6 +975,11 @@ var _ mempool.CertifiedClosureProvider = (*ledger.LedgerState)(nil)
 // tip from the same validator by interface assertion; losing the method would
 // let revalidation drop their descendants while the ledger lags the chain.
 var _ mempool.AppliedTipProvider = (*ledger.LedgerState)(nil)
+
+// An empty pool reports the tip the ledger shows readers, which during a fork
+// switch stays at the old tip; losing the method would let the snapshot report
+// the fork's ancestor.
+var _ mempool.VisibleTipProvider = (*ledger.LedgerState)(nil)
 
 // A chain-update revalidation that overlaps the ledger applying the block is
 // retried when the ledger settles, through the same validator by interface
@@ -1235,24 +1268,15 @@ func (n *Node) Run(ctx context.Context) (runErr error) {
 	n.chainsyncIngressEligibilityCache = make(
 		map[ouroboros.ConnectionId]bool,
 	)
-	// The Dijkstra ledger era and the Leios node-to-node mini-protocols are
-	// both enabled on the Leios testnet (and via explicit opt-in). The Leios
-	// protocols dingo offers beyond what the prototype relays serve — the
-	// standalone leios-votes protocol and leios-fetch BlockTxsRequest — are
-	// gated off for the prototype network below, since initiating them resets
-	// the connection. See Config.leiosRuntimeEnabled /
-	// experimentalLeiosNetworkingEnabled.
-	enableLeiosRuntime := n.config.leiosRuntimeEnabled()
-	enableLeiosNetworking := n.config.experimentalLeiosNetworkingEnabled()
+	leiosUnconditional := n.config.leiosNetworkingUnconditional()
 	// Initialize Ouroboros
 	// The endorser-block tx fetch keeps re-requesting an EB's still-diffusing
 	// tail for up to the Leios diffusion window before giving up (the relay
 	// diffuses an EB's transactions over several seconds, so the last partial
 	// window lags). Derived from the pipeline timing (DiffuseWindowSlots) and
-	// the Shelley slot length; zero disables the retry (e.g. networking off or
-	// unknown slot length).
+	// the Shelley slot length; zero disables the retry (unknown slot length).
 	var leiosTxFetchTailBudget time.Duration
-	if enableLeiosNetworking && n.config.cardanoNodeConfig != nil {
+	if n.config.cardanoNodeConfig != nil {
 		if sg := n.config.cardanoNodeConfig.ShelleyGenesis(); sg != nil {
 			if secs, _ := sg.SlotLength.Float64(); secs > 0 {
 				leiosTxFetchTailBudget = time.Duration(
@@ -1261,13 +1285,6 @@ func (n *Node) Run(ctx context.Context) (runErr error) {
 				)
 			}
 		}
-	}
-	// On Musashi wait up to the same keep-alive server timeout bound that the
-	// ouroboros layer enforces; elsewhere leave it 0 so gouroboros keeps its
-	// default.
-	var keepAliveTimeout time.Duration
-	if n.config.isMusashiNetwork() {
-		keepAliveTimeout = okeepalive.ServerTimeout
 	}
 	// n.ouroboros is constructed further down, once every dependency it
 	// requires exists. Nothing between here and there dereferences it: the
@@ -1569,33 +1586,24 @@ func (n *Node) Run(ctx context.Context) (runErr error) {
 		)
 	}
 	started = append(started, func() { _ = n.dbLifecycleMgr.Stop() })
-	// Initialize Leios vote manager (experimental)
-	if enableLeiosRuntime {
-		//nolint:contextcheck // n.ctx is the node's lifecycle context
-		if err := n.initLeiosVoteManager(n.ctx); err != nil {
-			return fmt.Errorf(
-				"failed to initialize leios vote manager: %w",
-				err,
-			)
-		}
-		started = append(started, func() { _ = n.leiosVoteManager.Stop() })
-		// Initialize the Leios pipeline manager after the vote manager so
-		// it stops first (LIFO cleanup): it consumes the vote manager's
-		// EbQuorumEvent.
-		//nolint:contextcheck // n.ctx is the node's lifecycle context
-		if err := n.initLeiosPipelineManager(n.ctx); err != nil {
-			return fmt.Errorf(
-				"failed to initialize leios pipeline manager: %w",
-				err,
-			)
-		}
-		started = append(started, func() { _ = n.leiosPipelineManager.Stop() })
-	} else if n.config.leiosVoteSigningKeyFile != "" {
-		n.config.logger.Warn(
-			"leios vote signing key configured without leios mode; voting disabled",
-			"component", "node",
+	// The Leios managers verify certificates and track endorser blocks once
+	// the chain reaches Dijkstra, which any network may do while running.
+	//nolint:contextcheck // n.ctx is the node's lifecycle context
+	if err := n.initLeiosVoteManager(n.ctx); err != nil {
+		return fmt.Errorf("failed to initialize leios vote manager: %w", err)
+	}
+	started = append(started, func() { _ = n.leiosVoteManager.Stop() })
+	// Initialize the Leios pipeline manager after the vote manager so it
+	// stops first (LIFO cleanup): it consumes the vote manager's
+	// EbQuorumEvent.
+	//nolint:contextcheck // n.ctx is the node's lifecycle context
+	if err := n.initLeiosPipelineManager(n.ctx); err != nil {
+		return fmt.Errorf(
+			"failed to initialize leios pipeline manager: %w",
+			err,
 		)
 	}
+	started = append(started, func() { _ = n.leiosPipelineManager.Stop() })
 	// Resolve mempool only after ledger dependencies are available.
 	mempoolSelection := n.config.pluginSelections[plugin.CapabilityMempool]
 	n.mempool, err = plugin.Resolve[mempool.Service](
@@ -1709,20 +1717,18 @@ func (n *Node) Run(ctx context.Context) (runErr error) {
 	// The adaptive endorsement controller reads the chain selector's Genesis
 	// state, so it starts once the selector exists. It stops before the vote
 	// manager it queries.
-	if enableLeiosRuntime {
-		//nolint:contextcheck // n.ctx is the node's lifecycle context
-		if err := n.initLeiosAdaptiveEndorsements(n.ctx); err != nil {
-			return fmt.Errorf(
-				"failed to initialize leios adaptive endorsements: %w",
-				err,
-			)
-		}
-		started = append(started, func() {
-			if n.leiosAdaptiveEb != nil {
-				_ = n.leiosAdaptiveEb.Stop()
-			}
-		})
+	//nolint:contextcheck // n.ctx is the node's lifecycle context
+	if err := n.initLeiosAdaptiveEndorsements(n.ctx); err != nil {
+		return fmt.Errorf(
+			"failed to initialize leios adaptive endorsements: %w",
+			err,
+		)
 	}
+	started = append(started, func() {
+		if n.leiosAdaptiveEb != nil {
+			_ = n.leiosAdaptiveEb.Stop()
+		}
+	})
 	// Configure connection manager. The listener configs and outbound
 	// connection options come from ouroboros, which does not exist yet
 	// because it needs this ConnectionManager — so they are supplied as
@@ -1755,9 +1761,8 @@ func (n *Node) Run(ctx context.Context) (runErr error) {
 		return err
 	}
 	n.ouroborosConfig = n.newOuroborosConfig(
-		enableLeiosNetworking,
+		leiosUnconditional,
 		leiosTxFetchTailBudget,
-		keepAliveTimeout,
 	)
 	ouro, err := ouroborosPkg.NewOuroboros(n.ouroborosConfig)
 	if err != nil {
@@ -1939,6 +1944,7 @@ func (n *Node) Run(ctx context.Context) (runErr error) {
 			ArchiveMaxConcurrentFetches:              n.config.barkArchiveMaxConcurrentFetches,
 			ArchiveLookupsPerSecond:                  n.config.barkArchiveLookupsPerSecond,
 			ArchiveCallerLookupsPerSecond:            n.config.barkArchiveCallerLookupsPerSecond,
+			MaxRequestBytes:                          n.config.BarkMaxRequestBytes(),
 		}
 		if remoteLifecycleEnabled {
 			barkConfig.Node = n
@@ -2263,6 +2269,12 @@ func (n *Node) Run(ctx context.Context) (runErr error) {
 		}
 	}
 
+	var servicesErr error
+	started, servicesErr = n.startNodeServices(n.ctx, started)
+	if servicesErr != nil {
+		return servicesErr
+	}
+
 	// The IndexerDB's planner maintenance starts only after every API
 	// listener is serving. Its startup pass runs first on the manager's
 	// worker, serialized with later epoch refreshes, without
@@ -2304,10 +2316,15 @@ func (n *Node) Run(ctx context.Context) (runErr error) {
 // barkLifecycleService builds the DatabaseService Bark mounts. Its operations
 // delegate to n, but manifest verification reads the trust key from the
 // configuration it is given, so it must carry n's lifecycle configuration for
-// VerifySnapshot to check the same key Node.Snapshot signs with.
+// VerifySnapshot to check the same key Node.Snapshot signs with, and n's live
+// UTxO set sizes for the restore that verification runs.
 func (n *Node) barkLifecycleService() *dblifecycle.Service {
 	svc := dblifecycle.NewService(
-		&internalconfig.Config{DatabaseLifecycle: n.config.databaseLifecycle},
+		&internalconfig.Config{
+			DatabaseLifecycle:        n.config.databaseLifecycle,
+			LedgerUtxoBlockCacheSize: n.config.LedgerUtxoBlockCacheSize(),
+			LedgerUtxoMemTableSize:   n.config.LedgerUtxoMemTableSize(),
+		},
 		n.destinationRegistry,
 		n.config.logger,
 	)
@@ -2434,6 +2451,33 @@ func ntcCloseLogLevel(err error) slog.Level {
 	return slog.LevelWarn
 }
 
+// handleConnManagerTeardown releases every ConnectionId-keyed record of a
+// departed node-to-node connection. The connection manager runs it before it
+// registers another connection with the same ConnectionId, which a reconnect
+// between two nodes that dial from their listening ports does, so the state
+// removed here cannot belong to that replacement. It must stay synchronous:
+// handing any part to an event subscriber would let the replacement register
+// and start feeding that subscriber before the removal lands.
+func (n *Node) handleConnManagerTeardown(e connmanager.ConnectionClosedEvent) {
+	if o := n.ouroboros(); o != nil {
+		o.HandleConnClosedEvent(
+			event.NewEvent(connmanager.ConnectionClosedEventType, e),
+		)
+	}
+	if n.chainSelector != nil {
+		n.chainSelector.RemovePeer(e.ConnectionId)
+	}
+	n.deleteChainsyncIngressEligibility(e.ConnectionId)
+	// wallClockLedger is nil while a live rebuild replaces the ledger, which
+	// starts without any connection state.
+	if ls := n.wallClockLedger.Load(); ls != nil {
+		ls.HandleConnectionClosed(ledger.ConnectionClosedEvent{
+			ConnectionId: e.ConnectionId,
+			Error:        e.Error,
+		})
+	}
+}
+
 func (n *Node) handleConnManagerClosedOwner(
 	conn *ouroboros.Connection,
 	isNtC bool,
@@ -2558,17 +2602,21 @@ func (n *Node) subscribeLedgerConnectionRecycleTranslation() {
 			if !ok {
 				return
 			}
+			recycle := event.NewEvent(
+				connmanager.ConnectionRecycleRequestedEventType,
+				connmanager.ConnectionRecycleRequestedEvent{
+					ConnectionId: e.ConnectionId,
+					Reason:       e.Reason,
+					// ConnKey is intentionally omitted:
+					// HandleConnectionRecycleRequestedEvent never reads it.
+				},
+			)
+			// The request dates from the ledger's event, not this hop: the
+			// connection may have been replaced in between.
+			recycle.Sequence = evt.Sequence
 			n.eventBus.Publish(
 				connmanager.ConnectionRecycleRequestedEventType,
-				event.NewEvent(
-					connmanager.ConnectionRecycleRequestedEventType,
-					connmanager.ConnectionRecycleRequestedEvent{
-						ConnectionId: e.ConnectionId,
-						Reason:       e.Reason,
-						// ConnKey is intentionally omitted: HandleConnectionRecycleRequestedEvent
-						// closes the connection by ConnectionId alone and never reads ConnKey.
-					},
-				),
+				recycle,
 			)
 		},
 	)
@@ -2593,34 +2641,6 @@ func (n *Node) subscribeConnectionEvents() {
 	// These are closures rather than method values because this runs before
 	// n.ouroboros is constructed; each resolves it when the event fires,
 	// which cannot happen until the listeners below are open.
-	// Connection closure is a one-shot lifecycle transition. Ouroboros must
-	// release the protocols and state attached to that connection.
-	n.subscribeRequiredEvent(
-		connmanager.ConnectionClosedEventType,
-		func(evt event.Event) { n.ouroboros().HandleConnClosedEvent(evt) },
-	)
-	// Translate connmanager connection-closed events to ledger-owned events so
-	// ledger/ does not import connmanager/.
-	// The translated close event drives ledger cleanup and is not replayed.
-	n.subscribeRequiredEvent(
-		connmanager.ConnectionClosedEventType,
-		func(evt event.Event) {
-			e, ok := evt.Data.(connmanager.ConnectionClosedEvent)
-			if !ok {
-				return
-			}
-			n.eventBus.Publish(
-				ledger.ConnectionClosedEventType,
-				event.NewEvent(
-					ledger.ConnectionClosedEventType,
-					ledger.ConnectionClosedEvent{
-						ConnectionId: e.ConnectionId,
-						Error:        e.Error,
-					},
-				),
-			)
-		},
-	)
 	// Inbound connections are delivered once; dropping the event leaves the
 	// accepted connection unhandled for its lifetime.
 	n.subscribeRequiredEvent(
@@ -2801,6 +2821,12 @@ func (n *Node) peerCorroborationIdentityByConnId(
 	return n.peerGov.CorroborationIdentityByConnId(connId)
 }
 
+func (n *Node) isLocalRootAddr(addr net.Addr) bool {
+	n.peerGovMu.RLock()
+	defer n.peerGovMu.RUnlock()
+	return n.peerGov != nil && n.peerGov.IsLocalRootAddr(addr)
+}
+
 func (n *Node) isConfiguredRootConnection(
 	connId ouroboros.ConnectionId,
 ) bool {
@@ -2940,20 +2966,6 @@ func (n *Node) subscribeChainSelectorEvents() {
 				return
 			}
 			o.RecordForkBattleParticipants(e.RolledBackBlocks)
-		},
-	)
-	// Subscribe to connection closed events to remove peers from chain selector
-	// Connection removal updates selector eligibility and ingress bookkeeping;
-	// the close event is not replayed if this subscription detaches.
-	n.subscribeRequiredEvent(
-		connmanager.ConnectionClosedEventType,
-		func(evt event.Event) {
-			e, ok := evt.Data.(connmanager.ConnectionClosedEvent)
-			if !ok {
-				return
-			}
-			n.chainSelector.RemovePeer(e.ConnectionId)
-			n.deleteChainsyncIngressEligibility(e.ConnectionId)
 		},
 	)
 	// Forward peer-governance eligibility and priority updates to the chain

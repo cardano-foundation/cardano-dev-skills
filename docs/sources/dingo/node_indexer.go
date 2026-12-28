@@ -342,10 +342,7 @@ func (n *Node) meshChain() mesh.MeshChain {
 // Blocks above the IndexerDB's tip are hidden, since their transactions are
 // not indexed yet.
 func (n *Node) meshDatabase() mesh.MeshDatabase {
-	db := mesh.NewMeshDatabase(n.indexerDB)
-	return mesh.NewBoundedDatabase(db, (&indexerMeshChain{
-		store: n.indexerStore,
-	}).tip)
+	return mesh.NewBoundedDatabase(mesh.NewMeshDatabase(n.indexerDB))
 }
 
 // indexerMeshChain reports the IndexerDB's tip as the Mesh chain tip.
@@ -372,7 +369,8 @@ func (c *indexerMeshChain) Tip() ochainsync.Tip {
 }
 
 // utxorpcQueryDatabase is the store UTxO RPC queries read: the IndexerDB when
-// present, otherwise the ledger's live UTxO set. The ledger's database holds
+// present, with outputs by reference from the ledger's live UTxO set,
+// otherwise the ledger's live UTxO set alone. The ledger's database holds
 // no UTxO, datum or transaction rows to read.
 func (n *Node) utxorpcQueryDatabase() utxorpc.QueryDatabase {
 	if n.indexerDB == nil {
@@ -386,6 +384,10 @@ func (n *Node) utxorpcQueryDatabase() utxorpc.QueryDatabase {
 			return utxorpc.NewLedgerQueryDatabase(n.ledgerState)
 		}
 		backfill := n.storageFeatureBackfill.Load()
+		var datumGeneration func() (uint64, bool)
+		if datumEnabled {
+			datumGeneration = backfill.datumReadGeneration
+		}
 		ready := func(kind utxorpc.ReadinessKind) (bool, error) {
 			if backfill == nil {
 				return false, nil
@@ -395,13 +397,18 @@ func (n *Node) utxorpcQueryDatabase() utxorpc.QueryDatabase {
 		return utxorpc.NewFeatureLedgerQueryDatabase(
 			n.ledgerState,
 			n.datumIndexDB,
-			datumEnabled,
+			datumGeneration,
 			txEnabled,
 			ready,
 		)
 	}
-	return utxorpc.NewIndexerQueryDatabase(
-		n.indexerDB, n.indexerStore, n.apiReadiness(),
+	if n.ledgerState == nil {
+		return utxorpc.NewIndexerQueryDatabase(
+			n.indexerDB, n.indexerStore, n.apiReadiness(),
+		)
+	}
+	return utxorpc.NewAPIQueryDatabase(
+		n.indexerDB, n.indexerStore, n.apiReadiness(), n.ledgerState,
 	)
 }
 

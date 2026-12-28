@@ -26,6 +26,7 @@ import (
 
 	"github.com/blinklabs-io/dingo/chain"
 	nodeconsensus "github.com/blinklabs-io/dingo/consensus"
+	"github.com/blinklabs-io/dingo/consensus/praos"
 	"github.com/blinklabs-io/dingo/database"
 	"github.com/blinklabs-io/dingo/database/models"
 	"github.com/blinklabs-io/dingo/internal/leiosheader"
@@ -574,7 +575,8 @@ func (n *Node) startBlockProducer(
 		)
 	}
 	// Enable Leios vote emission when a vote signing key is
-	// configured (experimental, leios mode only)
+	// configured (experimental). Votes are cast only once the chain announces
+	// endorser blocks.
 	if err := n.enableLeiosVoting(creds); err != nil {
 		return started, fmt.Errorf("failed to enable leios voting: %w", err)
 	}
@@ -682,8 +684,9 @@ func (n *Node) newPoolForger(
 
 	// Create block broadcaster for synchronous local chain adoption.
 	broadcaster := &blockBroadcaster{
-		chain:  n.chainManager.PrimaryChain(),
-		logger: n.config.logger,
+		chain:     n.chainManager.PrimaryChain(),
+		logger:    n.config.logger,
+		consensus: n.selectedConsensusProvider(),
 	}
 
 	// Create the leader election component
@@ -879,11 +882,10 @@ func (n *Node) newPoolForger(
 			}
 			// Before adoption the forged block is not the tip, so its
 			// endorser block is checked on the parent state. A locally
-			// built announcing block carries no transactions, and its
-			// endorser block was selected on the parent state rebased onto
-			// the certified closure (closure transactions and every
-			// transaction spending their inputs excluded), so a selection
-			// valid there is valid on the block's own state.
+			// built announcing block carries no transactions; the forger
+			// passes the certified closure it applies in ctx, and the
+			// ledger applies it first, so the endorser block is judged on
+			// the state a peer validates it against.
 			return classifyLeiosAnnouncementValidationError(
 				o.ValidateLeiosEndorserBlockForHeader(
 					ctx,
@@ -937,14 +939,15 @@ func classifyLeiosAnnouncementValidationError(err error) error {
 }
 
 type mempoolTxView struct {
-	Hash string
-	Cbor []byte
-	Type uint
+	Hash    string
+	Cbor    []byte
+	Type    uint
+	Decoded gledger.Transaction
 }
 
 type mempoolTransactionSource interface {
 	Transactions() []mempool.MempoolTransaction
-	RemoveTxsByHash(hashes []string)
+	RemoveTxsConfirmedAt(slot uint64, hashes []string)
 }
 
 // blockCandidateSource is implemented by mempools that order transactions for
@@ -992,8 +995,11 @@ func (a *ledgerMempoolAdapter) Transactions() []ledger.PendingTransaction {
 	return result
 }
 
-func (a *ledgerMempoolAdapter) RemoveTxsByHash(hashes []string) {
-	a.source.RemoveTxsByHash(hashes)
+func (a *ledgerMempoolAdapter) RemoveTxsConfirmedAt(
+	slot uint64,
+	hashes []string,
+) {
+	a.source.RemoveTxsConfirmedAt(slot, hashes)
 }
 
 // forgingMempoolAdapter adapts mempool.Mempool to forging.MempoolProvider.
@@ -1002,20 +1008,38 @@ type forgingMempoolAdapter struct {
 }
 
 func (a *forgingMempoolAdapter) Transactions() []forging.MempoolTransaction {
-	txs := mempoolTransactions(a.source)
+	var txs []mempoolTxView
+	if candidates, ok := a.source.(interface {
+		BlockCandidatesForForging() ([]mempool.MempoolTransaction, []gledger.Transaction)
+	}); ok {
+		ordered, decoded := candidates.BlockCandidatesForForging()
+		txs = make([]mempoolTxView, len(ordered))
+		for i, tx := range ordered {
+			txs[i] = mempoolTxView{Hash: tx.Hash, Cbor: tx.Cbor, Type: tx.Type}
+			if i < len(decoded) {
+				txs[i].Decoded = decoded[i]
+			}
+		}
+	} else {
+		txs = mempoolTransactions(a.source)
+	}
 	result := make([]forging.MempoolTransaction, len(txs))
 	for i, tx := range txs {
 		result[i] = forging.MempoolTransaction{
-			Hash: tx.Hash,
-			Cbor: tx.Cbor,
-			Type: tx.Type,
+			Hash:    tx.Hash,
+			Cbor:    tx.Cbor,
+			Type:    tx.Type,
+			Decoded: tx.Decoded,
 		}
 	}
 	return result
 }
 
-func (a *forgingMempoolAdapter) RemoveTxsByHash(hashes []string) {
-	a.source.RemoveTxsByHash(hashes)
+func (a *forgingMempoolAdapter) RemoveTxsConfirmedAt(
+	slot uint64,
+	hashes []string,
+) {
+	a.source.RemoveTxsConfirmedAt(slot, hashes)
 }
 
 // The equal-slot alternative path is wired from two existing components
@@ -1034,8 +1058,9 @@ var (
 // local chain admission. Block proposals are requests, not notifications, so
 // they must not wait in the asynchronous EventBus while the chain advances.
 type blockBroadcaster struct {
-	chain  *chain.Chain
-	logger *slog.Logger
+	chain     *chain.Chain
+	logger    *slog.Logger
+	consensus nodeconsensus.Provider
 }
 
 func (b *blockBroadcaster) AddBlock(ctx context.Context,
@@ -1048,7 +1073,18 @@ func (b *blockBroadcaster) AddBlock(ctx context.Context,
 	if b.chain == nil {
 		return errors.New("chain unavailable")
 	}
-	if err := b.chain.AddLocalBlockIfHeaderCurrent(ctx, block); err != nil {
+	if err := b.chain.AddLocalBlockIfHeaderCurrent(
+		ctx,
+		block,
+		b.queuedPeerPreferred,
+	); err != nil {
+		if errors.Is(err, chain.ErrLocalBlockNotPreferred) {
+			return fmt.Errorf(
+				"chain rejected proposed block: %w: %w",
+				forging.ErrForgedBlockLostSelection,
+				err,
+			)
+		}
 		return fmt.Errorf("chain rejected proposed block: %w", err)
 	}
 
@@ -1060,6 +1096,40 @@ func (b *blockBroadcaster) AddBlock(ctx context.Context,
 	)
 
 	return nil
+}
+
+// queuedPeerPreferred reports whether chain selection strictly prefers the
+// in-flight peer block, whose verified header is queued one block past the
+// selected tip, over the locally forged block at the same height. Both select
+// views come from the headers themselves, as in tryResolveFork's comparison,
+// so the decision reads no store and takes no ledger lock (the chain mutex is
+// held). The registered consensus providers (Praos and Tachys) compare in
+// process without I/O. A tie keeps the local block, as the reference node
+// keeps the chain it has already selected.
+func (b *blockBroadcaster) queuedPeerPreferred(
+	peer gledger.BlockHeader,
+	local gledger.Block,
+) bool {
+	provider := b.consensus
+	if provider == nil {
+		provider = nodeconsensus.NewPraosProvider()
+	}
+	peerTip := ochainsync.Tip{
+		Point:       ocommon.NewPoint(peer.SlotNumber(), peer.Hash().Bytes()),
+		BlockNumber: peer.BlockNumber(),
+	}
+	localTip := ochainsync.Tip{
+		Point:       ocommon.NewPoint(local.SlotNumber(), local.Hash().Bytes()),
+		BlockNumber: local.BlockNumber(),
+	}
+	peerView, _ := praos.GetPraosTiebreakerView(peer)
+	localView, _ := praos.GetPraosTiebreakerView(local.Header())
+	return provider.CompareTips(
+		peerTip,
+		localTip,
+		peerView,
+		localView,
+	) == praos.ChainABetter
 }
 
 // stakeDistributionAdapter adapts ledger.LedgerState to leader.StakeDistributionProvider.

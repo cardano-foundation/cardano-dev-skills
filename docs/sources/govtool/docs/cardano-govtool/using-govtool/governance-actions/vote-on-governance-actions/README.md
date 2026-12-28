@@ -8,7 +8,7 @@ To be able to vote, you will need to connect your wallet to GovTool, and registe
 
 
 
-1.  **Dashboard** Click on the "Review and vote" button to see on-chain Governance Actions. _(You can also use "Governance Actions" → "Live Voting" in the sidebar)_
+1.  **Governance Actions** Open "Governance Actions" in the top menu and choose the "Live Voting" tab to see on-chain Governance Actions. _(As a Direct Voter, you can also click "View Governance Actions" on your dashboard.)_
 
 
     <figure><img src="/img/gitbook/hjkhkjhk.webp" alt=""><figcaption></figcaption></figure>
@@ -16,10 +16,10 @@ To be able to vote, you will need to connect your wallet to GovTool, and registe
 
     1. Search box, type any text Governance Action ID
     2. Tabs to show actions that you have not voted on yet ("To vote"), and ones that you have voted on ("Voted on by me")
-    3. Main Categories of Governance Actions
+    3. Action type filter, in a sidebar beside the list
     4. Filters and Sort
     5. GA Summary
-    6. Click "View Details and Vote" to see proposal, and vote
+    6. Click an action's row to see the proposal, and vote
 
     <div align="left"><figure><img src="/img/gitbook/Artboard%20xx.webp" alt=""><figcaption></figcaption></figure></div>
 3.  **Governance Action Detail Page**
@@ -31,7 +31,7 @@ To be able to vote, you will need to connect your wallet to GovTool, and registe
     5. Governance Action description
     6. Share button
     7. Voting buttons
-    8. "Show Votes" will show you the latest votes on this Action
+    8. The votes cast so far on this Action, by DReps, SPOs and the Constitutional Committee
     9. After you click "Vote", you can optionally "Provide context about your vote": an off-chain rationale for your vote (up to 10,000 characters, stored as CIP-100 JSON-LD). You can let GovTool pin this data to IPFS for you ("GovTool pins data to IPFS"), or download it and store it yourself ("Download and store yourself") and paste its public URL.
 
     **Governance Action Detail Page** This is where you can see all the details of any Governance Action.

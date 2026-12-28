@@ -130,28 +130,31 @@ type ProtocolParamsUpdate = {
   treasuryGrowthRate: UnitInterval;
 };
 
-// Governance Action builders exposed by useCardano()
+// Governance Action builders exposed by useCardano(). Each rejects when it
+// cannot make the proposal (a locked wallet, missing epoch parameters, a bad
+// field), and BuildSignSubmitConwayCertTx refuses a transaction with no
+// certificate, vote or proposal builder.
 type BuildNewInfoGovernanceAction = (
   infoProps: InfoProps,
-) => Promise<VotingProposalBuilder | undefined>;
+) => Promise<VotingProposalBuilder>;
 type BuildTreasuryGovernanceAction = (
   treasuryProps: TreasuryProps,
-) => Promise<VotingProposalBuilder | undefined>;
+) => Promise<VotingProposalBuilder>;
 type BuildProtocolParameterChangeGovernanceAction = (
   protocolParamsProps: ProtocolParameterChangeProps,
-) => Promise<VotingProposalBuilder | undefined>;
+) => Promise<VotingProposalBuilder>;
 type BuildHardForkGovernanceAction = (
   hardForkInitiationProps: HardForkInitiationProps,
-) => Promise<VotingProposalBuilder | undefined>;
+) => Promise<VotingProposalBuilder>;
 type BuildNewConstitutionGovernanceAction = (
   newConstitutionProps: NewConstitutionProps,
-) => Promise<VotingProposalBuilder | undefined>;
+) => Promise<VotingProposalBuilder>;
 type BuildUpdateCommitteeGovernanceAction = (
   updateCommitteeProps: UpdateCommitteeProps,
-) => Promise<VotingProposalBuilder | undefined>;
+) => Promise<VotingProposalBuilder>;
 type BuildNoConfidenceGovernanceAction = (
   noConfidenceProps: NoConfidenceProps,
-) => Promise<VotingProposalBuilder | undefined>;
+) => Promise<VotingProposalBuilder>;
 
 // Signs and submits the transaction; resolves to the transaction hash
 type BuildSignSubmitConwayCertTx = (args: {
@@ -237,7 +240,7 @@ let govActionBuilder = await buildNewInfoGovernanceAction({ hash, url });
 
 govActionBuilder = await buildNoConfidenceGovernanceAction({ hash, url });
 
-// hash of the generated Governance Action metadata, url of the metadata, amount of the transaction, receiving address is the stake key address
+// hash of the generated Governance Action metadata, url of the metadata, amount in lovelace (a whole-number string; GovTool's form takes ada and converts it), receiving address is the stake key address
 govActionBuilder = await buildTreasuryGovernanceAction({
   hash,
   url,

@@ -86,7 +86,13 @@ Filters on `/governance-actions`: `type`, `status`, `voterId`, `voted`.
 | GET | `/api/v1/accounts/{stakeAddress}` | `GET /account/{stakeKey}` |
 | GET | `/api/v1/accounts/{stakeAddress}/voting-power` | `GET /ada-holder/get-voting-power/{stakeKey}` |
 | GET | `/api/v1/accounts/{stakeAddress}/delegation` | `GET /ada-holder/get-current-delegation/{stakeKey}` |
-| GET | `/api/v1/accounts/{stakeAddress}/delegation-history` | — new |
+| GET | `/api/v1/accounts/{stakeAddress}/delegation-history` | `GET /account/{stakeKey}/delegation-history` |
+
+> **The delegation history already pages from 1.** `GET /account/{stakeKey}/delegation-history`
+> answers the legacy lists' `{ elements, page, pageSize, total }` envelope, but counts pages
+> from 1 as v1 will, and refuses `page=0` or `pageSize=0` with 400; `/drep/list` and
+> `/proposal/list` count from 0. An account with more than 1,000 delegation certificates
+> answers 422, since one request reads at most that many (D178).
 
 > **`/ada-holder` disappears.** It named an actor, not a resource, and split one
 > stake account across two prefixes — `/account/{k}` and
@@ -175,6 +181,7 @@ Filters on `/governance-actions`: `type`, `status`, `voterId`, `voted`.
 | `GET /proposal/get/{id}` | `GET /governance-actions/{id}` |
 | `GET /proposal/enacted-details` | `GET /governance-actions/enacted` |
 | `GET /account/{stakeKey}` | `GET /accounts/{stakeAddress}` |
+| `GET /account/{stakeKey}/delegation-history` | `GET /accounts/{k}/delegation-history` |
 | `GET /ada-holder/get-voting-power/{k}` | `GET /accounts/{k}/voting-power` |
 | `GET /ada-holder/get-current-delegation/{k}` | `GET /accounts/{k}/delegation` |
 | `GET /network/info` | `GET /network` |
@@ -200,6 +207,6 @@ Filters on `/governance-actions`: `type`, `status`, `voterId`, `voted`.
 - **Two endpoints disappear rather than move** — the batch voting-power read is
   a filtered collection, and `/network/metrics` splits across the resources that
   own its counters.
-- **Nine capabilities become reachable** that the current surface has no path
+- **Eight capabilities become reachable** that the current surface has no path
   for: committee, constitution, pools, pool votes, per-action votes and
-  aggregates, DRep delegators, registration history, and delegation history.
+  aggregates, DRep delegators, and registration history.

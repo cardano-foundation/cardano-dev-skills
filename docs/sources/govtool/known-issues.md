@@ -30,11 +30,10 @@ the full Playwright suite. Fixed problems are removed, not kept as history.
 
 ## GovTool
 
-- **Outcomes filters lose clicks (9C_1A, 9C_1B).** Since the React 19 / react-router 8 upgrade (2026-08-05),
-  URL changes reach React in a deferred transition. The outcomes UI builds each filter change from the last
-  rendered URL parameters, so a second click made before the re-render overwrites the first. Playwright's
-  untick-then-tick leaves the previous filter ticked. Real users hit it too when clicking quickly. Reported to the
-  outcomes UI developers for a fix in that package; GovTool's router is left as it is.
+- **Outcomes filters can drop a quick second click.** Since the React 19 / react-router 8 upgrade (2026-08-05),
+  URL changes reach React in a deferred transition. Each filter click builds the new selection from the last
+  rendered one (`FilterSidebar`), so a second click made before the re-render overwrites the first. The
+  Playwright filter specs (9C_1A, 9C_1B) wait for each click to show before the next.
 - **A new DRep's id and an updated vote rationale do not appear after the transaction (2N, 5L).** The backend
   caches `/drep/list` per search term and `/drep/getVotes` per DRep, and serves stale-while-revalidate: after
   the 20 s lifetime it still answers the old value once. The frontend fetches once when the transaction settles

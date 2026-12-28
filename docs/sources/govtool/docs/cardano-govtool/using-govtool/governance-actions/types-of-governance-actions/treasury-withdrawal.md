@@ -7,6 +7,8 @@ This action will have:
 * One or more receiving (reward) addresses
 * A positive number of Lovelace for each address
 
+In GovTool you enter the amount in ada, with at most 6 decimals (1 ada is 1,000,000 Lovelace). GovTool converts it to Lovelace for the transaction, and the review step shows it with ₳.
+
 :::note
 The thresholds on this page are the example values from CIP-1694. The thresholds that actually apply are protocol parameters that can be changed by governance; GovTool reads them from the current epoch parameters and shows the applicable threshold on each Governance Action's detail page.
 :::

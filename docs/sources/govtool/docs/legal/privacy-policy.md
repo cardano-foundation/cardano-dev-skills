@@ -4,7 +4,7 @@ description: How GovTool handles personal and technical data when you use gov.to
 
 # Privacy Policy
 
-**Last updated: 5 October 2026**
+**Last updated: 22 December 2026**
 
 This Privacy Policy explains what data is processed when you use Cardano GovTool, and how. GovTool is an open-source, non-custodial application for taking part in Cardano on-chain governance. GovTool was initially developed by IntersectMBO. Since September 1st 2026, GovTool is operationally owned and made available by Sireto BV ("**Sireto**", "**we**", "**us**").
 
@@ -63,7 +63,7 @@ The Proposals and Budget Proposals features let you discuss ideas before they go
 
 ### 5. Support chat
 
-The **Feedback** button in GovTool opens a support chat (Chatwoot). We receive whatever you choose to write or attach, together with basic technical information such as your browser and the page you were on. Please don't share your seed phrase, private keys or other sensitive information in the chat. We will never ask for them.
+The **Feedback** button in GovTool opens a support chat (Chatwoot). The chat loads only when you first press Feedback; until then your browser sends nothing to the chat service. We receive whatever you choose to write or attach, together with basic technical information such as your browser and the page you were on. Please don't share your seed phrase, private keys or other sensitive information in the chat. We will never ask for them.
 
 ### 6. Usage analytics
 
@@ -82,7 +82,11 @@ Like most websites, GovTool's servers automatically log requests. Logs include y
 ### 9. Third-party content
 
 * GovTool loads its font from **Google Fonts**, so your browser connects to Google's servers, which receive your IP address.
-* GovTool loads images and files stored on IPFS (for example DRep images) through an **IPFS gateway**, which receives your IP address.
+* GovTool loads files stored on IPFS (for example a vote rationale or a survey) through an **IPFS gateway**, which receives your IP address.
+* DRep images hosted elsewhere load from the address the DRep chose when a page shows them (for example the DRep Directory), so that host receives your IP address.
+* Images in a Governance Action's text, and in proposals, budget proposals and comments in Proposals and Budget Proposals, load from the host their author chose only when you press to load them. An image you have loaded then stays loaded, wherever it appears, until you reload GovTool.
+* The home page lists the latest posts of the GovTool newsletter, read from **newsletter.gov.tools** on each visit, which receives your IP address. If you sign up, the email address you enter goes to that site, which emails you a link to confirm.
+* GovTool looks up ADA handles at **Handle.me** (api.handle.me): a search that starts with `$`, a name or handle typed in the DRep Directory search, and a payment or receiving address typed in a form, to check whether it is a handle. Handle.me receives that text and your IP address.
 * Some documentation pages embed videos or files from **Loom** and **Google Drive**. When you view those pages, those services receive your IP address and may set their own cookies.
 
 ## Cookies and browser storage
@@ -91,17 +95,20 @@ GovTool itself does not use cookies to track you across other websites. The foll
 
 | Name / type | Set by | Purpose |
 | --- | --- | --- |
-| Chat cookies | Chatwoot | Keeping your support conversation |
+| Chat cookies | Chatwoot | Keeping your support conversation, once you have opened the chat |
 | `refreshToken` cookie (httpOnly) | Proposals / Budget Proposals | Keeping you signed in after wallet verification |
 | `wallet_data_name`, `wallet_data_stake_key` (local storage) | GovTool | Remembering which wallet and stake key you connected |
 | `pending_transaction_*` (local storage) | GovTool | Tracking the status of transactions you submitted |
+| `govtool_notifications_<stake key>`, `govtool_notification_prefs_<stake key>` (local storage) | GovTool | Notifications worked out in your browser: which ones you have read, when each was first seen, your last delegation and up to 20 delegation changes (with DRep IDs, names and Voting Power), and your notification settings |
+| `govtool_drep_welcome_dismissed_<DRep ID>` (local storage) | GovTool | Remembering that you closed the DRep dashboard's welcome message |
+| `govtool_recent_searches` (local storage) | GovTool | Your last five searches |
 | Cached network data (local storage), e.g. `protocol_params`, `network_info`, `network_metrics`, `network_total_stake` | GovTool | Faster loading of network information |
 | Display preferences (local storage), e.g. banner state, governance action history filters and sort order | GovTool | Remembering your settings |
 | `pdfUserJwt` (session storage) | Proposals / Budget Proposals | Your login token for the current session |
 | Scroll position and DRep Directory sort seed (session storage) | GovTool | Navigation in the current session |
 | Theme preference (local storage) | This documentation site | Remembering light/dark mode |
 
-Local and session storage stay in your browser and are not sent to us automatically. You can clear cookies and browser storage at any time in your browser settings. You can disconnect your wallet in GovTool, and you can block analytics with your browser's privacy settings or a content blocker. GovTool will keep working.
+Local and session storage stay in your browser and are not sent to us automatically. GovTool deletes the notification, DRep welcome and recent search entries when you disconnect your wallet or switch wallets, but not when a connection to your wallet fails. You can clear cookies and browser storage at any time in your browser settings. You can disconnect your wallet in GovTool, and you can block analytics with your browser's privacy settings or a content blocker. GovTool will keep working.
 
 ## Why we process data (legal bases)
 

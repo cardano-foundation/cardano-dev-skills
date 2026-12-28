@@ -8,14 +8,14 @@ import (
 
 // --- Bech32 Convenience Methods ---
 
-// AddInputAddressFromBech32 adds a bech32 address whose UTxOs should be used for coin selection.
+// AddInputAddressFromBech32 adds a bech32 address whose UTxOs should be used for
+// coin selection. Adding an address that is already present has no effect.
 func (a *Apollo) AddInputAddressFromBech32(bech32 string) (*Apollo, error) {
 	addr, err := ParseAddress(bech32)
 	if err != nil {
 		return a, fmt.Errorf("invalid bech32 address: %w", err)
 	}
-	a.inputAddresses = append(a.inputAddresses, addr)
-	return a, nil
+	return a.AddInputAddress(addr), nil
 }
 
 // PayToAddressBech32 creates a simple payment to a bech32 address.

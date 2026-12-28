@@ -290,7 +290,8 @@ func (a *Apollo) AddPayment(payment PaymentI) *Apollo {
 	return a
 }
 
-// AddLoadedUTxOs adds UTxOs to the available pool for coin selection.
+// AddLoadedUTxOs adds UTxOs to the available pool for coin selection. UTxOs
+// already in the pool are skipped.
 func (a *Apollo) AddLoadedUTxOs(utxos ...common.Utxo) *Apollo {
 	for i, utxo := range utxos {
 		if err := validateUtxo(utxo); err != nil {
@@ -298,33 +299,48 @@ func (a *Apollo) AddLoadedUTxOs(utxos ...common.Utxo) *Apollo {
 			return a
 		}
 	}
-	a.utxos = append(a.utxos, utxos...)
+	a.addToPool(utxos)
 	return a
 }
 
-// AddInput adds a specific UTxO as a transaction input.
+// AddInput adds a specific UTxO as a transaction input. Adding a UTxO that is
+// already an input has no effect.
 func (a *Apollo) AddInput(utxo common.Utxo) *Apollo {
 	if err := validateUtxo(utxo); err != nil {
 		a.setErrOnce(fmt.Errorf("input UTxO is invalid: %w", err))
 		return a
 	}
-	a.preselectedUtxos = append(a.preselectedUtxos, utxo)
+	if !a.hasInput(utxoRef(utxo)) {
+		a.preselectedUtxos = append(a.preselectedUtxos, utxo)
+	}
 	return a
 }
 
-// AddInputAddress adds an address whose UTxOs should be used for coin selection.
+// AddInputAddress adds an address whose UTxOs should be used for coin
+// selection. Adding an address that is already present has no effect.
 func (a *Apollo) AddInputAddress(addr common.Address) *Apollo {
-	a.inputAddresses = append(a.inputAddresses, addr)
+	encoded := addr.String()
+	filter := func(existing common.Address) bool {
+		return existing.String() == encoded
+	}
+	if !slices.ContainsFunc(a.inputAddresses, filter) {
+		a.inputAddresses = append(a.inputAddresses, addr)
+	}
 	return a
 }
 
-// AddRequiredSigner adds a required signer by key hash.
+// AddRequiredSigner adds a required signer by key hash. Adding a required
+// signer that is already present has no effect.
 func (a *Apollo) AddRequiredSigner(pkh common.Blake2b224) *Apollo {
-	a.requiredSigners = append(a.requiredSigners, pkh)
+	if !slices.Contains(a.requiredSigners, pkh) {
+		a.requiredSigners = append(a.requiredSigners, pkh)
+	}
 	return a
 }
 
-// AddRequiredSignerPaymentKey adds the payment key hash from an address as a required signer.
+// AddRequiredSignerPaymentKey adds the payment key hash from an address as a
+// required signer. Adding a required signer that is already present has no
+// effect.
 func (a *Apollo) AddRequiredSignerPaymentKey(addr common.Address) *Apollo {
 	switch addr.Type() {
 	case common.AddressTypeKeyKey,
@@ -339,15 +355,16 @@ func (a *Apollo) AddRequiredSignerPaymentKey(addr common.Address) *Apollo {
 		))
 		return a
 	}
-	a.requiredSigners = append(a.requiredSigners, addr.PaymentKeyHash())
-	return a
+	return a.AddRequiredSigner(addr.PaymentKeyHash())
 }
 
-// AddRequiredSignerStakeKey adds the staking key hash from an address as a required signer.
+// AddRequiredSignerStakeKey adds the staking key hash from an address as a
+// required signer. Adding a required signer that is already present has no
+// effect.
 func (a *Apollo) AddRequiredSignerStakeKey(addr common.Address) *Apollo {
 	skh := addr.StakeKeyHash()
 	if skh != (common.Blake2b224{}) {
-		a.requiredSigners = append(a.requiredSigners, skh)
+		a.AddRequiredSigner(skh)
 	}
 	return a
 }
@@ -487,7 +504,8 @@ func (a *Apollo) AddDatum(datum *common.Datum) *Apollo {
 	return a
 }
 
-// AddReferenceInput adds a reference input to the transaction.
+// AddReferenceInput adds a reference input to the transaction. Adding a
+// reference input that is already present has no effect.
 func (a *Apollo) AddReferenceInput(txHash string, index int) (*Apollo, error) {
 	hashBytes, err := hex.DecodeString(txHash)
 	if err != nil {
@@ -504,6 +522,11 @@ func (a *Apollo) AddReferenceInput(txHash string, index int) (*Apollo, error) {
 	input := shelley.ShelleyTransactionInput{
 		TxId:        hash,
 		OutputIndex: uint32(index),
+	}
+	for _, existing := range a.referenceInputs {
+		if existing.TxId == input.TxId && existing.OutputIndex == input.OutputIndex {
+			return a, nil
+		}
 	}
 	a.referenceInputs = append(a.referenceInputs, input)
 	return a, nil
@@ -589,7 +612,10 @@ func (a *Apollo) DisableExecutionUnitsEstimation() *Apollo {
 
 // --- Smart Contract Methods ---
 
-// CollectFrom adds a script UTxO as input with a spending redeemer.
+// CollectFrom adds a script UTxO as input with a spending redeemer. If the UTxO
+// is already an input, only the redeemer is attached. Repeating a call has no
+// effect, but giving the same UTxO a different redeemer or execution units is
+// an error, reported by Complete.
 func (a *Apollo) CollectFrom(utxo common.Utxo, redeemer common.Datum, exUnits common.ExUnits) *Apollo {
 	a.initState()
 	if err := validateUtxo(utxo); err != nil {
@@ -597,18 +623,31 @@ func (a *Apollo) CollectFrom(utxo common.Utxo, redeemer common.Datum, exUnits co
 		return a
 	}
 	a.isEstimateRequired = true
-	a.preselectedUtxos = append(a.preselectedUtxos, utxo)
 	ref := utxoRef(utxo)
+
+	if !a.hasInput(ref) {
+		a.preselectedUtxos = append(a.preselectedUtxos, utxo)
+	}
+
 	cloned, err := cloneDatumValue(redeemer)
 	if err != nil {
 		a.setErrOnce(err)
 		return a
 	}
+
+	if existingRedeemer, ok := a.redeemers[ref]; ok {
+		if !sameDatum(existingRedeemer.Data, cloned) || existingRedeemer.ExUnits != exUnits {
+			a.setErrOnce(fmt.Errorf("conflicting redeemer for script input %s", ref))
+		}
+		return a
+	}
+
 	a.redeemers[ref] = redeemerEntry{
 		Tag:     common.RedeemerTagSpend,
 		Data:    cloned,
 		ExUnits: exUnits,
 	}
+
 	return a
 }
 
@@ -723,11 +762,19 @@ func (a *Apollo) PayToAddressWithReferenceScript(addr common.Address, lovelace i
 
 // --- UTxO Consumption Methods ---
 
-// ConsumeUTxO adds a utxo as input, deducts payments, and returns remainder as change.
+// ConsumeUTxO adds a UTxO as input and allocates its value to the given
+// payments. Any remainder is sent back to the wallet address, *not* to the
+// change address. This UTxO is not considered to pay for transaction fees.
+//
+// It returns an error if the payments exceed the UTxO's value, or if the UTxO is
+// already an input, so cannot be spread among `payments`.
 func (a *Apollo) ConsumeUTxO(utxo common.Utxo, payments ...PaymentI) (*Apollo, error) {
 	utxoVal, err := a.utxoValue(utxo)
 	if err != nil {
 		return a, fmt.Errorf("failed to read UTxO value: %w", err)
+	}
+	if ref := utxoRef(utxo); a.hasInput(ref) {
+		return a, fmt.Errorf("UTxO %s is already an input", ref)
 	}
 	totalPayments := Value{}
 	for _, p := range payments {
@@ -1910,6 +1957,15 @@ func cloneDatumValue(datum common.Datum) (common.Datum, error) {
 	return datum, nil
 }
 
+// sameDatum reports whether two datums hold the same Plutus data, regardless of
+// how either is encoded.
+func sameDatum(x, y common.Datum) bool {
+	if x.Data == nil || y.Data == nil {
+		return x.Data == nil && y.Data == nil
+	}
+	return x.Data.Equal(y.Data)
+}
+
 func cloneCBORValue(src, dst any) error {
 	encoded, err := cbor.Encode(src)
 	if err != nil {
@@ -2746,7 +2802,7 @@ func (a *Apollo) loadUtxos() error {
 		if err := validateUtxos(utxos); err != nil {
 			return fmt.Errorf("failed to load UTxOs for %s: %w", addr.String(), err)
 		}
-		a.utxos = append(a.utxos, utxos...)
+		a.addToPool(utxos)
 	}
 	// If no UTxOs loaded and wallet is set, load from wallet address
 	if len(a.utxos) == 0 && len(a.preselectedUtxos) == 0 && a.wallet != nil {
@@ -2757,9 +2813,28 @@ func (a *Apollo) loadUtxos() error {
 		if err := validateUtxos(utxos); err != nil {
 			return fmt.Errorf("failed to load wallet UTxOs: %w", err)
 		}
-		a.utxos = utxos
+		a.addToPool(utxos)
 	}
 	return nil
+}
+
+// addToPool adds UTxOs to the coin-selection pool, skipping those already in
+// it. Coin selectors count every pool entry as separate value, so a repeated
+// UTxO would let them select the same one twice.
+func (a *Apollo) addToPool(utxos []common.Utxo) {
+	seen := make(map[string]struct{}, len(a.utxos)+len(utxos))
+	for _, utxo := range a.utxos {
+		seen[utxoRef(utxo)] = struct{}{}
+	}
+
+	for _, utxo := range utxos {
+		ref := utxoRef(utxo)
+		if _, ok := seen[ref]; ok {
+			continue
+		}
+		seen[ref] = struct{}{}
+		a.utxos = append(a.utxos, utxo)
+	}
 }
 
 // buildOutputs returns the payment outputs, raised to the minimum UTxO, and
@@ -4174,15 +4249,21 @@ func (a *Apollo) buildMintAsset() (*common.MultiAsset[common.MultiAssetTypeMint]
 	return &result, nil
 }
 
+// hasInput reports whether the caller already added the UTxO with the given
+// reference as an input.
+func (a *Apollo) hasInput(ref string) bool {
+	return slices.ContainsFunc(a.preselectedUtxos, func(utxo common.Utxo) bool {
+		return utxoRef(utxo) == ref
+	})
+}
+
 func (a *Apollo) isUsed(ref string) bool {
 	if a.usedUtxos[ref] {
 		return true
 	}
 	// Also check preselected
-	for _, utxo := range a.preselectedUtxos {
-		if utxoRef(utxo) == ref {
-			return true
-		}
+	if a.hasInput(ref) {
+		return true
 	}
 	for _, utxo := range a.collaterals {
 		// A collateral UTxO flagged for overlap is intentionally left available

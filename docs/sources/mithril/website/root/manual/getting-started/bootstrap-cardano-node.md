@@ -463,7 +463,7 @@ You will see more information about the snapshot:
 +-----------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Size                  | 3.14 GiB                                                                                                                                                                                                        |
 +-----------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
-| Cardano node version  | 11.1.3                                                                                                                                                                                                          |
+| Cardano node version  | 11.2.4                                                                                                                                                                                                          |
 +-----------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
 | Location              | https://storage.googleapis.com/cdn.aggregator.pre-release-preview.api.mithril.network/cardano-immutable-files-full/preview-e916-i18323.a1b5e6f43521fd9c5f55e3d6bf27dc4a62f43980681cb67e28cc40582a0d1974.tar.zst |
 +-----------------------+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------+
@@ -499,25 +499,25 @@ You will see that the selected snapshot archive has been downloaded locally unpa
 1/7 - Checking local disk info…
 2/7 - Fetching the certificate and verifying the certificate chain…
   Certificate chain validated
-3/7 - Downloading and unpacking the cardano db snapshot
+3/7 - Downloading and verifying digests…
+4/7 - Downloading and unpacking the cardano db snapshot
    [00:19:21] [###########################################################################################################] Files: 24,348/24,348 (0.0s)
    [00:00:01] [###########################################################################################] 165.88 MiB/165.88 MiB (0.0s)
-4/7 - Downloading and verifying digests…
 5/7 - Verifying the cardano database
 6/7 - Computing the cardano db snapshot message
 7/7 - Verifying the cardano db signature
 Cardano database snapshot '188f65fc7d3bbf30a59ab05ce4ec6649cec96a1b51b909ca0d1702555e8605d0' archives have been successfully unpacked. Immutable files have been successfully verified with Mithril.
 
-    Files in the directory 'db' can be used to run a Cardano node with version >= 11.1.3.
+    Files in the directory 'db' can be used to run a Cardano node with version >= 11.2.4.
 
     If you are using the Cardano Docker image, you can restore a Cardano node with:
 
-    docker run -v cardano-node-ipc:/ipc -v cardano-node-data:/data --mount type=bind,source="/home/mithril/data/testnet/a1b5e6f43521fd9c5f55e3d6bf27dc4a62f43980681cb67e28cc40582a0d1974/db",target=/data/db/ -e NETWORK=preview ghcr.io/intersectmbo/cardano-node:11.1.3
+    docker run -v cardano-node-ipc:/ipc -v cardano-node-data:/data --mount type=bind,source="/home/mithril/data/testnet/a1b5e6f43521fd9c5f55e3d6bf27dc4a62f43980681cb67e28cc40582a0d1974/db",target=/data/db/ -e NETWORK=preview ghcr.io/intersectmbo/cardano-node:11.2.4
 
 
 Upgrade and replace the restored ledger state snapshot to 'LSM' flavor by running the command:
 
-    mithril-client tools utxo-hd snapshot-converter --db-directory db --cardano-node-version 11.1.3 --utxo-hd-flavor LSM --commit
+    mithril-client tools utxo-hd snapshot-converter --db-directory db --cardano-node-version 11.2.4 --utxo-hd-flavor LSM --commit
 ```
 
 ### Step 5 (optional): Convert the ledger state snapshot to another flavor
@@ -555,7 +555,7 @@ You can also replace `latest` with a specific Cardano node version tag which wil
 Launch an empty Cardano node and make it live in minutes!
 
 ```bash
-docker run -v cardano-node-ipc:/ipc -v cardano-node-data:/data --mount type=bind,source="$(pwd)/data/testnet/$SNAPSHOT_DIGEST/db",target=/data/db/ -e NETWORK=$CARDANO_NETWORK ghcr.io/intersectmbo/cardano-node:11.1.3
+docker run -v cardano-node-ipc:/ipc -v cardano-node-data:/data --mount type=bind,source="$(pwd)/data/testnet/$SNAPSHOT_DIGEST/db",target=/data/db/ -e NETWORK=$CARDANO_NETWORK ghcr.io/intersectmbo/cardano-node:11.2.4
 ```
 
 You will see the Cardano node start by validating the files ingested from the snapshot archive. Then, it will synchronize with the other network nodes and start adding blocks:

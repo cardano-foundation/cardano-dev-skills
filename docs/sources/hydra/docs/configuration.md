@@ -25,20 +25,25 @@ Key names are the same as their CLI counterparts (kebab-case). Any CLI flag you 
 A few things to keep in mind:
 
 - **Relative paths are resolved relative to the config file's directory**, not the current working directory. For example, if `alice.yaml` lives in `/etc/hydra/` and sets `hydra-signing-key: alice.sk`, the node will look for `/etc/hydra/alice.sk` regardless of where you run `hydra-node` from.
-- **Scalar fields**: CLI flags override YAML values. There is one known limitation: if you pass a CLI flag whose value happens to equal the compiled-in default (e.g. `--api-port 4001` when 4001 is the default), the YAML value wins silently. The node logs a warning when this happens, so watch for it on startup.
-- **List fields** (`peers`, `hydra-verification-keys`, `cardano-verification-keys`): CLI and YAML values are **unioned**, not overridden. There is no way to "clear" the YAML list from the CLI — if you need full CLI control over a list, omit it from the config file.
+- **Scalar fields**: An explicitly supplied CLI flag overrides YAML, including when its value equals the compiled-in default. For example, `--api-port 4001` overrides `api-port: 4999` from a file.
+- **List fields** (`peers`, `hydra-verification-keys`, `cardano-verification-keys`): CLI values are appended to the YAML values. Peer addresses are deduplicated; signing key lists retain their order and must contain distinct, paired Hydra and Cardano keys. There is no way to "clear" the YAML list from the CLI — if you need full CLI control over a list, omit it from the config file.
+- **Chain backend**: the node uses the backend from `chain.backend` in the file unless the command line passes a backend flag (`--node-socket`, `--testnet-magic`, `--mainnet`, `--blockfrost` or `--blockfrost-url`), even one whose value equals the default. A flag for the other backend replaces the file's backend, and that backend's other options take their defaults. A flag for the same backend replaces only its own value.
+- **Offline mode**: overriding `--offline-head-seed` preserves the file's `initial-utxo` and `ledger-genesis` paths unless those options are also supplied on the command line.
 
 #### Peer list with co-located keys
 
-The YAML format lets you list each peer's addresses and verification keys together in one block. You can include your own node in the list — the node drops any entry whose address matches its own `listen`/`advertise` address, so a single peer block can be shared across all participants.
+You can share one YAML `peers` list across all participants, including the local node.
+Hydra applies `--listen` and `--advertise` before it filters the YAML entries and any additional `--peer` addresses.
+When a YAML entry matches the local node, Hydra removes the address and both verification keys listed with it.
+For example, if the file advertises `alice:5001` and you pass `--advertise bob:5002`, Hydra keeps Alice's entry and removes Bob's.
 
-**Address matching for self-filtering:**
+**How Hydra identifies the local node**
 
-- If `advertise` is set, the self entry must match it exactly (same host string, same port).
-- If only `listen` is set, a peer on the same port is considered self when:
-  - `listen` is a wildcard (`0.0.0.0`, `::`, `*`) — any peer host on that port is self; or
-  - both sides are loopback (`127.0.0.1`, `localhost`, `::1`) in some combination; or
-  - the host strings match exactly.
+- If `advertise` is set, the host string and port must match it exactly.
+- Otherwise, the port must match `listen` and one of these conditions must hold.
+  - The host strings match exactly.
+  - Both hosts are loopback addresses (`127.0.0.1`, `localhost`, or `::1`).
+  - `listen` uses a wildcard (`0.0.0.0`, `::`, or `*`) and the peer uses a loopback address. A remote host can still use the same port.
 
 If your `listen` uses a DNS name and your peers are written as IP addresses (or vice versa), self-filtering will *not* match — pin the form in both places, or set `advertise` explicitly.
 
@@ -275,7 +280,7 @@ If the default behavior (half the contestation period) does not fit your use cas
 hydra-node --unsynced-period 3600s
 ```
 
-This sets the period (in seconds) after which the node considers itself out of sync with the chain. For example, with `--unsynced-period 3600s`, if no new block is observed for 1 hour, the node will transition to the "catching up" state.
+This sets a non-negative period (in seconds) after which the node considers itself out of sync with the chain. If omitted, the default is derived after combining YAML and CLI settings. An explicit value is retained when the contestation period changes. For example, with `--unsynced-period 3600s`, if no new block is observed for 1 hour, the node will transition to the "catching up" state.
 
 :::warning
 The unsynced period should generally be shorter than the contestation period to ensure safety. Setting it too large may cause the node to continue processing L2 transactions when it can no longer safely enforce them on L1.
@@ -313,7 +318,7 @@ For short tests, set `--deposit-activation 60s` explicitly on every participant.
 hydra-node --deposit-activation 1800s
 ```
 
-The `hydra-node` picks the deadline `now + DA + 2 * DP` for any deposit transactions created through `POST /commit`. The node measures maturity from the transaction's upper validity bound, which is later than drafting time. The lifecycle has three windows:
+For deposits created through `POST /commit`, the node calculates the absolute recovery deadline as `now + DA + 2 * DP`. The `hydra-tx deposit --deadline` option takes this timestamp in seconds since the Unix epoch. The node measures maturity from the transaction's upper validity bound, which is later than drafting time. The lifecycle has three windows:
 
 - **Maturity**: until the upper validity bound plus `DA`.
 - **Active**: from maturity until `deadline - DP`.
@@ -367,11 +372,12 @@ hydra-node publish-scripts \
   --cardano-signing-key cardano.sk
 ```
 
-You can also use blockfrost for script publishing. On top of providing cardano signing key you need to provide a path to the file containing the blockfrost [project id](https://blockfrost.dev/overview/getting-started#creating-first-project).
+You can also use blockfrost for script publishing. On top of providing cardano signing key you need to provide a path to the file containing the blockfrost [project id](https://blockfrost.dev/overview/getting-started#creating-first-project) and the base URL of the API, as described in [Through Blockfrost](#through-blockfrost).
 
 ```shell
 hydra-node publish-scripts \
   --blockfrost /path/to/blockfrost-project.txt \
+  --blockfrost-url https://cardano-preprod.blockfrost.io \
   --cardano-signing-key cardano.sk
 ```
 
@@ -412,6 +418,10 @@ While the `hydra-node` needs to pay fees for protocol transactions, any wallet c
  - A set of `UTXO` outputs to deposit (belonging to public keys), or
  - A _blueprint_ transaction along with the `UTXO` that resolves it.
 
+Deposited outputs must use Shelley addresses and cannot carry reference scripts,
+which cannot be reconstructed from the deposit datum. A blueprint may spend
+outputs with reference scripts if the outputs it deposits are representable.
+
 This endpoint returns a deposit transaction, which is balanced, and all fees are paid by the `hydra-node`. The wallet must sign and submit this transaction to the Cardano network. See the [API documentation](pathname:///api-reference#operation-publish-/commit) for details.
 
 For more details, refer to the [how to deposit funds](./how-to/incremental-commit) guide.
@@ -436,12 +446,25 @@ hydra-node \
 
 #### Through Blockfrost
 
-If you decide to use `Blockfrost` service then hydra-node is started with provided path to the blockfrost [project file](https://blockfrost.dev/overview/getting-started#creating-first-project). Underlying Cardano network is then determined using the blockfrost project file so you should not specify `--mainnet` or `--testnet-magic` arguments:
+If you decide to use `Blockfrost` service then hydra-node is started with provided path to the blockfrost [project file](https://blockfrost.dev/overview/getting-started#creating-first-project) and the base URL of the API, without the `/api/v0` suffix. For Blockfrost itself the URL is `https://cardano-<network>.blockfrost.io`, where `<network>` is `mainnet`, `preprod` or `preview`. The whole content of the project file is sent in the `project_id` header, so a Blockfrost project id, which starts with the network name, is used as it is. Underlying Cardano network is then determined by what the service serves so you should not specify `--mainnet` or `--testnet-magic` arguments:
 
 ```shell
 hydra-node \
-  --blockfrost blockfrost-project.txt
+  --blockfrost blockfrost-project.txt \
+  --blockfrost-url https://cardano-preprod.blockfrost.io
 ```
+
+In a YAML configuration file, set `project-path` and `base-url` under `chain.backend` with `mode: blockfrost`. With `--config`, `--blockfrost` or `--blockfrost-url` on the command line replaces only that one value from the file. Without `--config`, `--blockfrost-url` alone uses the project file `blockfrost-project.txt`. The node fails at startup if neither the command line nor the configuration file gives a base URL.
+
+To use another service that implements the Blockfrost API (a hosted endpoint, [Dolos](https://github.com/txpipe/dolos) or [Dingo](https://github.com/blinklabs-io/dingo)), give its base URL instead. The project file then contains the project id or API key the service expects:
+
+```shell
+hydra-node \
+  --blockfrost blockfrost-project.txt \
+  --blockfrost-url https://cardano-preprod.blockfrost-m1.dmtr.host
+```
+
+The service must answer the endpoints the Blockfrost chain backend uses, including `/blocks/{hash}/next`, `/blocks/{hash}/txs/cbor`, `/network/eras` and `/pools`.
 
 :::info
 The `hydra-node` is compatible with the Cardano `mainnet` network, and can consequently operate using **real funds**. Please be sure to read the [known issues](/docs/known-issues) to fully understand the limitations and consequences of running Hydra nodes on mainnet. To choose `mainnet`, use `--mainnet` instead of `--testnet-magic`.
@@ -470,7 +493,7 @@ Hydra supports an offline mode that allows for disabling the layer 1 interface �
 
 As an offline head will not connect to any chain, we need to provide an `--offline-head-seed` manually, which is a hexadecimal byte string. Offline heads can still use the L2 network and to make multiple `hydra-node` "see" the same offline head, the offline head seed needs to match along with provided [hydra keys](#hydra-keys).
 
-To initialize UTxO state available on the L2 ledger, offline mode takes an obligatory `--initial-utxo` parameter, which points to a JSON-encoded UTxO file. See the [API reference](pathname:///api-reference#schema-UTxO) for the schema.
+To initialize UTxO state available on the L2 ledger, offline mode takes an obligatory `--initial-utxo` parameter, which points to a JSON-encoded UTxO file. See the [API reference](pathname:///api-reference#schema-UTxO) for the schema. Initial outputs must be representable as Hydra deposits: Byron addresses and reference scripts are rejected before the head initializes.
 
 For example, the following UTxO contains 100 ADA owned by test key [alice-funds.sk](https://github.com/cardano-scaling/hydra/tree/master/hydra-cluster/config/credentials/alice-funds.sk):
 ```json utxo.json
@@ -508,7 +531,7 @@ As the API is not authenticated by default, the node is only binding to `localho
 The API is not authenticated, and if exposed, an open head can be easily closed through the API!
 :::
 
-The API server also supports `TLS` connections (`https://` and `wss://`) when a certificate and key are configured with `--tls-cert` and `--tls-key` respectively.
+The API server also supports `TLS` connections (`https://` and `wss://`) when a certificate and key are configured with `--tls-cert` and `--tls-key` respectively. Both paths must be present after combining the configuration file and CLI flags; either path alone is rejected. Relative TLS paths in YAML resolve against the configuration file’s directory.
 
 #### Inspecting the effective configuration
 
@@ -575,6 +598,48 @@ export ETCD_AUTO_COMPACTION_MODE=periodic
 export ETCD_AUTO_COMPACTION_RETENTION=168h
 hydra-node --config alice.yaml
 ```
+
+:::warning
+
+In `periodic` mode, etcd starts the retention window again each time the process starts. A node that restarts more often than the retention period never compacts, and its database keeps growing. Choose a retention shorter than the time between restarts, and make sure the messages of one retention window fit in the database size limit below.
+
+:::
+
+#### Database size limit
+
+etcd limits its database to **2 GiB** by default. You can change this with `ETCD_QUOTA_BACKEND_BYTES`. etcd compares the limit with the size of the database file. Compaction frees space inside the file and etcd reuses it, but the file does not get smaller. Defragmentation returns the free space to the disk.
+
+You can let etcd defragment when it starts, with `ETCD_BOOTSTRAP_DEFRAG_THRESHOLD_MEGABYTES`: it defragments when this frees at least the given number of megabytes. Defragmentation writes a new copy of the database, so it needs free disk space about the size of the database. If it fails, etcd does not start, and neither does the hydra-node.
+
+When the database reaches the limit, etcd raises a `NOSPACE` alarm and rejects all writes. The alarm applies to all members, so the network of the whole head stops, not only the network of the node that is full. The alarm stays after a restart, so you need to clear it by hand.
+
+The hydra-node keeps running and following the chain, so you can still close, contest and fan out the head. It reports the network as disconnected and logs `DatabaseSpaceExceeded`.
+
+:::warning
+
+Because the hydra-node does not exit, a process supervisor or restart policy does not notice a full database. Monitor these metrics on the `--monitoring-port`: `hydra_network_events_total{event="database_space_exceeded"}` goes up, and `hydra_network_connected` drops to `0`. See [Monitoring](./how-to/operating-hydra.md#monitoring).
+
+:::
+
+To recover, use an `etcdctl` of the same version as the embedded etcd. The Docker image does not include `etcdctl`, so run it on the host or copy it into the container. The etcd of a hydra-node accepts clients on `127.0.0.1`, on port `2379 + <listen port> - 5001`.
+
+1. Read the revision in `<persistence-dir>/last-known-revision` on every node of the head, and take the smallest. Do not compact past this revision: a node would then skip the messages it has not received yet. If a node is offline, you cannot read its revision, and compacting may make it skip messages.
+2. Compact to that revision. If etcd answers that the revision is already compacted, go to the next step.
+   ```
+   etcdctl --endpoints=127.0.0.1:<client port> compact <revision>
+   ```
+3. Defragment the database of every node:
+   ```
+   etcdctl --endpoints=127.0.0.1:<client port> defrag
+   ```
+4. Clear the alarm:
+   ```
+   etcdctl --endpoints=127.0.0.1:<client port> alarm disarm
+   ```
+
+The hydra-node reconnects on its own after the alarm is cleared; you do not need to restart it.
+
+If the data that is left after compaction is still bigger than the limit, etcd raises the alarm again right away. Then raise `ETCD_QUOTA_BACKEND_BYTES` on every node and restart the nodes before you clear the alarm.
 
 ### Network protocol version and upgrades
 

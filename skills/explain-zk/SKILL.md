@@ -123,8 +123,8 @@ lightest tool; see `references/proof-systems.md`.
   — a working Aiken implementation of the three BLS signing modes
 - `../../docs/sources/aiken-zkp-verifiers/`
   — Groth16, PLONK, and Bulletproofs (range proof) verifiers in Aiken, with the protocol math
-  worked step by step under `zkp/docs/`; its README says the PLONK verifier is still being optimised
-  to fit resource limits and marks Bulletproofs early-stage
+  worked step by step under `docs/`; all three are unaudited, and its README says the PLONK verifier
+  fits a transaction's budget only for a few public inputs
 - `../../docs/sources/cips/CIP-0381/`, `CIP-0133/`, `CIP-0109/`
   — the builtins these all rest on
 

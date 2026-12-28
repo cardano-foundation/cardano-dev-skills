@@ -61,6 +61,30 @@ Every request series carries `surface`: `minibf`, `minikupo`, `grpc` or `trp`.
 - A **dropped** request is one whose client went away before the node answered it: it adds one to the dropped counter and records no duration.
 - Active requests count the requests the node is answering now; a request leaves the count once answered or dropped.
 
+MiniKupo also counts the matches it refuses:
+
+| series | meter | type, unit | labels | meaning |
+| ------ | ----- | ---------- | ------ | ------- |
+| `dolos.minikupo.match.refused`<br />`dolos_minikupo_match_refused_total` | `dolos-minikupo` | counter, `{request}` | `surface` | Matches answered `400` for finding more than `max_match_items` outputs ([heavy matches](../apis/minikupo#heavy-matches)) |
+
+Each refusal also logs one INFO line on the `dolos::minikupo` target, with the limit.
+
+MiniBF counts the requests it makes to the token registry (`token_registry_url`) for `/assets/{asset}` metadata and `/addresses/{address}/extended` decimals. A unit answered from the [cache](../operations/cache) makes no request and counts nothing.
+
+| series | meter | type, unit | labels | meaning |
+| ------ | ----- | ---------- | ------ | ------- |
+| `dolos.minibf.token_registry.answered`<br />`dolos_minibf_token_registry_answered_total` | `dolos-minibf` | counter, `{request}` | `surface` | Requests the registry answered: an entry, or "not registered" (`204` or `404`) |
+| `dolos.minibf.token_registry.failed`<br />`dolos_minibf_token_registry_failed_total` | `dolos-minibf` | counter, `{request}` | `surface`, `kind` | Requests that gave the unit no metadata, by kind |
+
+`kind` is one of:
+
+- `send`: no answer was read, for a connection, DNS, TLS or body error, or the 10-second request limit.
+- `status`: the registry answered a status other than `200`, `204` or `404`.
+- `parse`: the registry answered `200` with a body that is no registry entry.
+- `incomplete`: the entry has no `name` or no `description`, which Blockfrost needs; the unit is served, and cached, as not registered.
+
+Each failure also logs one WARN line, `token registry request failed`, on the `dolos_minibf::token_registry` target, with `kind`, `status` when the registry answered one, `unit` and `error`, which carries the causes under the error, such as a refused connection or a timeout. At most one line per kind is logged a minute; the rest are counted only, and the next line of the kind gives their number as `left_out`. The response still serves `metadata` and `decimals` as `null`, and the request does not fail.
+
 ### gRPC
 
 | series | meter | type, unit | labels | meaning |
@@ -140,8 +164,8 @@ The query limiter bounds the blocking query work of the whole process, whichever
 | `dolos.sync.stage.busy_time`<br />`dolos_sync_stage_busy_time_seconds_total` | `dolos` | counter, `s` | `stage` | Time the stage spent executing work units, which for `pull` includes its waits |
 
 - The tip slot and block number are those of the newest block in the archive, under the `dolos-core` meter. An empty archive reports neither. They replace the `dolos_slot` and `dolos_block_number` series of MiniBF's former `/metrics` route. The tip lag is measured against that block too, and an empty archive reports none.
-- The other series are reported while a sync runs, by `daemon` and `sync catchup`. `stage` is `pull` (or `emulator` on a devnet), `apply` and, while following, `submit`.
-- The `dolos.sync.stage.*` series are the pipeline runtime's own per-stage counters and gauges, exported under the `dolos` meter with the stage's name in `stage`. `dolos.sync.stage.phase` is where the stage is in its life: `0` bootstrap (it is setting up, such as connecting to the peer), `1` working, `2` teardown, `3` ended. A stage that ends on its own while `daemon` runs is a failure: the node stops the rest of the pipeline and exits. `busy_time` grows while the stage executes a unit of work, and its `rate()` is the share of time spent there. For `apply` and `submit` that excludes waiting for their input, so it is the share of time they are busy. `pull` waits inside its units: for the peer's next block at the tip, for room in the apply stage's queue and for the backoff between attempts, so while a session is working its busy time stays near 1 and does not tell a slow peer. It reads near 0 while the stage is connecting in bootstrap, backoff included, and in `sync catchup` once the target is fixed and pull has stopped pulling.
+- The other series are reported while a sync runs, by `daemon` and `sync upstream`. `stage` is `pull` (or `emulator` on a devnet), `apply` and, in `daemon`, `submit`.
+- The `dolos.sync.stage.*` series are the pipeline runtime's own per-stage counters and gauges, exported under the `dolos` meter with the stage's name in `stage`. `dolos.sync.stage.phase` is where the stage is in its life: `0` bootstrap (it is setting up, such as connecting to the peer), `1` working, `2` teardown, `3` ended. A stage that ends on its own while `daemon` runs is a failure: the node stops the rest of the pipeline and exits. `busy_time` grows while the stage executes a unit of work, and its `rate()` is the share of time spent there. For `apply` and `submit` that excludes waiting for their input, so it is the share of time they are busy. `pull` waits inside its units: for the peer's next block at the tip, for room in the apply stage's queue and for the backoff between attempts, so while a session is working its busy time stays near 1 and does not tell a slow peer. It reads near 0 while the stage is connecting in bootstrap, backoff included, and in `sync upstream` once the target is fixed and pull has stopped pulling.
 - `dolos.sync.caught_up` turns 1 once the WAL and the state committed the tip the peer reported when chain-sync first reached it, and stays 1 until the process exits. It is kept in memory, so it is 0 again after every start, however close to the tip the store is.
 - A session's `outcome` is `connected` when it connected and found its intersection, `failed` for an attempt that did not, and `lost` for a connected session that ended. Rising `failed` with no `connected` means the peer is unreachable; rising `lost` means it keeps dropping sessions.
 - The delivery age counts from the last time a session delivered blocks or reached the peer's tip, a rollback the peer sends at the tip included. It is not reported before the first delivery. At the tip it grows until the next block, so read it against the network's block interval. Pull counts a batch as delivered only once the apply stage's queue took all of it, so a full queue stops deliveries too: a growing age means a slow peer or an apply stage stuck in a long unit.
@@ -181,7 +205,7 @@ Under the `dolos-core` meter; [Cache](../operations/cache#metrics) explains how 
 | `dolos.cache.entries`<br />`dolos_cache_entries` | `dolos-core` | gauge, `{entry}` | `namespace`, `tier` | Entries held |
 | `dolos.cache.bytes`<br />`dolos_cache_bytes` | `dolos-core` | gauge, `By` | `namespace`, `tier` | Bytes held |
 
-- `namespace` is a registered cache namespace: `totals`, `assets`, `pool-registrations`, `pool-blocks`, `live-stake`, and the `drep-offchain`, `proposal-offchain` and `pool-offchain` namespaces and their `-failures` namespaces.
+- `namespace` is a registered cache namespace: `totals`, `assets`, `pool-registrations`, `pool-blocks`, `live-stake`, `drep-delegators`, `token-registry`, `token-registry-failures`, and the `drep-offchain`, `proposal-offchain` and `pool-offchain` namespaces and their `-failures` namespaces.
 - `tier` is `memory` or `disk`. Evictions are the memory tier's; the disk tier's own are not counted.
 - A fill is the computation of an answer after a miss on every tier, a failed one included; its duration is how long the computation took.
 

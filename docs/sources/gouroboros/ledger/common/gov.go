@@ -134,7 +134,10 @@ func (vps *VotingProcedures) UnmarshalCBOR(cborData []byte) error {
 	type tVotingProcedures VotingProcedures
 	var tmp tVotingProcedures
 	if _, err := cbor.Decode(cborData, &tmp); err != nil {
-		return err
+		return fmt.Errorf(
+			"VotingProcedures.UnmarshalCBOR: decode tVotingProcedures: %w",
+			err,
+		)
 	}
 	if len(tmp) == 0 {
 		return errors.New("voting procedures cannot be empty")
@@ -156,7 +159,10 @@ func (vps *VotingProcedures) UnmarshalCBOR(cborData []byte) error {
 			"voting procedure action map",
 			govActionIdLogicalKey,
 		); err != nil {
-			return err
+			return fmt.Errorf(
+				"VotingProcedures.UnmarshalCBOR: validate logical map keys: %w",
+				err,
+			)
 		}
 	}
 	if err := validateLogicalMapKeys(
@@ -164,7 +170,10 @@ func (vps *VotingProcedures) UnmarshalCBOR(cborData []byte) error {
 		"voting procedures",
 		voterLogicalKey,
 	); err != nil {
-		return err
+		return fmt.Errorf(
+			"VotingProcedures.UnmarshalCBOR: validate logical map keys: %w",
+			err,
+		)
 	}
 	*vps = VotingProcedures(tmp)
 	return nil
@@ -303,6 +312,24 @@ func (v *Voter) UnmarshalCBOR(cborData []byte) error {
 	}
 	if len(cborData) == 1 && (cborData[0] == 0xf6 || cborData[0] == 0xf7) {
 		return errors.New("voter cannot be CBOR null or undefined")
+	}
+	if err := ValidateCBORArrayLength(cborData, 2, "voter"); err != nil {
+		return fmt.Errorf(
+			"Voter.UnmarshalCBOR: validate cbor array length: %w",
+			err,
+		)
+	}
+	var fields []cbor.RawMessage
+	if _, err := cbor.Decode(cborData, &fields); err != nil {
+		return fmt.Errorf("decode voter: %w", err)
+	}
+	if len(fields) > 0 {
+		if err := requireUnsignedCBOR(fields[0], "voter type"); err != nil {
+			return fmt.Errorf(
+				"Voter.UnmarshalCBOR: require unsigned cbor: %w",
+				err,
+			)
+		}
 	}
 	var decoded struct {
 		cbor.StructAsArray
@@ -588,18 +615,50 @@ func (vp *VotingProcedure) UnmarshalCBOR(cborData []byte) error {
 		2,
 		"voting procedure",
 	); err != nil {
-		return err
+		return fmt.Errorf(
+			"VotingProcedure.UnmarshalCBOR: validate cbor array length: %w",
+			err,
+		)
+	}
+	// A plain integer or optional pointer reads null and undefined as its
+	// zero value, so the simple values are refused before decoding: the vote
+	// is required and the anchor, when absent, is null.
+	var fields []cbor.RawMessage
+	if _, err := cbor.Decode(cborData, &fields); err != nil {
+		return fmt.Errorf(
+			"VotingProcedure.UnmarshalCBOR: decode CBOR array: %w",
+			err,
+		)
+	}
+	if len(fields) != 2 {
+		return fmt.Errorf(
+			"voting procedure must contain 2 array elements, got %d",
+			len(fields),
+		)
+	}
+	if isCBORSimple(fields[0], 0xf6) || isCBORSimple(fields[0], 0xf7) {
+		return errors.New("voting procedure vote cannot be null or undefined")
+	}
+	if isCBORSimple(fields[1], 0xf7) {
+		return errors.New("voting procedure anchor cannot be CBOR undefined")
 	}
 	type tVotingProcedure VotingProcedure
 	var tmp tVotingProcedure
 	if _, err := cbor.Decode(cborData, &tmp); err != nil {
-		return err
+		return fmt.Errorf(
+			"VotingProcedure.UnmarshalCBOR: decode tVotingProcedure: %w",
+			err,
+		)
 	}
 	if tmp.Vote > GovVoteAbstain {
 		return fmt.Errorf("invalid vote type: %d", tmp.Vote)
 	}
 	*vp = VotingProcedure(tmp)
 	return nil
+}
+
+func isCBORSimple(raw []byte, value byte) bool {
+	return len(raw) == 1 && raw[0] == value
 }
 
 func cloneVotingProcedure(vp VotingProcedure) VotingProcedure {
@@ -648,7 +707,10 @@ func (a *GovAnchor) UnmarshalJSON(data []byte) error {
 
 func (a GovAnchor) MarshalCBOR() ([]byte, error) {
 	if err := validateGovAnchorURL(a.Url); err != nil {
-		return nil, err
+		return nil, fmt.Errorf(
+			"GovAnchor.MarshalCBOR: validate gov anchor url: %w",
+			err,
+		)
 	}
 	return cbor.Encode([]any{a.Url, a.DataHash[:]})
 }
@@ -663,7 +725,10 @@ func (a *GovAnchor) ToPlutusData() data.PlutusData {
 // NewGovAnchor builds a GovAnchor from a URL and a 32-byte data hash.
 func NewGovAnchor(url string, dataHash []byte) (GovAnchor, error) {
 	if err := validateGovAnchorURL(url); err != nil {
-		return GovAnchor{}, err
+		return GovAnchor{}, fmt.Errorf(
+			"NewGovAnchor: validate gov anchor url: %w",
+			err,
+		)
 	}
 	if len(dataHash) != 32 {
 		return GovAnchor{}, fmt.Errorf(
@@ -829,7 +894,7 @@ func NewGovActionId(txId []byte, idx uint32) (GovActionId, error) {
 
 type ProposalProcedure interface {
 	isProposalProcedure()
-	ToPlutusData() data.PlutusData
+	ToPlutusData() (data.PlutusData, error)
 	Deposit() uint64
 	RewardAccount() Address
 	GovAction() GovAction
@@ -856,7 +921,7 @@ const (
 
 type GovAction interface {
 	isGovAction()
-	ToPlutusData() data.PlutusData
+	ToPlutusData() (data.PlutusData, error)
 }
 
 // GovActionWithPolicy is an optional interface for governance actions that have a policy script
@@ -888,7 +953,7 @@ type HardForkInitiationGovAction struct {
 	}
 }
 
-func (a HardForkInitiationGovAction) ToPlutusData() data.PlutusData {
+func (a HardForkInitiationGovAction) ToPlutusData() (data.PlutusData, error) {
 	actionId := data.NewConstr(1)
 	if a.ActionId != nil {
 		actionId = data.NewConstr(0, a.ActionId.ToPlutusData())
@@ -904,7 +969,7 @@ func (a HardForkInitiationGovAction) ToPlutusData() data.PlutusData {
 				new(big.Int).SetUint64(uint64(a.ProtocolVersion.Minor)),
 			),
 		),
-	)
+	), nil
 }
 
 func (a HardForkInitiationGovAction) isGovAction() {}
@@ -938,11 +1003,17 @@ func (a *TreasuryWithdrawalGovAction) UnmarshalCBOR(cborData []byte) error {
 		3,
 		"treasury withdrawal governance action",
 	); err != nil {
-		return err
+		return fmt.Errorf(
+			"TreasuryWithdrawalGovAction.UnmarshalCBOR: validate cbor array length: %w",
+			err,
+		)
 	}
 	fields := make([]cbor.RawMessage, 3)
 	if _, err := cbor.Decode(cborData, &fields); err != nil {
-		return err
+		return fmt.Errorf(
+			"TreasuryWithdrawalGovAction.UnmarshalCBOR: decode CBOR array: %w",
+			err,
+		)
 	}
 	var rawWithdrawals map[*Address]cbor.RawMessage
 	if _, err := cbor.Decode(fields[1], &rawWithdrawals); err != nil {
@@ -967,12 +1038,18 @@ func (a *TreasuryWithdrawalGovAction) UnmarshalCBOR(cborData []byte) error {
 		Blake2b224Size,
 		"treasury withdrawal policy hash",
 	); err != nil {
-		return err
+		return fmt.Errorf(
+			"TreasuryWithdrawalGovAction.UnmarshalCBOR: validate null or fixed length byte string cbor: %w",
+			err,
+		)
 	}
 	type tTreasuryWithdrawalGovAction TreasuryWithdrawalGovAction
 	var tmp tTreasuryWithdrawalGovAction
 	if _, err := cbor.Decode(cborData, &tmp); err != nil {
-		return err
+		return fmt.Errorf(
+			"TreasuryWithdrawalGovAction.UnmarshalCBOR: decode tTreasuryWithdrawalGovAction: %w",
+			err,
+		)
 	}
 	if err := ValidateWithdrawalAddresses(tmp.Withdrawals); err != nil {
 		return fmt.Errorf("treasury withdrawal: %w", err)
@@ -1010,7 +1087,7 @@ func (a TreasuryWithdrawalGovAction) MarshalCBOR() ([]byte, error) {
 	})
 }
 
-func (a TreasuryWithdrawalGovAction) ToPlutusData() data.PlutusData {
+func (a TreasuryWithdrawalGovAction) ToPlutusData() (data.PlutusData, error) {
 	pairs := make([][2]data.PlutusData, 0, len(a.Withdrawals))
 	for _, addr := range SortRewardAccountAddresses(a.Withdrawals) {
 		amount := a.Withdrawals[addr]
@@ -1029,7 +1106,7 @@ func (a TreasuryWithdrawalGovAction) ToPlutusData() data.PlutusData {
 	return data.NewConstr(2,
 		data.NewMap(pairs),
 		policyHash,
-	)
+	), nil
 }
 
 func (a TreasuryWithdrawalGovAction) isGovAction() {}
@@ -1079,14 +1156,14 @@ type NoConfidenceGovAction struct {
 	ActionId *GovActionId
 }
 
-func (a NoConfidenceGovAction) ToPlutusData() data.PlutusData {
+func (a NoConfidenceGovAction) ToPlutusData() (data.PlutusData, error) {
 	actionId := data.NewConstr(1)
 	if a.ActionId != nil {
 		actionId = data.NewConstr(0, a.ActionId.ToPlutusData())
 	}
 	return data.NewConstr(3,
 		actionId,
-	)
+	), nil
 }
 
 func (a NoConfidenceGovAction) isGovAction() {}
@@ -1141,7 +1218,10 @@ func (a UpdateCommitteeGovAction) MarshalCBOR() ([]byte, error) {
 			var err error
 			encodedCredential, err = cbor.Encode(credential)
 			if err != nil {
-				return nil, fmt.Errorf("encode update committee credential: %w", err)
+				return nil, fmt.Errorf(
+					"encode update committee credential: %w",
+					err,
+				)
 			}
 		}
 		encodedEpoch, err := cbor.Encode(a.CredEpochs[credential])
@@ -1167,13 +1247,19 @@ func (a *UpdateCommitteeGovAction) UnmarshalCBOR(cborData []byte) error {
 		5,
 		"update committee governance action",
 	); err != nil {
-		return err
+		return fmt.Errorf(
+			"UpdateCommitteeGovAction.UnmarshalCBOR: validate cbor array length: %w",
+			err,
+		)
 	}
-	// The quorum is checked on its raw components before the struct decode
-	// reduces it with big.Rat.SetFrac, whose cost is quadratic in their size.
+	// The quorum's raw components are checked against the Word64 domain
+	// first, which bounds their reduction far more tightly than cbor.Rat does.
 	var fields []cbor.RawMessage
 	if _, err := cbor.Decode(cborData, &fields); err != nil {
-		return err
+		return fmt.Errorf(
+			"UpdateCommitteeGovAction.UnmarshalCBOR: decode CBOR array: %w",
+			err,
+		)
 	}
 	if len(fields) != 5 {
 		return errors.New(
@@ -1186,11 +1272,17 @@ func (a *UpdateCommitteeGovAction) UnmarshalCBOR(cborData []byte) error {
 	type tUpdateCommitteeGovAction UpdateCommitteeGovAction
 	var tmp tUpdateCommitteeGovAction
 	if _, err := cbor.Decode(cborData, &tmp); err != nil {
-		return err
+		return fmt.Errorf(
+			"UpdateCommitteeGovAction.UnmarshalCBOR: decode tUpdateCommitteeGovAction: %w",
+			err,
+		)
 	}
 	decoded := UpdateCommitteeGovAction(tmp)
 	if err := decoded.Validate(); err != nil {
-		return err
+		return fmt.Errorf(
+			"UpdateCommitteeGovAction.UnmarshalCBOR: validate: %w",
+			err,
+		)
 	}
 	*a = decoded
 	return nil
@@ -1212,13 +1304,19 @@ func (a *UpdateCommitteeGovAction) Validate() error {
 		a.CredEpochs,
 		"update committee credential epochs",
 	); err != nil {
-		return err
+		return fmt.Errorf(
+			"UpdateCommitteeGovAction.Validate: validate credential map keys: %w",
+			err,
+		)
 	}
 	seen := make(map[string]struct{}, len(a.Credentials))
 	for _, credential := range a.Credentials {
 		key, err := credentialLogicalKey(&credential)
 		if err != nil {
-			return err
+			return fmt.Errorf(
+				"UpdateCommitteeGovAction.Validate: credential logical key: %w",
+				err,
+			)
 		}
 		if _, exists := seen[key]; exists {
 			return fmt.Errorf(
@@ -1238,7 +1336,7 @@ func (a *UpdateCommitteeGovAction) Validate() error {
 	return nil
 }
 
-func (a UpdateCommitteeGovAction) ToPlutusData() data.PlutusData {
+func (a UpdateCommitteeGovAction) ToPlutusData() (data.PlutusData, error) {
 	actionId := data.NewConstr(1)
 	if a.ActionId != nil {
 		actionId = data.NewConstr(0, a.ActionId.ToPlutusData())
@@ -1299,7 +1397,7 @@ func (a UpdateCommitteeGovAction) ToPlutusData() data.PlutusData {
 			data.NewInteger(num),
 			data.NewInteger(den),
 		),
-	)
+	), nil
 }
 
 func committeeCredentialLess(a, b Credential) bool {
@@ -1342,7 +1440,10 @@ func NewUpdateCommitteeGovAction(
 		Quorum:      quorum,
 	}
 	if err := action.Validate(); err != nil {
-		return nil, err
+		return nil, fmt.Errorf(
+			"NewUpdateCommitteeGovAction: validate update committee gov action: %w",
+			err,
+		)
 	}
 	return action, nil
 }
@@ -1364,11 +1465,17 @@ func (a *NewConstitutionGovAction) UnmarshalCBOR(cborData []byte) error {
 		3,
 		"new constitution governance action",
 	); err != nil {
-		return err
+		return fmt.Errorf(
+			"NewConstitutionGovAction.UnmarshalCBOR: validate cbor array length: %w",
+			err,
+		)
 	}
 	fields := make([]cbor.RawMessage, 3)
 	if _, err := cbor.Decode(cborData, &fields); err != nil {
-		return err
+		return fmt.Errorf(
+			"NewConstitutionGovAction.UnmarshalCBOR: decode CBOR array: %w",
+			err,
+		)
 	}
 	if len(fields[1]) == 1 && fields[1][0] == 0xf7 {
 		return errors.New(
@@ -1380,29 +1487,41 @@ func (a *NewConstitutionGovAction) UnmarshalCBOR(cborData []byte) error {
 		2,
 		"constitution",
 	); err != nil {
-		return err
+		return fmt.Errorf(
+			"NewConstitutionGovAction.UnmarshalCBOR: validate definite cbor array length: %w",
+			err,
+		)
 	}
 	constitution := make([]cbor.RawMessage, 2)
 	if _, err := cbor.Decode(fields[2], &constitution); err != nil {
-		return err
+		return fmt.Errorf(
+			"NewConstitutionGovAction.UnmarshalCBOR: decode CBOR array: %w",
+			err,
+		)
 	}
 	if err := ValidateNullOrFixedLengthByteStringCBOR(
 		constitution[1],
 		Blake2b224Size,
 		"constitution script hash",
 	); err != nil {
-		return err
+		return fmt.Errorf(
+			"NewConstitutionGovAction.UnmarshalCBOR: validate null or fixed length byte string cbor: %w",
+			err,
+		)
 	}
 	type tNewConstitutionGovAction NewConstitutionGovAction
 	var decoded tNewConstitutionGovAction
 	if _, err := cbor.Decode(cborData, &decoded); err != nil {
-		return err
+		return fmt.Errorf(
+			"NewConstitutionGovAction.UnmarshalCBOR: decode tNewConstitutionGovAction: %w",
+			err,
+		)
 	}
 	*a = NewConstitutionGovAction(decoded)
 	return nil
 }
 
-func (a NewConstitutionGovAction) ToPlutusData() data.PlutusData {
+func (a NewConstitutionGovAction) ToPlutusData() (data.PlutusData, error) {
 	actionId := data.NewConstr(1)
 	if a.ActionId != nil {
 		actionId = data.NewConstr(0, a.ActionId.ToPlutusData())
@@ -1419,7 +1538,7 @@ func (a NewConstitutionGovAction) ToPlutusData() data.PlutusData {
 		data.NewConstr(0,
 			scriptHash,
 		),
-	)
+	), nil
 }
 
 func (a NewConstitutionGovAction) isGovAction() {}
@@ -1453,8 +1572,8 @@ type InfoGovAction struct {
 	Type uint
 }
 
-func (a InfoGovAction) ToPlutusData() data.PlutusData {
-	return data.NewConstr(6)
+func (a InfoGovAction) ToPlutusData() (data.PlutusData, error) {
+	return data.NewConstr(6), nil
 }
 
 func (a InfoGovAction) isGovAction() {}

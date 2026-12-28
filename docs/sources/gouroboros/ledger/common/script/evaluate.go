@@ -15,6 +15,7 @@
 package script
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -35,10 +36,45 @@ func EvaluatePlutusScripts(
 	era string,
 	budget *common.ExUnits,
 ) (map[common.RedeemerKey]common.ExUnits, error) {
+	results, err := EvaluatePlutusScriptsWithLogs(
+		tx,
+		ls,
+		protocolMajor,
+		costModels,
+		maxPlutusVersion,
+		era,
+		budget,
+	)
+	if err != nil {
+		return nil, fmt.Errorf(
+			"EvaluatePlutusScripts: evaluate plutus scripts with logs: %w",
+			err,
+		)
+	}
+	used := make(map[common.RedeemerKey]common.ExUnits, len(results))
+	for key, result := range results {
+		used[key] = result.ExUnits
+	}
+	return used, nil
+}
+
+// EvaluatePlutusScriptsWithLogs is EvaluatePlutusScripts that also returns
+// each script's trace messages. A script failure is returned as a
+// common.PlutusScriptFailedError carrying the messages traced before it,
+// together with the results of the scripts that succeeded before it.
+func EvaluatePlutusScriptsWithLogs(
+	tx common.Transaction,
+	ls common.LedgerState,
+	protocolMajor uint,
+	costModels map[uint][]int64,
+	maxPlutusVersion uint,
+	era string,
+	budget *common.ExUnits,
+) (map[common.RedeemerKey]common.PlutusScriptEvaluation, error) {
 	if tx == nil {
 		return nil, errors.New("nil transaction")
 	}
-	used := make(map[common.RedeemerKey]common.ExUnits)
+	used := make(map[common.RedeemerKey]common.PlutusScriptEvaluation)
 	witnesses := tx.Witnesses()
 	if witnesses == nil {
 		return used, nil
@@ -60,7 +96,10 @@ func EvaluatePlutusScripts(
 	// Resolve all inputs (regular + reference) for building script context
 	inputsResolved, refInputsResolved, err := ResolveTxInputs(tx, ls)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf(
+			"EvaluatePlutusScriptsWithLogs: resolve tx inputs: %w",
+			err,
+		)
 	}
 	resolvedInputs := ConcatResolvedInputs(
 		inputsResolved,
@@ -111,6 +150,13 @@ func EvaluatePlutusScripts(
 		witnessDatums[datum.Hash()] = &datum
 	}
 
+	// A script failure is held back rather than returned so that the
+	// remaining redeemers still resolve their purposes and build their script
+	// contexts: the reference ledger translates every context before running
+	// any script, so a later translation error takes precedence over an
+	// earlier execution failure. Scripts after the first failure are not run.
+	var firstFailure *common.PlutusScriptFailedError
+
 	// Execute each redeemer's script
 	for redeemerKey, redeemerValue := range redeemers.Iter() {
 		// Build script purpose for this redeemer
@@ -127,8 +173,13 @@ func EvaluatePlutusScripts(
 			protocolMajor,
 		)
 		if err != nil {
-			// Redeemer doesn't match any valid purpose (index out of bounds, etc.)
-			return nil, common.ExtraRedeemerError{RedeemerKey: redeemerKey}
+			// Only a redeemer that matches no purpose (index out of
+			// bounds, etc.) is extra; any other error, such as an
+			// unconvertible proposal, is a context construction failure.
+			if _, ok := errors.AsType[UnmatchedRedeemerError](err); ok {
+				return nil, common.ExtraRedeemerError{RedeemerKey: redeemerKey}
+			}
+			return nil, common.ScriptContextConstructionError{Err: err}
 		}
 
 		// Check if the purpose actually requires a script
@@ -192,6 +243,7 @@ func EvaluatePlutusScripts(
 		// Execute based on script version
 		var execErr error
 		var usedUnits common.ExUnits
+		var logs []string
 		switch s := plutusScript.(type) {
 		case common.PlutusV4Script:
 			return nil, common.PlutusScriptValidationUnsupportedError{Era: era}
@@ -228,7 +280,10 @@ func EvaluatePlutusScripts(
 				ExUnits: redeemerValue.ExUnits,
 			}
 			ctx := NewScriptContextV3(txInfoV3Cached, redeemer, purpose)
-			ctxData := ctx.ToPlutusData()
+			ctxData, err := ctx.ToPlutusData()
+			if err != nil {
+				return nil, common.ScriptContextConstructionError{Err: err}
+			}
 			evalContext, err := common.PooledEvalContext(
 				lang.LanguageVersionV3,
 				protocolMajor,
@@ -237,7 +292,15 @@ func EvaluatePlutusScripts(
 			if err != nil {
 				return nil, fmt.Errorf("build evaluation context: %w", err)
 			}
-			usedUnits, execErr = s.Evaluate(ctxData, units, evalContext)
+			if firstFailure != nil {
+				continue
+			}
+			usedUnits, logs, execErr = s.EvaluateContextWithLogs(
+				context.Background(),
+				ctxData,
+				units,
+				evalContext,
+			)
 		case common.PlutusV2Script:
 			if maxPlutusVersion < 2 {
 				return nil, common.PlutusScriptValidationUnsupportedError{Era: era}
@@ -265,7 +328,10 @@ func EvaluatePlutusScripts(
 			}
 			// Build V1V2 context
 			ctx := NewScriptContextV1V2(txInfoV2Cached, purpose)
-			ctxData := ctx.ToPlutusData()
+			ctxData, err := ctx.ToPlutusData()
+			if err != nil {
+				return nil, common.ScriptContextConstructionError{Err: err}
+			}
 			evalContext, err := common.PooledEvalContext(
 				lang.LanguageVersionV2,
 				protocolMajor,
@@ -274,7 +340,17 @@ func EvaluatePlutusScripts(
 			if err != nil {
 				return nil, fmt.Errorf("build evaluation context: %w", err)
 			}
-			usedUnits, execErr = s.Evaluate(datum, data.NormalizeShared(redeemerValue.Data.Data), ctxData, units, evalContext)
+			if firstFailure != nil {
+				continue
+			}
+			usedUnits, logs, execErr = s.EvaluateContextWithLogs(
+				context.Background(),
+				datum,
+				data.NormalizeShared(redeemerValue.Data.Data),
+				ctxData,
+				units,
+				evalContext,
+			)
 		case common.PlutusV1Script:
 			if maxPlutusVersion < 1 {
 				return nil, common.PlutusScriptValidationUnsupportedError{Era: era}
@@ -302,7 +378,10 @@ func EvaluatePlutusScripts(
 			}
 			// Build V1V2 context
 			ctx := NewScriptContextV1V2(txInfoV1Cached, purpose)
-			ctxData := ctx.ToPlutusData()
+			ctxData, err := ctx.ToPlutusData()
+			if err != nil {
+				return nil, common.ScriptContextConstructionError{Err: err}
+			}
 			evalContext, err := common.PooledEvalContext(
 				lang.LanguageVersionV1,
 				protocolMajor,
@@ -311,21 +390,39 @@ func EvaluatePlutusScripts(
 			if err != nil {
 				return nil, fmt.Errorf("build evaluation context: %w", err)
 			}
-			usedUnits, execErr = s.Evaluate(datum, data.NormalizeShared(redeemerValue.Data.Data), ctxData, units, evalContext)
+			if firstFailure != nil {
+				continue
+			}
+			usedUnits, logs, execErr = s.EvaluateContextWithLogs(
+				context.Background(),
+				datum,
+				data.NormalizeShared(redeemerValue.Data.Data),
+				ctxData,
+				units,
+				evalContext,
+			)
 		default:
 			continue
 		}
 
 		if execErr != nil {
-			return nil, common.PlutusScriptFailedError{
+			firstFailure = &common.PlutusScriptFailedError{
 				ScriptHash: scriptHash,
 				Tag:        redeemerKey.Tag,
 				Index:      redeemerKey.Index,
 				Err:        execErr,
+				Logs:       logs,
 			}
+			continue
 		}
-		used[redeemerKey] = usedUnits
+		used[redeemerKey] = common.PlutusScriptEvaluation{
+			ExUnits: usedUnits,
+			Logs:    logs,
+		}
 	}
 
+	if firstFailure != nil {
+		return used, *firstFailure
+	}
 	return used, nil
 }

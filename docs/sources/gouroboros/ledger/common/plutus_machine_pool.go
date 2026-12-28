@@ -18,7 +18,9 @@ import (
 	"container/list"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"weak"
@@ -78,6 +80,7 @@ type evalContextCacheEntry struct {
 // its machine pool entry is removed once that caller releases it (see
 // machinePools).
 var evalContextCache = struct {
+	// Mutex guards entries and recency.
 	sync.Mutex
 	entries map[evalContextKey]*list.Element // value: *evalContextCacheEntry
 	recency list.List                        // front: most recently used
@@ -154,7 +157,10 @@ func PooledEvalContext(
 		costModelParams,
 	)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf(
+			"PooledEvalContext: cek new eval context: %w",
+			err,
+		)
 	}
 	return loadOrStoreEvalContext(key, built), nil
 }
@@ -197,6 +203,7 @@ type machineCheckoutKey struct {
 // values copied out of the EvalContext. The entry, with its idle Machines, is
 // removed once the EvalContext is collected (see machinePools).
 type machinePoolEntry struct {
+	// mu guards idle.
 	mu          sync.Mutex
 	idle        []*cek.Machine[syn.DeBruijn]
 	constructed atomic.Int64
@@ -324,7 +331,8 @@ func releaseMachine(
 // runPooledPreparedContext is runPooledMachineContext for a prepared program:
 // cek.RunPreparedScriptContext evaluates it exactly like RunScriptContext but
 // skips the structure walk of the program, which was checked when it was
-// prepared.
+// prepared. It also returns the program's trace messages, or nil when it
+// traced none.
 func runPooledPreparedContext(
 	ctx context.Context,
 	version lang.LanguageVersion,
@@ -332,7 +340,7 @@ func runPooledPreparedContext(
 	budget cek.ExBudget,
 	program *cek.PreparedProgram,
 	trustedDataArguments ...data.PlutusData,
-) (cek.ExBudget, bool, error) {
+) (cek.ExBudget, []string, bool, error) {
 	machine := checkoutMachineWithBudget(version, evalContext, budget)
 	isUnit, runErr := cek.RunPreparedScriptContext(
 		ctx,
@@ -341,6 +349,12 @@ func runPooledPreparedContext(
 		trustedDataArguments...,
 	)
 	consumed := budget.Sub(&machine.ExBudget)
+	// Copied before release: the next Run on this Machine truncates and
+	// reuses the Logs backing array.
+	var logs []string
+	if len(machine.Logs) > 0 {
+		logs = slices.Clone(machine.Logs)
+	}
 	releaseMachine(version, evalContext, machine)
-	return consumed, isUnit, runErr
+	return consumed, logs, isUnit, runErr
 }

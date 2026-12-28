@@ -96,7 +96,9 @@ await lucid.selectWallet(walletApi);
 import { BrowserWallet } from "@meshsdk/wallet";
 import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("key");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const wallet = await BrowserWallet.enable("eternl");
 const builder = new TxBuilder({ network: "preprod", provider }); // holds no wallet: each build names its payer
 ```

@@ -28,7 +28,9 @@ npm install @meshsdk/contract @meshsdk/core @meshsdk/wallet
 import { MeshHelloWorldContract } from "@meshsdk/contract";
 import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<Your-API-Key>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 const builder = new TxBuilder({ network: "preprod", provider });
 
@@ -106,7 +108,9 @@ import { MeshHelloWorldContract } from "@meshsdk/contract";
 import { BlockfrostProvider, TxBuilder, Asset } from "@meshsdk/core";
 
 // Initialize provider and contract
-const provider = new BlockfrostProvider("<Your-API-Key>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 const builder = new TxBuilder({ network: "preprod", provider });
 
@@ -161,7 +165,9 @@ import { MeshHelloWorldContract } from "@meshsdk/contract";
 import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider and contract
-const provider = new BlockfrostProvider("<Your-API-Key>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 const builder = new TxBuilder({ network: "preprod", provider });
 
@@ -199,7 +205,9 @@ async function helloWorldDemo() {
   const wallet = await BrowserWallet.enable("eternl");
 
   // Initialize provider
-  const provider = new BlockfrostProvider("<Your-API-Key>");
+  const provider = new BlockfrostProvider(
+    "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+  );
 
   const builder = new TxBuilder({ network: "preprod", provider });
 

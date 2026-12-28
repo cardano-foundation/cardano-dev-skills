@@ -302,7 +302,9 @@ import {
 import { MeshWallet } from "@meshsdk/wallet";
 import blueprint from "./plutus.json";
 
-const provider = new BlockfrostProvider("YOUR_BLOCKFROST_API_KEY");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const builder = new TxBuilder({ network: "preprod", provider });
 
 // Initialize wallet

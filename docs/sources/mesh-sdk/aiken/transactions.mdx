@@ -152,7 +152,9 @@ async function lockAssets(wallet: BrowserWallet, amount: string) {
   };
 
   // Initialize provider for fee calculation
-  const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+  const provider = new BlockfrostProvider(
+    "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+  );
 
   // Build transaction: the wallet's UTXOs pay, and its change address gets the change
   const builder = new TxBuilder({ network: "preprod", provider });
@@ -188,7 +190,9 @@ Query the script address for UTXOs matching your datum hash.
 import { resolveDataHash, BlockfrostProvider } from "@meshsdk/core";
 
 async function findLockedUtxo(scriptAddress: string, datum: Data) {
-  const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+  const provider = new BlockfrostProvider(
+    "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+  );
 
   // Fetch all UTXOs at script address
   const utxos = await provider.fetchAddressUTxOs(scriptAddress, "lovelace");
@@ -233,7 +237,9 @@ import { BrowserWallet } from "@meshsdk/wallet";
 async function redeemAssets(wallet: BrowserWallet) {
   const { script, scriptAddress } = getScript();
   const { address, hash } = await getWalletInfo(wallet);
-  const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+  const provider = new BlockfrostProvider(
+    "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+  );
 
   // Recreate datum (must match what was locked)
   const datum: Data = {
@@ -306,10 +312,12 @@ import blueprint from "./hello_world/plutus.json";
 
 // Configuration
 const NETWORK_ID = 0; // 0 = testnet, 1 = mainnet
-const BLOCKFROST_API_KEY = "<YOUR_API_KEY>";
+const DEMETER_API_KEY = "<YOUR_DEMETER_API_KEY>";
 
 // Initialize provider and builder (preprod: network ID 0)
-const provider = new BlockfrostProvider(BLOCKFROST_API_KEY);
+const provider = new BlockfrostProvider(
+  `https://${DEMETER_API_KEY}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`,
+);
 const builder = new TxBuilder({ network: "preprod", provider });
 
 // Script helpers

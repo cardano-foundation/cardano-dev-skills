@@ -108,7 +108,9 @@ import { BlockfrostProvider, OgmiosProvider, TxBuilder } from "@meshsdk/core";
 
 const provider = new OgmiosProvider("http://localhost:1337");
 // OgmiosProvider only evaluates and submits: another provider reads the chain
-const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
+const fetcher = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const builder = new TxBuilder({
   network: "preprod",
   provider: fetcher,
@@ -188,7 +190,9 @@ async function interactWithSmartContract() {
   const ogmios = new OgmiosProvider("http://localhost:1337");
 
   // Use another provider for data fetching (Ogmios doesn't support queries)
-  const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
+  const fetcher = new BlockfrostProvider(
+    "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+  );
 
   // Initialize wallet
   const wallet = new MeshWallet({

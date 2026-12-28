@@ -39,7 +39,7 @@ Multi-signature (multi-sig) transactions require multiple parties to sign before
 
 - A Next.js application with Mesh SDK (see <Link href="/guides/nextjs">Next.js guide</Link>)
 - A server-side wallet (mnemonic or CLI keys)
-- A Blockfrost API key
+- A Demeter API key for a Blockfrost port on preprod ([create one free](https://demeter.run/docs/blockfrost))
 
 ### Time to complete
 
@@ -168,7 +168,7 @@ import type { UTxO, AssetMetadata } from "@meshsdk/core";
 
 // Server wallet configuration (never expose in client)
 const MNEMONIC = process.env.MINTING_WALLET_MNEMONIC!;
-const BLOCKFROST_KEY = process.env.BLOCKFROST_KEY!;
+const DEMETER_API_KEY = process.env.DEMETER_API_KEY!;
 const BANK_ADDRESS = process.env.BANK_WALLET_ADDRESS!;
 const MINTING_FEE = 5_000_000n;
 
@@ -179,7 +179,9 @@ export async function POST(request: Request) {
   };
 
   // Initialize provider and application wallet
-  const provider = new BlockfrostProvider(BLOCKFROST_KEY);
+  const provider = new BlockfrostProvider(
+    `https://${DEMETER_API_KEY}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`,
+  );
 
   const appWallet = new MeshWallet({
     networkId: 0,
@@ -246,7 +248,7 @@ import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 import { MeshWallet } from "@meshsdk/wallet";
 
 const MNEMONIC = process.env.MINTING_WALLET_MNEMONIC!;
-const BLOCKFROST_KEY = process.env.BLOCKFROST_KEY!;
+const DEMETER_API_KEY = process.env.DEMETER_API_KEY!;
 
 export async function POST(request: Request) {
   const { unsignedTx, signedTx } = await request.json() as {
@@ -254,7 +256,9 @@ export async function POST(request: Request) {
     signedTx: string;
   };
 
-  const provider = new BlockfrostProvider(BLOCKFROST_KEY);
+  const provider = new BlockfrostProvider(
+    `https://${DEMETER_API_KEY}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`,
+  );
   const builder = new TxBuilder({ network: "preprod", provider });
 
   const appWallet = new MeshWallet({
@@ -286,7 +290,7 @@ export async function POST(request: Request) {
 Create `.env.local`:
 
 ```bash
-BLOCKFROST_KEY=your_blockfrost_preprod_key
+DEMETER_API_KEY=your_demeter_preprod_api_key
 MINTING_WALLET_MNEMONIC=your twenty four word mnemonic phrase for the minting wallet
 BANK_WALLET_ADDRESS=addr_test1your_bank_address_for_collecting_fees
 ```

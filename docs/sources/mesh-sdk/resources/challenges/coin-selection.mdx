@@ -87,7 +87,9 @@ npm install @meshsdk/core @meshsdk/wallet @meshsdk/react
 import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 import { BrowserWallet } from "@meshsdk/wallet";
 
-const provider = new BlockfrostProvider("<your-api-key>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const wallet = await BrowserWallet.enable("eternl");
 
 const builder = new TxBuilder({ network: "preprod", provider });

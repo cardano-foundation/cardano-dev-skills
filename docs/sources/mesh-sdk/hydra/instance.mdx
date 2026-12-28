@@ -33,7 +33,9 @@ import { BlockfrostProvider } from "@meshsdk/core";
 import { MeshWallet } from "@meshsdk/wallet";
 
 // Set up providers
-const blockfrost = new BlockfrostProvider("<YOUR_BLOCKFROST_KEY>");
+const blockfrost = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 const hydraProvider = new HydraProvider({
   httpUrl: "http://localhost:4001",
@@ -72,7 +74,9 @@ The `HydraInstance` constructor accepts the following options:
 import { HydraInstance, HydraProvider } from "@meshsdk/hydra";
 import { BlockfrostProvider } from "@meshsdk/core";
 
-const blockfrost = new BlockfrostProvider("<YOUR_BLOCKFROST_KEY>");
+const blockfrost = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 const hydraProvider = new HydraProvider({
   httpUrl: "http://localhost:4001",
@@ -250,7 +254,9 @@ import { BlockfrostProvider } from "@meshsdk/core";
 import { MeshWallet } from "@meshsdk/wallet";
 
 // Initialize providers
-const blockfrost = new BlockfrostProvider("<YOUR_BLOCKFROST_KEY>");
+const blockfrost = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 const hydraProvider = new HydraProvider({
   httpUrl: "http://localhost:4001",

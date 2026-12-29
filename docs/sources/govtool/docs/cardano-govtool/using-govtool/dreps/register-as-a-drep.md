@@ -10,7 +10,7 @@ description: "How to register as a DRep with GovTool: fill in your CIP-119 DRep 
 
     <div align="left"><figure><img src="/img/gitbook/Artboard%20Copy%201000.webp" alt=""><figcaption></figcaption></figure></div>
 2.  **Roles and Responsibilities**\
-    The "Roles & Responsibilities" screen explains what a DRep does, and tells you about the refundable deposit (the amount comes from the `drepDeposit` protocol parameter). If you previously retired as a DRep, this step is skipped.
+    The "Roles & Responsibilities" screen explains what a DRep does, and tells you about the refundable deposit (the amount comes from the `drepDeposit` protocol parameter). If you previously retired as a DRep, you start from "Reactivate as DRep" on your dashboard instead, and a "Register as a DRep again" screen replaces this step: click "Continue to Register again".
 
 
     <div align="left"><figure><img src="/img/gitbook/drep%20reg%202.webp" alt=""><figcaption></figcaption></figure></div>
@@ -64,12 +64,13 @@ description: "How to register as a DRep with GovTool: fill in your CIP-119 DRep 
     &#x20;
 
     <figure><img src="/img/gitbook/drep%20reg%207.webp" alt=""><figcaption></figcaption></figure>
-12. **Your transaction will be submitted to the blockchain**
+12. **Confirm**\
+    GovTool follows your transaction: "Registration transaction submitted!" while it waits for Cardano to confirm it. You can leave the page; your dashboard shows the registration once it is confirmed.
 
 
     <figure><img src="/img/gitbook/drep%20reg%208.webp" alt=""><figcaption></figcaption></figure>
 13. **Now you are registered as a DRep**\
-    The registration transaction also delegates your own Voting Power to your new DRep ID, and registers your stake key if it wasn't registered yet (which requires an additional refundable stake key deposit).
+    Once Cardano confirms it, the page says "You're now a DRep" and shows your DRep ID, with "Back to Dashboard" and "View your profile". The registration transaction also delegates your own Voting Power to your new DRep ID, and registers your stake key if it wasn't registered yet (which requires an additional refundable stake key deposit).
 
 
     <figure><img src="/img/gitbook/drep%20reg%209.webp" alt=""><figcaption></figcaption></figure>
@@ -116,7 +117,7 @@ Your transaction will be checked and submitted:
 
 <figure><img src="/img/gitbook/image%20%283%29.webp" alt=""><figcaption></figcaption></figure>
 
-You can return to the dashboard, and when the transaction is submitted, you will see your DRep registration there.
+GovTool follows the transaction on the Confirm step until it says "You're now a DRep". You can also return to the dashboard, which shows your DRep registration once it is confirmed.
 
 <figure><img src="/img/gitbook/image%20%284%29.webp" alt=""><figcaption></figcaption></figure>
 

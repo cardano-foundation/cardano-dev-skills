@@ -30,7 +30,9 @@ import { BlockfrostProvider, TxParser } from "@meshsdk/core";
 import { CardanoSDKSerializer } from "@meshsdk/core-cst";
 
 // Initialize parser
-const fetcher = new BlockfrostProvider("<YOUR_API_KEY>");
+const fetcher = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const serializer = new CardanoSDKSerializer();
 const txParser = new TxParser(serializer, fetcher);
 

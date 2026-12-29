@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"cmp"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 
@@ -30,7 +31,8 @@ var errLedgerStateUnavailable = errors.New("ledger state unavailable")
 //
 // Available holds every script the transaction makes reachable: witness-set
 // scripts plus scripts carried as a reference script on any resolved input,
-// consumed or reference. Needed holds the subset that some script purpose of
+// consumed or reference, and from Dijkstra on any output the transaction
+// creates. Needed holds the subset that some script purpose of
 // this transaction actually requires.
 //
 // The distinction matters for the Plutus language restrictions. A script that
@@ -146,6 +148,8 @@ func NewTxScriptView(
 			func() (any, error) { return newTxScriptView(tx, ls) },
 		)
 		view, _ := value.(TxScriptView)
+		// Return err as is: the scoped and unscoped views must report the
+		// same error.
 		return view, err
 	}
 	return newTxScriptView(tx, ls)
@@ -199,7 +203,7 @@ func newTxScriptView(
 		// are left unset.
 		view.Available = availableScripts(tx, resolvableInputs(tx, ls))
 		view.Needed = neededScripts(tx, view)
-		return view, err
+		return view, fmt.Errorf("newTxScriptView: resolve tx inputs: %w", err)
 	}
 	view.ResolvedInputs = inputs
 	view.ResolvedReferenceInputs = refInputs
@@ -289,8 +293,16 @@ func ResolveTxInputs(
 	return inputs, refInputs, nil
 }
 
-// availableScripts collects witness-set scripts and reference scripts from the
-// given resolved inputs, keyed by hash.
+// transactionWithScriptSupplyingOutputs is implemented by Dijkstra
+// transaction views. CIP-0172 makes the reference scripts of the outputs a
+// transaction creates available to it; earlier eras do not implement this.
+type transactionWithScriptSupplyingOutputs interface {
+	ScriptSupplyingOutputs() []lcommon.TransactionOutput
+}
+
+// availableScripts collects witness-set scripts, reference scripts from the
+// given resolved inputs and, for a Dijkstra transaction, reference scripts
+// from the outputs it creates, keyed by hash.
 func availableScripts(
 	tx lcommon.Transaction,
 	resolved []lcommon.Utxo,
@@ -326,6 +338,13 @@ func availableScripts(
 		}
 		if s := utxo.Output.ScriptRef(); s != nil {
 			out[s.Hash()] = s
+		}
+	}
+	if supplying, ok := tx.(transactionWithScriptSupplyingOutputs); ok {
+		for _, output := range supplying.ScriptSupplyingOutputs() {
+			if s := output.ScriptRef(); s != nil {
+				out[s.Hash()] = s
+			}
 		}
 	}
 	return out
@@ -496,11 +515,16 @@ func ScriptPurposes(
 			return bytes.Compare(a.Bytes(), b.Bytes())
 		})
 		for idx, policy := range policies {
-			add(
-				lcommon.RedeemerTagMint,
-				uint32(idx), // #nosec G115 -- policy count is bounded
-				ScriptPurposeMinting{PolicyId: policy},
-			)
+			// The all-zero hash is a sentinel for "no script credential" in the
+			// other purposes, but a mint policy is always a script hash, so
+			// it is never dropped here.
+			ret = append(ret, NeededScriptPurpose{
+				Key: lcommon.RedeemerKey{
+					Tag:   lcommon.RedeemerTagMint,
+					Index: uint32(idx), // #nosec G115 -- policy count is bounded
+				},
+				Purpose: ScriptPurposeMinting{PolicyId: policy},
+			})
 		}
 	}
 	for _, purpose := range certifyingPurposes(body.Certificates()) {

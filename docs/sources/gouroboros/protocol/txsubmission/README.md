@@ -59,6 +59,8 @@ The TxSubmission protocol propagates transactions between nodes. It uses a pull-
 
 A server may pipeline `RequestTxIds` (non-blocking) and `RequestTxs` behind a request the client has not answered yet, so the client can receive them while in `TxIdsNonblocking` or `Txs`. The client queues each one until the protocol returns to `Idle`, then processes it. A blocking `RequestTxIds` is never pipelined.
 
+`Server.RequestTxIds` acknowledges every identifier the server holds. `Server.RequestTxIdsWithAck` acknowledges a chosen number of the oldest outstanding identifiers instead, for a server that finished with only an oldest-first prefix of what it holds; that prefix can span several replies after an earlier partial acknowledgement, and acknowledging an identifier whose body was not fetched makes it unavailable to `RequestTxs`. A blocking request must still acknowledge everything held.
+
 ## Messages
 
 | Message | Type ID | Direction | Description |
@@ -180,6 +182,24 @@ txs, err := server.RequestTxs([]TxId{txId1, txId2})
 // Client provides transaction bodies via RequestTxsFunc callback
 ```
 
+When `RequestTxs` refuses a reply for one of the named `ReplyRejection*`
+reasons it discards the bodies and returns a `*ReplyRejectedError`. `Reason`
+names the first check the reply failed and `Bodies` is how many bodies it
+carried. A reply whose body collection exceeds the protocol limit fails
+earlier, while the message is decoded: the protocol shuts down and
+`RequestTxs` returns `ErrProtocolShuttingDown`, not a `*ReplyRejectedError`.
+Any other refusal, such as a decoder returning a different era than the body
+stated, is an untyped `ErrProtocolViolationInvalidMessage`. A typed error
+still matches `ErrProtocolViolationInvalidMessage` or
+`ErrProtocolViolationRequestExceeded` with `errors.Is`.
+
+```go
+var rejected *txsubmission.ReplyRejectedError
+if errors.As(err, &rejected) {
+    log.Printf("reply refused: %s (%d bodies)", rejected.Reason, rejected.Bodies)
+}
+```
+
 ## Transaction ID Format
 
 ```go
@@ -204,4 +224,4 @@ type TxIdAndSize struct {
 
 ## Transaction Size Limit
 
-The server refuses a `ReplyTxIds` entry that advertises a size above `MaxTxSizeBytes` (65540, `max_TX_SIZE` in the reference implementation), and a `ReplyTxs` body longer than its configured limit, as an invalid-message protocol violation. The body check runs on the raw length before the body is decoded. The limit is `Config.MaxTxSize` (`WithMaxTxSize`), normally the ledger's maximum transaction size. Zero or a negative value selects `MaxTxSizeBytes`, and a larger value is clamped to it. Advertised sizes are not checked against the configured limit, because a peer advertises the wrapped wire size of each item, a few bytes more than the body. The client validates its own `RequestTxsFunc` output against `MaxTxSizeBytes` only.
+The server refuses a `ReplyTxIds` entry that advertises a size above `MaxTxWireSizeBytes` (65572: `MaxTxSizeBytes`, 65540, the reference implementation's `max_TX_SIZE`, plus `TxSizeDiscrepancyBytes`, 32), and a `ReplyTxs` body longer than its configured limit, as an invalid-message protocol violation. The body check runs on the raw length before the body is decoded. The limit is `Config.MaxTxSize` (`WithMaxTxSize`). Zero or a negative value selects `MaxTxWireSizeBytes`, and a larger value is clamped to it. A consumer deriving `MaxTxSize` from the ledger's maximum transaction size should add `TxSizeDiscrepancyBytes` to it, because a body is longer than the size the ledger limits and a smaller value can reject maximum-size bodies. Advertised sizes are not checked against the configured limit, because a peer advertises the wrapped wire size of each item, a few bytes more than the body. The client validates its own `RequestTxsFunc` output against `MaxTxWireSizeBytes` only. A reply is bounded to `MaxDecodedTxBytes` (655720: `MaxUnackedTxIds`, 10, times `MaxTxWireSizeBytes`) decoded bytes.

@@ -56,7 +56,9 @@ import { BlockfrostProvider } from "@meshsdk/provider";
 import { chainStateFrom, createFacilitatorApp } from "@meshsdk/x402";
 import { serveMeshHttp } from "@meshsdk/x402/http";
 
-const provider = new BlockfrostProvider("<BLOCKFROST_PREPROD_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 const facilitator = createFacilitatorApp({
   fetcher: provider,

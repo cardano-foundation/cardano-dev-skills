@@ -18,6 +18,7 @@ import (
 	"fmt"
 
 	"github.com/blinklabs-io/dingo/api/ogmios"
+	"github.com/blinklabs-io/dingo/api/ogmios/nodeadapter"
 	"github.com/blinklabs-io/dingo/plugin"
 )
 
@@ -30,14 +31,38 @@ func (n *Node) startOgmiosAPI() (bool, error) {
 	if !n.apiProviderEnabled(capability, selection, port) {
 		return false, nil
 	}
+	deps := ogmios.ProviderDependencies{
+		Host:               n.config.bindAddr,
+		Logger:             n.config.logger,
+		CORSAllowedOrigins: n.config.corsAllowedOrigins,
+		Listen:             n.config.apiListenerFactory,
+		NetworkMagic:       n.config.networkMagic,
+	}
+	// Typed nils would reach the API as non-nil interfaces.
+	if n.mempool != nil {
+		deps.Mempool = n.mempool
+	}
+	if n.ledgerState != nil {
+		deps.Ledger = nodeadapter.NewLedger(n.ledgerState)
+		deps.Chain = nodeadapter.NewChain(
+			n.ledgerState, n.config.cardanoNodeConfig,
+		)
+		deps.LedgerState = nodeadapter.NewLedgerStates(
+			n.ledgerState,
+			n.config.LocalStateQueryViewMaxLifetimeDuration(),
+		)
+	}
+	if n.config.cardanoNodeConfig != nil {
+		deps.Genesis = n.config.cardanoNodeConfig
+	}
+	if n.mempool != nil && n.ledgerState != nil && n.eventBus != nil {
+		deps.MempoolMonitor = nodeadapter.NewMempoolMonitor(
+			n.mempool, n.ledgerState.Tip, n.eventBus,
+		)
+	}
 	if err := plugin.ResolveProvider(
 		n.ctx, n.pluginHost, capability, selection.Provider, selection.Config,
-		ogmios.ProviderDependencies{
-			Host:               n.config.bindAddr,
-			Logger:             n.config.logger,
-			CORSAllowedOrigins: n.config.corsAllowedOrigins,
-			Listen:             n.config.apiListenerFactory,
-		},
+		deps,
 	); err != nil {
 		return false, fmt.Errorf("start ogmios API: %w", err)
 	}

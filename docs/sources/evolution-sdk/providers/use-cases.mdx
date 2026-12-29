@@ -571,9 +571,8 @@ const resilientProvider = new ProviderWithFallback([
       baseUrl: "https://cardano-mainnet.blockfrost.io/api/v0",
       projectId: process.env.BLOCKFROST_PROJECT_ID!
     }),
-  Client.make(mainnet).withMaestro({
-      baseUrl: "https://mainnet.gomaestro-api.org/v1",
-      apiKey: process.env.MAESTRO_API_KEY!
+  Client.make(mainnet).withKoios({
+      baseUrl: "https://api.koios.rest/api/v1"
     })
 ])
 

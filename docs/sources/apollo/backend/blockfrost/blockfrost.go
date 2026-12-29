@@ -180,17 +180,9 @@ func (b *BlockFrostChainContext) GenesisParamsContext(ctx context.Context) (back
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return backend.GenesisParameters{}, err
 	}
-
-	gp := backend.GenesisParameters{
-		ActiveSlotsCoefficient: raw.ActiveSlotsCoefficient,
-		UpdateQuorum:           raw.UpdateQuorum,
-		NetworkMagic:           raw.NetworkMagic,
-		EpochLength:            raw.EpochLength,
-		MaxLovelaceSupply:      strconv.FormatInt(raw.MaxLovelaceSupply, 10),
-		SlotLength:             raw.SlotLength,
-		SlotsPerKesPeriod:      raw.SlotsPerKesPeriod,
-		MaxKesEvolutions:       raw.MaxKesEvolutions,
-		SecurityParam:          raw.SecurityParam,
+	gp, err := raw.toGenesisParams()
+	if err != nil {
+		return backend.GenesisParameters{}, fmt.Errorf("invalid blockfrost genesis: %w", err)
 	}
 
 	b.mu.Lock()
@@ -997,10 +989,31 @@ type bfGenesisParams struct {
 	NetworkMagic           int     `json:"network_magic"`
 	EpochLength            int     `json:"epoch_length"`
 	MaxLovelaceSupply      int64   `json:"max_lovelace_supply,string"`
+	SystemStart            int64   `json:"system_start"`
 	SlotLength             int     `json:"slot_length"`
 	SlotsPerKesPeriod      int     `json:"slots_per_kes_period"`
 	MaxKesEvolutions       int     `json:"max_kes_evolutions"`
 	SecurityParam          int     `json:"security_param"`
+}
+
+func (g *bfGenesisParams) toGenesisParams() (backend.GenesisParameters, error) {
+	// No network's start lies at or before the Unix epoch. The '0' case also
+	// catches the field not being present in the JSON response.
+	if g.SystemStart <= 0 {
+		return backend.GenesisParameters{}, errors.New("missing or invalid system_start")
+	}
+	return backend.GenesisParameters{
+		ActiveSlotsCoefficient: g.ActiveSlotsCoefficient,
+		UpdateQuorum:           g.UpdateQuorum,
+		NetworkMagic:           g.NetworkMagic,
+		EpochLength:            g.EpochLength,
+		MaxLovelaceSupply:      strconv.FormatInt(g.MaxLovelaceSupply, 10),
+		SystemStart:            g.SystemStart,
+		SlotLength:             g.SlotLength,
+		SlotsPerKesPeriod:      g.SlotsPerKesPeriod,
+		MaxKesEvolutions:       g.MaxKesEvolutions,
+		SecurityParam:          g.SecurityParam,
+	}, nil
 }
 
 type bfAddressUTxO struct {

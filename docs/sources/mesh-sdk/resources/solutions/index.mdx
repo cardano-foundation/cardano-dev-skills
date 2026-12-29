@@ -61,7 +61,9 @@ npm install @meshsdk/core @meshsdk/react
 ```typescript
 import { BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<your-api-key>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 ```
 
 ### 3. Add wallet connection

@@ -69,7 +69,9 @@ function App() {
 import { useWallet } from "@meshsdk/react";
 import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<your-api-key>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const builder = new TxBuilder({ network: "preprod", provider });
 
 function SendADA() {
@@ -138,7 +140,9 @@ const built = await builder.build(
 ```typescript
 import { BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("your-api-key");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const utxos = await provider.fetchAddressUTxOs("addr...");
 ```
 

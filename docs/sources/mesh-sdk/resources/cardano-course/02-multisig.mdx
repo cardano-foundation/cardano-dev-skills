@@ -21,7 +21,7 @@ Before you begin, make sure you have:
 - Completed <Link href="/resources/cardano-course/01-wallet-send-lovelace">Lesson 1: Hello World</Link>
 - A CIP-30 compatible wallet extension installed (<Link href="https://developers.cardano.org/showcase/?tags=wallet">choose one here</Link>)
 - Your wallet restored with the mnemonic from Lesson 1
-- A Blockfrost API key for preprod
+- A Demeter API key for a Blockfrost port on preprod ([create one free](https://demeter.run/docs/blockfrost))
 - Node.js 18+ installed on your machine
 
 ## Key Concepts
@@ -156,8 +156,10 @@ import {
 import type { UtxoInput } from "@meshsdk/core";
 import { MeshWallet } from "@meshsdk/wallet";
 
-// Configuration - Replace with your Blockfrost API key
-const provider = new BlockfrostProvider("YOUR_BLOCKFROST_API_KEY");
+// Configuration - Replace with your Demeter API key
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const builder = new TxBuilder({ network: "preprod", provider });
 
 const demoAssetMetadata = {
@@ -373,7 +375,9 @@ import {
 import type { UtxoInput } from "@meshsdk/core";
 import { MeshWallet } from "@meshsdk/wallet";
 
-const provider = new BlockfrostProvider("YOUR_BLOCKFROST_API_KEY");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const builder = new TxBuilder({ network: "preprod", provider });
 
 const demoAssetMetadata = {

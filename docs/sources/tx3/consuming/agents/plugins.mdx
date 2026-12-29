@@ -1,0 +1,157 @@
+---
+title: Tx3 plugins for coding agents
+description: How to install the Tx3 plugin (Skills and the local tx3-mcp server) in Claude Code, Codex, Cursor and OpenCode, and how to check that it is active.
+sidebar:
+  label: Plugins for coding agents
+  order: 5
+---
+
+Machine-readable source: [this page as raw Markdown](https://raw.githubusercontent.com/tx3-lang/docs/main/consuming/agents/plugins.mdx).
+
+The Tx3 plugin adds Tx3 to a coding agent: Claude Code, Codex, Cursor or OpenCode. It is built from one repository, [tx3-lang/tx3-skills](https://github.com/tx3-lang/tx3-skills), and this page covers version `0.2.0`.
+
+## What the plugin adds
+
+Every host gets the same core:
+
+- The **`tx3-language`** Skill, loaded when the agent reads or writes `.tx3` files: the language surface, types, Cardano-specific blocks and common mistakes.
+- The **`tx3-project`** Skill, loaded in a directory with `trix.toml`: project layout, profiles, env files, codegen, tests and the `trix` commands.
+- The local **`tx3-mcp`** server, started over stdio on your machine, with the tools `tx3_parse`, `tx3_check`, `tx3_lower`, `tx3_apply_args`, `tx3_inspect_project`, `tx3_invoke`, `tx3_examples_list` and `tx3_example_get`.
+
+Claude Code also gets the `/tx3:new`, `/tx3:check`, `/tx3:inspect`, `/tx3:explain` and `/tx3:invoke` commands and a save hook that runs `trix check` after an edit to a `.tx3` file.
+
+The plugin is for authoring and inspecting Tx3 protocols. It is not Tx3 Fluent. Fluent prepares unsigned transactions for protocols already published in the Tx3 registry; to use a published protocol from an agent, connect to Fluent as [the agent guide](/tx3/consuming/agents#connect) shows. The two can be used side by side.
+
+## Versions
+
+| Host | Plugin | Where it is published | Host version the guide names |
+| --- | --- | --- | --- |
+| Claude Code | `tx3-skills` 0.2.0 | The `tx3` catalog in [tx3-skills at v0.2.0](https://github.com/tx3-lang/tx3-skills/tree/v0.2.0) | Claude Code 2.1.331 |
+| Codex | `tx3-skills` 0.2.0 | The `tx3` catalog in [tx3-skills at v0.2.0](https://github.com/tx3-lang/tx3-skills/tree/v0.2.0) | Codex CLI 0.160.1 |
+| Cursor | `tx3-skills` 0.2.0 | Cursor Marketplace: pending (see [Cursor](#cursor)); source at [tx3-skills at cursor-v0.2.0](https://github.com/tx3-lang/tx3-skills/tree/cursor-v0.2.0) | Cursor 3.1.10 |
+| OpenCode | `opencode-tx3` 0.2.0 | npm: [opencode-tx3](https://www.npmjs.com/package/opencode-tx3) | OpenCode 1.17.14 |
+
+All four target the tx3up stable toolchain: tx3-mcp 0.5.x, trix 0.28.x and tx3c 0.25.x (checked with tx3-mcp 0.5.0, trix 0.28.0 and tx3c 0.25.0).
+
+The release matrix for 0.2.0, with the run record of each host, is published at [`docs/releases/0.2.0/README.md`](https://github.com/tx3-lang/tx3-skills/blob/main/docs/releases/0.2.0/README.md) in tx3-skills once it is merged; until then that link does not resolve, and the host versions above are the ones each host's guide in tx3-skills names.
+
+## Prerequisite: the Tx3 toolchain
+
+Every host starts `tx3-mcp` by name, so it must be on the `PATH` of the process that runs the agent. Install it, with `trix` and `tx3c`, through [tx3up](https://github.com/tx3-lang/tx3up):
+
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf \
+  https://github.com/tx3-lang/tx3up/releases/latest/download/tx3up-installer.sh | sh
+tx3up
+```
+
+`tx3up` installs the binaries in `~/.tx3/default/bin` and adds that directory to your shell profile. Open a new shell and check:
+
+```sh
+tx3-mcp --version   # tx3-mcp 0.5.0
+trix --version      # trix 0.28.0
+tx3c --version      # tx3c 0.25.0
+```
+
+Then start (or restart) the agent from a shell where those commands work.
+
+## Claude Code
+
+The tx3-skills repository is also the `tx3` plugin marketplace. Add it at the release tag, then install the plugin:
+
+```sh
+claude plugin marketplace add https://github.com/tx3-lang/tx3-skills.git#v0.2.0
+claude plugin install tx3-skills@tx3
+```
+
+Inside a session the same two steps are `/plugin marketplace add https://github.com/tx3-lang/tx3-skills.git#v0.2.0` and `/plugin install tx3-skills@tx3`.
+
+Check that it is active:
+
+```sh
+claude plugin list        # tx3-skills@tx3, Version 0.2.0, enabled
+claude mcp list           # plugin:tx3-skills:tx3: tx3-mcp - ✔ Connected
+```
+
+The tools appear as `mcp__plugin_tx3-skills_tx3__tx3_check` and so on. In a session, typing `/tx3:` lists the commands. Full guide: [tx3-skills README](https://github.com/tx3-lang/tx3-skills/tree/v0.2.0#readme).
+
+## Codex
+
+Add the Tx3 catalog at the release tag and install the plugin:
+
+```sh
+codex plugin marketplace add tx3-lang/tx3-skills --ref v0.2.0
+codex plugin add tx3-skills@tx3
+codex plugin list
+```
+
+`codex plugin list` shows `tx3-skills@tx3` as `installed, enabled` at version `0.2.0`. In a Tx3 project (trust it when Codex asks), check the server:
+
+```sh
+codex mcp get tx3
+# tx3
+#   enabled: true
+#   transport: stdio
+#   command: tx3-mcp
+```
+
+The Claude Code commands and save hook are not part of the Codex plugin. Full guide: [docs/codex.md](https://github.com/tx3-lang/tx3-skills/blob/v0.2.0/docs/codex.md).
+
+## Cursor
+
+The Cursor Marketplace listing was submitted on 2026-12-12 and is in Cursor's review. It is not listed yet. Until it is, install from source.
+
+Cursor loads plugins from `~/.cursor/plugins/local/<name>/`. Clone the repository at the Cursor release tag straight into that folder, then quit Cursor completely and reopen it:
+
+```sh
+mkdir -p ~/.cursor/plugins/local
+git clone --branch cursor-v0.2.0 https://github.com/tx3-lang/tx3-skills ~/.cursor/plugins/local/tx3-skills
+```
+
+Use a real directory there, not a symlink: Cursor rejects a local plugin whose link points outside `~/.cursor/plugins/local`.
+
+Check that it is active:
+
+1. Sign in to Cursor; while signed out, Cursor does not start plugin servers.
+2. Open **Cursor Settings → Tools & MCP**. The server appears as `plugin-tx3-skills-tx3`; turn it on if it is off. Its tool list shows the `tx3_*` tools. A red status means Cursor could not start `tx3-mcp`: launch Cursor from a terminal where `tx3-mcp --version` works, for example `cursor /path/to/your/project`.
+3. Under **Cursor Settings → Rules, Skills, Subagents**, the Skills `tx3-language` and `tx3-project` are listed.
+4. The installed version is the `version` in `~/.cursor/plugins/local/tx3-skills/.cursor-plugin/plugin.json`: `0.2.0`.
+
+The Claude Code commands and save hook are not part of the Cursor plugin. Full guide: [docs/cursor.md](https://github.com/tx3-lang/tx3-skills/blob/cursor-v0.2.0/docs/cursor.md).
+
+## OpenCode
+
+Pin the npm package in your OpenCode config, globally in `~/.config/opencode/opencode.json` or per project in `opencode.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugin": ["opencode-tx3@0.2.0"]
+}
+```
+
+OpenCode installs the package from npm the next time it starts. The plugin registers the MCP server `tx3` (running `tx3-mcp`) and the package's Skills; it keeps the rest of your config. If `tx3-mcp` is not on the `PATH` OpenCode sees, define the server with an absolute path and the plugin keeps it:
+
+```json
+{
+  "plugin": ["opencode-tx3@0.2.0"],
+  "mcp": { "tx3": { "type": "local", "command": ["/home/me/.tx3/default/bin/tx3-mcp"] } }
+}
+```
+
+Check that it is active, from a Tx3 project directory:
+
+```sh
+opencode debug skill   # lists tx3-language and tx3-project, under .../opencode-tx3/skills/
+opencode mcp list      # shows the tx3 server as connected, running tx3-mcp
+```
+
+OpenCode prefixes the tools with the server name, so they appear as `tx3_tx3_inspect_project`, `tx3_tx3_check` and so on. Full guide: [docs/opencode.md](https://github.com/tx3-lang/tx3-skills/blob/v0.2.0/docs/opencode.md).
+
+## Check it works in a project
+
+On any host, open a Tx3 project such as [transfer](https://github.com/open-tx3/acme-protocols/tree/main/transfer) and ask:
+
+> What must my application supply to call `transfer`?
+
+The agent loads the `tx3-project` Skill, calls `tx3_inspect_project` with the project directory, and names the `Sender` and `Receiver` parties and `quantity` in lovelace.

@@ -38,20 +38,17 @@ func newTransactionInputKey(input TransactionInput) transactionInputKey {
 // reference scripts at a transaction body's regular and reference inputs. An
 // input present in both sets is counted once. Distinct inputs are counted
 // separately even when they contain identical scripts.
+//
+// The ledger measures over the UTxO restricted to these inputs, so an input
+// that does not resolve contributes zero and is left to bad-input validation.
+// A regular input contributes zero whatever its lookup error. A reference
+// input contributes zero only when the lookup error wraps ErrUtxoNotFound; any
+// other reference-input lookup error is returned wrapped in a
+// ReferenceInputResolutionError, so a caller can match it to the bad-input
+// failure for the same input.
 func ConsumedReferenceScriptSize(
 	tx TransactionBody,
 	utxoState UtxoState,
-) (uint64, error) {
-	return consumedReferenceScriptSize(tx, utxoState, false)
-}
-
-// consumedReferenceScriptSize implements ConsumedReferenceScriptSize. When
-// ignoreAbsent is set, a reference input the state reports as absent with
-// ErrUtxoNotFound contributes zero instead of an error.
-func consumedReferenceScriptSize(
-	tx TransactionBody,
-	utxoState UtxoState,
-	ignoreAbsent bool,
 ) (uint64, error) {
 	if tx == nil {
 		return 0, errors.New("transaction body is nil")
@@ -88,13 +85,16 @@ func consumedReferenceScriptSize(
 		utxo, err := utxoState.UtxoById(consumedInput.input)
 		if err != nil {
 			if !consumedInput.isReference ||
-				(ignoreAbsent && errors.Is(err, ErrUtxoNotFound)) {
+				errors.Is(err, ErrUtxoNotFound) {
 				continue
 			}
 			return 0, fmt.Errorf(
 				"resolve consumed reference-script input %s: %w",
 				consumedInput.input,
-				err,
+				ReferenceInputResolutionError{
+					Input: consumedInput.input,
+					Err:   err,
+				},
 			)
 		}
 		if utxo.Output == nil || utxo.Output.ScriptRef() == nil {
@@ -191,9 +191,22 @@ func ConsumedReferenceScriptSizePerBlock(
 	if block == nil {
 		return 0, errors.New("block is nil")
 	}
+	return ConsumedReferenceScriptSizePerBlockTransactions(
+		block.Transactions(), utxoState, includeProduced, sizeTx,
+	)
+}
+
+// ConsumedReferenceScriptSizePerBlockTransactions measures an already
+// assembled block transaction view in block order.
+func ConsumedReferenceScriptSizePerBlockTransactions(
+	txs []Transaction,
+	utxoState UtxoState,
+	includeProduced bool,
+	sizeTx TransactionReferenceScriptSizeFunc,
+) (uint64, error) {
 	if sizeTx == nil {
 		sizeTx = func(tx Transaction, state UtxoState) (uint64, error) {
-			return consumedReferenceScriptSize(tx, state, true)
+			return ConsumedReferenceScriptSize(tx, state)
 		}
 	}
 	state := &blockUtxoState{
@@ -202,14 +215,17 @@ func ConsumedReferenceScriptSizePerBlock(
 		unmeasured: make(map[transactionInputKey]struct{}),
 	}
 	var total uint64
-	for _, tx := range block.Transactions() {
+	for _, tx := range txs {
 		txState := utxoState
 		if includeProduced {
 			txState = state
 		}
 		txSize, err := sizeTx(tx, txState)
 		if err != nil {
-			return 0, err
+			return 0, fmt.Errorf(
+				"ConsumedReferenceScriptSizePerBlock: size tx: %w",
+				err,
+			)
 		}
 		if total > math.MaxUint64-txSize {
 			return 0, errors.New(

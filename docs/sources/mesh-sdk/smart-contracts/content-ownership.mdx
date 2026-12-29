@@ -71,7 +71,9 @@ import { MeshContentOwnershipContract } from "@meshsdk/contract";
 import { BlockfrostProvider, TxBuilder } from "@meshsdk/core";
 
 // Initialize provider
-const provider = new BlockfrostProvider("<Your-API-Key>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 
 const builder = new TxBuilder({ network: "preprod", provider });
 
@@ -362,7 +364,9 @@ import { BrowserWallet } from "@meshsdk/wallet";
 
 async function contentOwnershipDemo() {
   const wallet = await BrowserWallet.enable("eternl");
-  const provider = new BlockfrostProvider("<Your-API-Key>");
+  const provider = new BlockfrostProvider(
+    "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+  );
 
   // Step 1: Initial Setup (ONE TIME)
   const builder = new TxBuilder({ network: "preprod", provider });

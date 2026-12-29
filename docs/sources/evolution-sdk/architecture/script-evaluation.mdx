@@ -34,7 +34,7 @@ This prediction serves two purposes: fee accuracy and submission safety. Fees de
 
 The phase runs conditionally: only when scripts exist in the transaction. ADA-only transactions skip evaluation entirely. When scripts are present, evaluation runs after balance phase—once inputs, outputs, and initial fees are finalized. The resulting ExUnits update redeemer entries, changing transaction size, which triggers fee recalculation. The cycle repeats until the transaction stabilizes (balanced + evaluated + fees match).
 
-Evaluators are pluggable. The system supports provider-based evaluation (Ogmios, Blockfrost, Koios, Maestro) or custom local evaluation (Aiken UPLC, direct WASM bindings). Provider evaluation sends the transaction CBOR to a remote service; local evaluation runs UPLC directly in the application. Both approaches implement the same `Evaluator` interface, enabling transparent substitution.
+Evaluators are pluggable. The system supports provider-based evaluation (Ogmios, Blockfrost, Koios, Blockchain Applied) or custom local evaluation (Aiken UPLC, direct WASM bindings). Provider evaluation sends the transaction CBOR to a remote service; local evaluation runs UPLC directly in the application. Both approaches implement the same `Evaluator` interface, enabling transparent substitution.
 
 ## Evaluation Flow
 
@@ -154,7 +154,7 @@ Array of `EvalRedeemer` objects, each containing:
 
 ## Provider-Based Evaluation
 
-The default evaluation strategy uses blockchain providers (Ogmios, Blockfrost, Koios, Maestro):
+The default evaluation strategy uses blockchain providers (Ogmios, Blockfrost, Koios, Blockchain Applied):
 
 **How It Works:**
 
@@ -182,7 +182,7 @@ The default evaluation strategy uses blockchain providers (Ogmios, Blockfrost, K
 - **Ogmios/Kupmios**: `evaluateTransaction` JSON-RPC method
 - **Blockfrost**: `/utils/txs/evaluate` and `/utils/txs/evaluate/utxos` endpoints
 - **Koios**: `evaluateTransaction` Ogmios-compatible method
-- **Maestro**: `/evaluate` endpoint with transaction CBOR
+- **Blockchain Applied**: `/tx/evaluate` endpoint with transaction CBOR
 
 All providers implement the same logical interface despite different wire formats. The SDK normalizes responses into the standard `EvalRedeemer` structure.
 

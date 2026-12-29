@@ -17,78 +17,78 @@
 # a safety net so a missing pin never breaks a fetch — not the intended path
 # for a new source: unpinned content has no recorded provenance, and every
 # fetch re-resolves it to whatever the tip happens to be at the time.
-"Adder": 597e5170a3c1367b3b7d986a25c717cb5af57ad8
+"Adder": 03a3f41af4f2b2cf88158b2fb7d1021c244ccd92
 "Aiken": 7644b3879af2fc9d25df35249fb9b688c17238b1
 "Aiken BLS Signatures": 31fe5e6e0a1fa262c2d61579a41dae4cedf4eb61
 "Aiken Design Patterns": 1e8d8ce84fe8c0ed9ab3257c2076049fee86bd29
-"Aiken Examples": b298f3fe77a8f4704c79167294ab289f29c191fc
+"Aiken Examples": 932ea64bcf6077ae25affa3fedc3c986e1e127e4
 "Aiken Stdlib": 8e43f28e39f5394f9913109a75ad52054ff29c71
-"Aiken ZKP Verifiers": a52b5ba4527be182cb3c8320ede9c3df096e685b
-"Amaru": 1a944e7cc082971e83bf9eee4a49cbdd77327121
-"Apollo": d03e68cf6e0ad33cc3bb3d3f49edeb877edeea49
-"BLS12-381 Examples and Standards": 8a49c10ae033f7c3b01a0f93e3d156159e62cdaf
+"Aiken ZKP Verifiers": f5093f48a5e41112e0b0918cd7433d784634054f
+"Amaru": 20703ae4a4e95097cbae92ff4df8e2e24fc816a2
+"Apollo": 3292ff17bf80993faee33b5bb173cc373e29498e
+"BLS12-381 Examples and Standards": 58dc197d9b8c98150412ea3ccf6acd2f11fff44f
 "Blockfrost OpenAPI": 1d4d5d8bac8f0c641eea5c6f7b1f3fbbed8d1505
-"Buildooor": 284672f467a054cd7170d8be13cd581eb19f3987
-"CHaP": daa7423dec951bde8f103879b262c0aaf999c35b
+"Buildooor": 80bdd1694e4c4324ae129d6886dd1659398b3afc
+"CHaP": 9e195062f9a3b2807ab6a7f4a40f68cd68628091
 "CIP-113 Programmable Tokens": 369e8c280609208b388c77937dc3a18e02561b0a
-"CIP-113 Programmable Tokens Platform": a4263cc9665226b03783a8b428521a954c83896f
+"CIP-113 Programmable Tokens Platform": 2fa71c1c9548fd0de2ad80a6bbe6bcac0ac2ddf3
 "CIP-113 SDK (TypeScript)": 547132ccd417be670534098a8b1cb3d5d2715243
-"CIPs": 5674581ce3ab6f813c1b429b2ca68cc3e508155f
-"Cardano Addresses": 82ead7175fc49173c92e1738969f447753fb9693
-"Cardano CLI": f4c574982ca68effd3887134d09e2a68026e49a0
-"Cardano Connect with Wallet": 83c55f4788483218d1446d02930a777921dc3b6e
+"CIPs": f5edbd86a704225b7782cf172bec9e90e385dd11
+"Cardano Addresses": b5bb27e7a1b9ffe11e534b7305435617efba919e
+"Cardano CLI": 81a1d6757c51d069010e7e7e4343f140d5375902
+"Cardano Connect with Wallet": a3821ee607d91f5944ff189cd901b6861ea07487
 "Cardano Constitution": 3d4c0d9cc76ee4a4b02cc9742bd4d92bc408ffe2
 "Cardano Docs": 453c3de8825b3b0053b69c4f91d9f6bc8d0d1b41
 "Cardano GraphQL": fcfe3154115ef176788a60b2eae925ee42aabd7c
-"Cardano Ledger": 01b5a904593dc5360efe88478692ed9bf7e0d42f
-"Cardano Ledger API Blaster": 3dd048e3eb8619007a4bd7e2f5f9c03e18f2bf74
+"Cardano Ledger": ee2f709102d1aeab90997d2fb402e2cfbcbba91b
+"Cardano Ledger API Blaster": 3360ab4058d96d1b3bdb525676f10983d58a299d
 "Cardano Node Antithesis": 14981ee62ec21f58af4d34fcf26b140b6cc51a7f
 "Cardano Node Wiki": 2b069655b5cacda7be6c2ac21a4fa159ec6a4c09
-"Cardano Serialization Lib": 6b4253814f1831fee06cda2718fd47174960ace1
+"Cardano Serialization Lib": 0bf1e3fe4604edff7d5a08fb3222fa2c224b9f11
 "Cardano Use Case Templates": cbc86fc5d5a25daece94666a9e6f1c48368c1c72
-"Cardano Wallet": e0c5ba1763d34d3ca021c242925aec3394f17317
+"Cardano Wallet": 87ac424db80b9732bca224adba8d878701cda4aa
 "Charli3 Pull Oracle Client": 4f90fa3b1d41d6251ff3de246606b1abacc9cda1
 "Charli3 Pull Oracle Contracts": b5e1ecdefc6e3aae324d59898884bcab7d6e0335
 "Charli3 Pull Oracle SDK": acc01827e66c04b7f83c801a4e63603d6e641dea
 "DB-Sync": c49b7268a2f33ed0eb2e3341ad8fa15005fddfad
-"Developer Portal": 46ee59ef5be02f8060aef3d4e7686aedfffc8372
-"Developer Portal Templates": 46ee59ef5be02f8060aef3d4e7686aedfffc8372
-"Dingo": d9de87d416537de614d579e2aedadb6d686f99b5
-"Dolos": 6180dd48a4eb9330ef5c0a704cdbc55667099804
-"Evolution SDK": 54888cabb97c74b8c260b61d5b598928722acb31
-"Evolution SDK Packages": 54888cabb97c74b8c260b61d5b598928722acb31
-"GovTool": 00df4c1bf1e3afc8381494d574d2626c1aa891fa
+"Developer Portal": 9ed4f5b1dfb4c402d97750638407e5e5d0e8ccab
+"Developer Portal Templates": 9ed4f5b1dfb4c402d97750638407e5e5d0e8ccab
+"Dingo": b6919c38700bfa2f03540e7b4f968717b1355886
+"Dolos": 47a5ae0442b6a246dba2248840e67407c57e3f15
+"Evolution SDK": 1ab6e0a30cedcd7e95fa7c4ed9752ada5fe6aa4d
+"Evolution SDK Packages": 1ab6e0a30cedcd7e95fa7c4ed9752ada5fe6aa4d
+"GovTool": e339b0c162a12e470208406274908e2946e2e08e
 "Helios": 7364d795562b96d14b1e177b28c103eb240d0f54
-"Hydra": f47377219485fe4c54e98052cbf21182082f6652
-"Koios": 3f866c698853208bfdb7662616122b7bbc63c530
-"Kupo": 1c7346789188d7a1a05343e7888ad8f08854cbca
-"Lean Blaster": dbf0194dcedda2a6ed369a52df5830b2f6297f47
-"Masumi": 4682f5ad0112534a7fc53ecba375ac9ec2274701
-"Mesh SDK": 585a70a950a8bd80b111163f312df6492df99f6a
-"Mesh SDK Packages": 1f362f89f563a9e796a809ab809169b1cc37747e
-"Mithril": 03627f817214b7cdac04121df03288c84aebbdb3
+"Hydra": 2564f5d9d1739fbfd02ac6cec8c4cded8fdd9fff
+"Koios": 7384dcb33a0d0ba3d62a29f009da8f561cb41e52
+"Kupo": 53617f64ff40d24adedf52bd384ea1da5b8d0af9
+"Lean Blaster": 8489522341370777556c6e8e1e27355c96332c34
+"Masumi": bbdbcb57575e7a0242782a5a2be03f7a1a3ead0d
+"Mesh SDK": 40fdd729109e2f0f7befe80d16a176c5f78ce316
+"Mesh SDK Packages": 5647275f640958a0026cdff52a825c756cc27484
+"Mithril": bfea0f420bda76043b80daf202757953d684e32d
 "Ogmios": 435189aea2d9a047dc395a6f1cdef737d52f1cbe
-"OpShin": 9353152af41a0cfd273ab8060ccffac8aba7be2d
-"Oura": c60a8f889527842e7dbc8ed32e41a703b5e24e6b
-"Ouroboros Leios": 85a42cdf1a8666d0f96807ceee85f29563d75337
-"Pallas": 2b111ca808d259510856d180272a7641d60e9cd2
-"Pebble": 55b271cee29cffacaebdf7a1928074a79279a541
-"Plinth": 3bf484d080a7d40aded7da7cbbbc2bcf5b8bb960
+"OpShin": 375a5289f0c74cb4525ca8c94e0a26f194a88cfd
+"Oura": a03237370ba8b6441b0f48491603b0eafde5024a
+"Ouroboros Leios": aaa09f56672978190f9c384cdac038bd6210013f
+"Pallas": e96ff06e7181b96754de72425d0b8423e7296bbc
+"Pebble": 9f40a8a6ef52875f1b24dbd6ca67a03ea59f1873
+"Plinth": f239a9af8d18b67761e6092cad76672dc741652e
 "Plutarch": 84f02d544c10d67084c8a0e304758ec8cfbc5dd7
 "PyCardano": ad026fa45a98e664ec071e23a4ff9f5c48b7578b
-"Pyth Lazer Cardano": 511def93bb69c1c0835660effb3676c90233e1ab
+"Pyth Lazer Cardano": 22d153271b63d1fd78a5d25ed8f29487ec7bc62b
 "SanchoNet": b4ece78e1552ba4e61426fb4fa53aead0e18da4a
-"Scalus": e0649526edcf6d01330836e1e79793a577e4397a
-"Tx3": 4e0e4cf09084a3d17dc71744d0d4db896b91e4d2
+"Scalus": 2aa9a2acdf7210341980eb80404d0b8adb5304a8
+"Tx3": e831043ee4cd55eaedc28be8c3da631e713e2eb4
 "UTxORPC Go SDK": c6856c8c27fc7d3895ff27d1ab67212e32d128b0
 "Yaci DevKit": d93538a264cdf3e74d291598f46daa90d0db57b4
-"Yaci Store": 7e168f0aacb5270a9df1f2a5ea1a1c3c26d837a7
-"Yaci Store MCP": 7e168f0aacb5270a9df1f2a5ea1a1c3c26d837a7
+"Yaci Store": b2ac68e92cce1966c930e6f59fbb1fa0c192df1e
+"Yaci Store MCP": b2ac68e92cce1966c930e6f59fbb1fa0c192df1e
 "blockfrost-go": 7c2f324c451977a542722ebcb6ec1c70f3d26b1e
 "cardano-client-lib": 4649b91433f2c5558f5f1035df7e27c31e97a1aa
-"cardano-js-sdk": 48019e49c826ea77d81be0e2d2907f94406f5e04
+"cardano-js-sdk": 5cb7cf11631760e650eb578408d76807c5a1f6b4
 "cip30-test-wallet": 5a3d622021cc8f5b90377d0bf094d9bcfbb004f6
-"gOuroboros": bb4d1832b7088e003cd8530308f11555c87562fd
-"haskell.nix": a5c60c9be1520c851e97ac12cfed6505cb255dd0
-"iohk-nix": f0e866eeb958a9da7ef048d21a766c55a6e3953f
-"x402": b76751b108605fe958fd99c6c0014dc8e608f02f
+"gOuroboros": 8bf0b4353fb69ac66883d0e5c2bf6a7537ea63cc
+"haskell.nix": 8bc394ca4204fca43e28792a5caea9754da34947
+"iohk-nix": 73e0dedc533e3463ea48313afafd686d74d5f615
+"x402": ea17e7561b269fe590ab5f2e0aa3c72274655219

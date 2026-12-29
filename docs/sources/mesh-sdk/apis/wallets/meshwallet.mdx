@@ -66,7 +66,9 @@ Choose a provider based on your needs:
     ```tsx
     import { BlockfrostProvider } from '@meshsdk/core';
 
-    const provider = new BlockfrostProvider('<BLOCKFROST_API_KEY>');
+    const provider = new BlockfrostProvider(
+      "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+    );
     ```
   </Tab>
   <Tab value="Koios">

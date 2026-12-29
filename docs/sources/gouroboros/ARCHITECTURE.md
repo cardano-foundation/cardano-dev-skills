@@ -61,6 +61,8 @@ gOuroboros is a Go implementation of the Cardano blockchain protocol, providing 
 | `ledger/` | Ledger types and validation by era |
 | `ledger/common/` | Shared types, interfaces, utilities |
 | `ledger/{era}/` | Era-specific implementations |
+| `ledger/peras/` | Peras V1 certificate type, CBOR, and verification |
+| `ledger/utxorpcv1/` | Conversions to the UTxO RPC `utxorpc.v1` Cardano types; `Utxorpc()` methods return `v1alpha` |
 | `protocol/` | Network mini-protocol implementations |
 | `protocol/common/` | Shared protocol utilities |
 | `pipeline/` | Block processing pipeline (decode, validate, apply stages) |
@@ -166,6 +168,10 @@ Leios is not a ledger era. It is a higher-throughput overlay protocol
 introduced with Dijkstra; its shared ledger types live in
 `ledger/common/leios*.go`, and its mini-protocols live under
 `protocol/leios{fetch,notify,votes}/`.
+
+Peras is not a ledger era either. The certificate carried in the Dijkstra
+block body's `peras_certificate` field is decoded and verified by
+`ledger/peras/`, reached through `DijkstraBlockBody.DecodePerasCertificate`.
 
 ### Validation Pattern
 
@@ -491,6 +497,11 @@ registration against the state before the block. `VerifyBlock()` combines both.
 Byron transaction validation also requires `VerifyConfig.ByronTxFeePolicy` and
 fails closed when it is unset: the fee must be at least the linear policy's
 minimum for the serialized transaction size, except for redeem-only spends.
+It also requires `VerifyConfig.ByronSizeLimits` and fails closed when it is
+unset: a transaction larger than `MaxTxSize` is rejected, and a main block or
+header larger than `MaxBlockSize` or `MaxHeaderSize` is rejected unless
+`SkipBlockLimitsValidation` is set. Value conservation counts every output in
+the body, not only the first 65,536 that become UTxOs.
 `VerifyBlock()` also requires `VerifyConfig.MaxKesEvolutions` (the Shelley
 genesis maxKESEvolutions) and fails closed when it is zero, unless
 `SkipKesEvolutionsValidation` is set; it rejects a header whose KES evolution

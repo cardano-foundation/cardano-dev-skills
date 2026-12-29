@@ -1,6 +1,6 @@
 ---
 title: "Blockchain Providers"
-description: "Mesh providers fetch chain data and submit transactions: Blockfrost, Koios, Maestro, Nexus, Ogmios, UTxO RPC and Yaci for Cardano, Blockstream for Bitcoin."
+description: "Mesh providers fetch chain data and submit transactions: the Blockfrost API (hosted by Demeter), Koios, Maestro, Nexus, Ogmios, UTxO RPC and Yaci for Cardano, Blockstream for Bitcoin."
 icon: CloudIcon
 ---
 
@@ -12,7 +12,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 
-A Mesh provider is the object that connects your application to a blockchain: it fetches UTxOs and protocol parameters, evaluates scripts and submits transactions. Every Cardano provider implements the same interfaces, so you can swap Blockfrost for Koios, Maestro or your own node without changing transaction code.
+A Mesh provider is the object that connects your application to a blockchain: it fetches UTxOs and protocol parameters, evaluates scripts and submits transactions. Every Cardano provider implements the same interfaces, so you can swap one for Koios, Maestro or your own node without changing transaction code.
 
 ## Which provider should I use?
 
@@ -22,7 +22,7 @@ MeshJS supports multiple blockchain data providers, each with different strength
 
 | Provider | Best For | Key Features |
 |----------|----------|--------------|
-| [Blockfrost](/providers/blockfrost) | Production apps | 100+ APIs, reliable infrastructure |
+| [Blockfrost](/providers/blockfrost) | Hosted REST API through Demeter, or your own Blockfrost backend | 100+ endpoints, mainnet, preprod and preview, free tier on Demeter |
 | [Koios](/providers/koios) | Open-source projects | Free tier, distributed architecture |
 | [Maestro](/providers/maestro) | Hosted API | Submit, turbo submit and script evaluation |
 | [Nexus](/providers/nexus) | Hosted or self-hosted Cardano API | REST queries, submit, and script evaluation |
@@ -49,12 +49,14 @@ Install MeshJS and choose a provider:
 npm install @meshsdk/core
 ```
 
-Initialize your provider:
+Initialize your provider. This one uses the Blockfrost API on a <Link href="https://demeter.run/docs/blockfrost">Demeter</Link> preprod port, with your Demeter key in the host:
 
 ```tsx
 import { BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 ```
 
 Use the provider to fetch blockchain data:
@@ -101,7 +103,7 @@ interface IEvaluator {
 ## Choosing a Provider
 
 **For production applications:**
-- Use [Blockfrost](/providers/blockfrost), [Maestro](/providers/maestro) or [Nexus](/providers/nexus) for managed infrastructure
+- Use [Blockfrost on Demeter](/providers/blockfrost), [Maestro](/providers/maestro) or [Nexus](/providers/nexus) for managed infrastructure
 - Consider [UTxORPC](/providers/utxorpc) if you need maximum performance
 
 **For development and testing:**

@@ -1,0 +1,161 @@
+---
+title: "Example: Transfer on preprod"
+description: A complete preparation of an unsigned preprod ADA payment with open-tx3/transfer through Tx3 Fluent's MCP tools.
+sidebar:
+  label: "Example: Transfer on preprod"
+  order: 1
+---
+
+Machine-readable source: [this page as raw Markdown](https://raw.githubusercontent.com/tx3-lang/docs/main/consuming/agents/transfer.mdx).
+
+This example prepares one payment of test ADA on the preprod testnet with the protocol `open-tx3/transfer`. It follows [the agent guide](/tx3/consuming/agents) step by step. Preprod ADA has no monetary value.
+
+Every address on this page is a placeholder, written in angle brackets such as `<sender address>`. Never use a placeholder, or any address from an example, as a real input. Ask the user.
+
+## Release
+
+| Field | Value |
+| --- | --- |
+| Protocol | `open-tx3/transfer` |
+| Registry version | `open-tx3/transfer:0.1.1` at `oci.tx3.land` |
+| Registry entry | [tx3.land/protocol/open-tx3/transfer](https://tx3.land/protocol/open-tx3/transfer) |
+| Manifest digest | `sha256:8d0f5230c24c8d2c88b7dc7d37ccd643dc60e6c589d7a2d495ed84b3b04cf46a` |
+| TII digest | `sha256:fc399e6e1f42a0f742c690be9adeaf942f5ad954636775f131ee3ff6bdeef793` |
+| Network | preprod |
+| Registration slug | `transfer` |
+| Deployment | `transfer/preprod` (profile `preprod`) |
+| Tools | `fluent_get_skill`, `fluent_inspect_address`, `transfer_preprod_transfer` |
+
+The result of every successful `transfer_preprod_transfer` call names the TII digest in `protocol.tii_digest`. If it differs from the one above, the registration serves another release, and this page does not describe it.
+
+## Before you start
+
+Connect your agent to Fluent as [the guide](/tx3/consuming/agents#connect) shows. On the hosted service, turn on the protocol `open-tx3/transfer`, version `0.1.1`, deployment `preprod`, on the protocols page of [fluent.tx3.land](https://fluent.tx3.land). The tool list then includes `transfer_preprod_transfer`.
+
+The user needs a wallet set to preprod that can import and sign an unsigned transaction, and one UTxO at their address holding test ADA for the amount, plus the fee, plus about 1 ADA to come back as change. Test ADA comes from the [Cardano testnet faucet](https://docs.cardano.org/cardano-testnets/tools/faucet).
+
+## 1. The user's request
+
+> Send 3 ADA to my friend on preprod.
+
+The user asked for a payment on preprod, so `transfer_preprod_transfer` fits: it sends ADA from a sender to a receiver on preprod.
+
+## 2. Load the Skill
+
+Call `fluent_get_skill`:
+
+```json
+{ "protocol": "transfer" }
+```
+
+The result names the protocol (`open-tx3/transfer`, version `0.1.1`, registration `transfer`), the Skill revision, one dependency, the preprod deployment with its tool `transfer_preprod_transfer`, and the Skill as Markdown, with a `## Deployments` section for the preprod deployment you turned on. The dependency is `wallet-address`: the user's own preprod address, which Fluent cannot look up. Read the Skill to the end before going on.
+
+## 3. Ask for each missing input
+
+`transfer_preprod_transfer` takes three inputs, all required:
+
+| Input | Meaning |
+| --- | --- |
+| `sender` | The address that pays the amount and the fee and gets the change back. It must be the user's own address, because only its owner can sign. |
+| `receiver` | The address that receives the amount. |
+| `quantity` | The amount the receiver gets, in lovelace, as a whole number. |
+
+The request gives an amount but no addresses. Ask for each missing one, and confirm the amount:
+
+- Sender: "I can't see your wallet, so I need your preprod address to prepare the payment. You can copy it from your wallet's receive screen; it starts with addr_test1."
+- Receiver: "What is your friend's preprod address? It starts with addr_test1."
+- Quantity: "That is 3 ADA (3,000,000 lovelace). Is that right?"
+
+If the user gives an amount with more than six decimal places, ask which amount they mean. Never pick an amount or an address yourself.
+
+Then check both addresses with `fluent_inspect_address`, one call each:
+
+```json
+{ "address": "<sender address>" }
+```
+
+Each must report `network` `preprod_or_preview`. Because a preprod address and a preview address look the same, ask the user to confirm both are preprod addresses. If one reports `mainnet` (it starts with `addr1`), stop: this tool prepares preprod transactions only. If one reports `kind` `stake` (it starts with `stake_test1`), ask for the payment address instead.
+
+## 4. Prepare the transaction
+
+Call `transfer_preprod_transfer` with the user's values. The addresses below are placeholders:
+
+```json
+{
+  "sender": "<sender address, from the user>",
+  "receiver": "<receiver address, from the user>",
+  "quantity": 3000000
+}
+```
+
+## 5. Read the result
+
+The tool returns an unsigned transaction. With placeholders for the addresses, UTxO references, hash and CBOR, it looks like this:
+
+```json
+{
+  "status": "prepared_unsigned",
+  "signed": false,
+  "submitted": false,
+  "network": "preprod",
+  "transaction": "transfer",
+  "protocol": {
+    "scope": "open-tx3",
+    "name": "transfer",
+    "version": "0.1.1",
+    "registration_slug": "transfer",
+    "profile": "preprod",
+    "registration_revision": "<deployment revision>",
+    "tii_digest": "sha256:fc399e6e1f42a0f742c690be9adeaf942f5ad954636775f131ee3ff6bdeef793"
+  },
+  "tx_hash": "<transaction hash>",
+  "unsigned_tx_cbor_hex": "<unsigned transaction CBOR>",
+  "summary": {
+    "inputs": [
+      { "ref": "<tx hash>#<index>" }
+    ],
+    "outputs": [
+      { "address": "<receiver address>", "lovelace": 3000000, "assets": [] },
+      { "address": "<sender address>", "lovelace": 2852207, "assets": [] }
+    ],
+    "fee_lovelace": 169725,
+    "mint": [],
+    "validity": {},
+    "required_signers": []
+  },
+  "next_steps": "This transaction is unsigned and has not been submitted. Import the CBOR into a wallet that can sign unsigned transactions, review the summary there, then sign and submit."
+}
+```
+
+The fee and the change depend on the UTxO the resolver picks from the sender's address, so yours will differ from these.
+
+The expected effects are:
+
+- One input: one UTxO from the sender's address. The resolver chose it; the user did not.
+- An output to the receiver holding exactly `quantity`, here 3,000,000 lovelace.
+- A change output to the sender's address: the input's value minus the amount and the fee, plus any tokens the spent UTxO held. It must hold at least the minimum UTxO value, about 1 ADA (more if it carries tokens). This protocol cannot send tokens.
+- The fee, paid by the sender, here 169,725 lovelace (about 0.17 ADA).
+- Nothing minted or burned (`mint` is empty), and no scripts.
+
+Check that the result matches the request: the network is `preprod` and `protocol.profile` is `preprod`, one output goes to the receiver the user gave with exactly the amount they confirmed, and the only other output returns to the sender. If anything differs, tell the user and do not offer the transaction.
+
+Also check that the change output holds at least about 1 ADA (more if it carries tokens). Fluent does not check the minimum UTxO value; the ledger does, at submission. The resolver picks the UTxO closest to the amount plus the fee, so it can leave too little change even when a larger UTxO at the address would work. If the change is too small, tell the user that submission will likely be rejected, and that preparing the same amount again picks the same UTxO. The reliable fix is to consolidate their funds into one UTxO from their wallet. A smaller amount may make the resolver pick a different UTxO, so check the change in the new result again.
+
+Then tell the user, for example:
+
+> I prepared an unsigned preprod transaction that sends 3 ADA (3,000,000 lovelace) to your friend's address. Your address pays a network fee of 0.169725 ADA and gets the rest back as change. Nothing has been signed or sent yet.
+
+If the call fails with `insufficient_funds`, no single UTxO of the sender's address covers the amount plus the fee. This protocol spends one UTxO and does not combine several, so the cause may be how the funds are split, not the total: an address holding 50 ADA in ten UTxOs of 5 ADA cannot send 8 ADA. Do not tell the user their balance is too low. Suggest a smaller amount, consolidating their funds into one UTxO from their wallet, or adding funds; a faucet payment arrives as one UTxO. If the user funded the address moments ago, the payment may not be visible to the resolver yet; suggest trying again shortly.
+
+If the call fails with `input_not_resolved`, the sender's funds may not be visible to the resolver yet. Suggest trying again later.
+
+## 6. Wallet review
+
+Give the user `unsigned_tx_cbor_hex` and ask them to:
+
+1. Open their wallet and check it is set to preprod.
+2. Import the unsigned transaction.
+3. Check that the receiver address and the amount are the ones they asked for, and that the fee is acceptable.
+4. Sign and submit in the wallet.
+
+Until they do, no ADA moves.

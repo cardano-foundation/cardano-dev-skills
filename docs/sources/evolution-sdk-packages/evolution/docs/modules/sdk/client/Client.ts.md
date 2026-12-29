@@ -19,7 +19,6 @@ parent: Modules
   - [ClientAssembly (interface)](#clientassembly-interface)
   - [KoiosConfig (interface)](#koiosconfig-interface)
   - [KupmiosConfig (interface)](#kupmiosconfig-interface)
-  - [MaestroConfig (interface)](#maestroconfig-interface)
   - [OfflineSignerClient (type alias)](#offlinesignerclient-type-alias)
   - [OfflineSignerClientEffect (interface)](#offlinesignerclienteffect-interface)
   - [PrivateKeyWalletConfig (interface)](#privatekeywalletconfig-interface)
@@ -60,7 +59,6 @@ export type AddressClient = EffectToPromiseAPI<AddressClientEffect> & {
   readonly withBlockfrost: (config: BlockfrostConfig) => ReadOnlyClient
   readonly withKoios: (config: KoiosConfig) => ReadOnlyClient
   readonly withKupmios: (config: KupmiosConfig) => ReadOnlyClient
-  readonly withMaestro: (config: MaestroConfig) => ReadOnlyClient
   readonly effect: AddressClientEffect
 }
 ```
@@ -106,7 +104,6 @@ export interface ClientAssembly {
   readonly withBlockfrost: (config: BlockfrostConfig) => ReadClient
   readonly withKoios: (config: KoiosConfig) => ReadClient
   readonly withKupmios: (config: KupmiosConfig) => ReadClient
-  readonly withMaestro: (config: MaestroConfig) => ReadClient
   readonly withAddress: (address: string, rewardAddress?: string) => AddressClient
   readonly withSeed: (config: SeedWalletConfig) => OfflineSignerClient
   readonly withPrivateKey: (config: PrivateKeyWalletConfig) => OfflineSignerClient
@@ -150,22 +147,6 @@ export interface KupmiosConfig {
 
 Added in v2.1.0
 
-## MaestroConfig (interface)
-
-Configuration for the Maestro provider.
-
-**Signature**
-
-```ts
-export interface MaestroConfig {
-  readonly baseUrl: string
-  readonly apiKey: string
-  readonly turboSubmit?: boolean
-}
-```
-
-Added in v2.1.0
-
 ## OfflineSignerClient (type alias)
 
 Signing-capable client without read capability.
@@ -178,7 +159,6 @@ export type OfflineSignerClient = EffectToPromiseAPI<OfflineSignerClientEffect> 
   readonly withBlockfrost: (config: BlockfrostConfig) => SigningClient
   readonly withKoios: (config: KoiosConfig) => SigningClient
   readonly withKupmios: (config: KupmiosConfig) => SigningClient
-  readonly withMaestro: (config: MaestroConfig) => SigningClient
   readonly effect: OfflineSignerClientEffect
 }
 ```

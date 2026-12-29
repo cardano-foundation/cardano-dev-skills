@@ -123,7 +123,9 @@ Never expose provider API keys in client-side code:
 
 ```typescript
 // BAD: Key exposed in browser bundle
-const provider = new BlockfrostProvider("proj_live_abc123");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-mainnet.blockfrost-m1.dmtr.host/api/v0",
+);
 
 // GOOD: Proxy through your backend
 const response = await fetch("/api/blockchain/utxos", {
@@ -138,7 +140,9 @@ const response = await fetch("/api/blockchain/utxos", {
 // app/api/blockchain/utxos/route.ts
 import { BlockfrostProvider } from "@meshsdk/core";
 
-const provider = new BlockfrostProvider(process.env.BLOCKFROST_KEY!);
+const provider = new BlockfrostProvider(
+  `https://${process.env.DEMETER_API_KEY}.cardano-mainnet.blockfrost-m1.dmtr.host/api/v0`,
+);
 
 export async function POST(request: Request) {
   const { address } = await request.json();
@@ -187,7 +191,7 @@ For production applications, consider:
 
 | Provider | Strength | Consideration |
 |----------|----------|---------------|
-| Blockfrost | Reliability, documentation | Rate limits on free tier |
+| Blockfrost API on Demeter | Same API as Blockfrost, mainnet and testnets | Rate limits on free tier, no mempool endpoints |
 | Koios | Free tier, decentralized | Self-hosted option available |
 | Maestro | Rich data, marketplace support | Enterprise pricing |
 | Self-hosted Ogmios | Full control, no rate limits | Infrastructure overhead |
@@ -222,7 +226,9 @@ class ResilientProvider implements IFetcher {
 
 // Usage
 const provider = new ResilientProvider([
-  new BlockfrostProvider(process.env.BLOCKFROST_KEY!),
+  new BlockfrostProvider(
+    `https://${process.env.DEMETER_API_KEY}.cardano-mainnet.blockfrost-m1.dmtr.host/api/v0`,
+  ),
   new KoiosProvider("mainnet"),
 ]);
 ```

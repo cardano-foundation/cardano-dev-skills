@@ -52,7 +52,7 @@ type BlockOutputOffsets struct {
 // StreamingBlockDecoder extracts CBOR offsets using the shared block walker.
 type StreamingBlockDecoder struct {
 	data   []byte
-	stream *cbor.StreamDecoder
+	stream *cbor.ImmutableCursor
 }
 
 const (
@@ -65,7 +65,7 @@ const (
 // array length. Supported blocks have two through five components.
 func decodeBlockArray(
 	data []byte,
-	stream *cbor.StreamDecoder,
+	stream *cbor.ImmutableCursor,
 ) ([]cbor.RawMessage, uint32, error) {
 	componentCount, headerSize, indefinite := cbor.ArrayInfo(data)
 	if componentCount < 0 {
@@ -80,7 +80,10 @@ func decodeBlockArray(
 		)
 	}
 	if err := stream.Advance(int(headerSize)); err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf(
+			"decodeBlockArray: advance immutable cursor: %w",
+			err,
+		)
 	}
 
 	capacity := componentCount
@@ -95,7 +98,10 @@ func decodeBlockArray(
 		}
 		if indefinite && data[position] == 0xff {
 			if err := stream.Advance(1); err != nil {
-				return nil, 0, err
+				return nil, 0, fmt.Errorf(
+					"decodeBlockArray: advance immutable cursor: %w",
+					err,
+				)
 			}
 			break
 		}
@@ -107,7 +113,10 @@ func decodeBlockArray(
 		}
 		offset, length, err := stream.Skip()
 		if err != nil {
-			return nil, 0, err
+			return nil, 0, fmt.Errorf(
+				"decodeBlockArray: skip immutable cursor: %w",
+				err,
+			)
 		}
 		components = append(
 			components,
@@ -129,16 +138,38 @@ func decodeBlockArray(
 func decodeBlockArrayBytes(
 	data []byte,
 ) ([]cbor.RawMessage, uint32, error) {
-	stream, err := cbor.NewStreamDecoder(data)
+	stream, err := cbor.NewImmutableCursor(data)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf(
+			"decodeBlockArrayBytes: cbor new immutable cursor: %w",
+			err,
+		)
 	}
 	return decodeBlockArray(data, stream)
 }
 
+// SegwitBlockAuxiliaryViews returns views of the auxiliary-data map and
+// invalid-transaction array in a five-component block. The caller must keep
+// data immutable while using either view.
+func SegwitBlockAuxiliaryViews(data []byte) ([]byte, []byte, error) {
+	components, _, err := decodeBlockArrayBytes(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(components) != 5 {
+		return nil, nil, fmt.Errorf(
+			"expected five block components, got %d", len(components),
+		)
+	}
+	metadata := components[3]
+	invalid := components[4]
+	return metadata[:len(metadata):len(metadata)],
+		invalid[:len(invalid):len(invalid)], nil
+}
+
 // NewStreamingBlockDecoder creates a decoder for the given block CBOR.
 func NewStreamingBlockDecoder(data []byte) (*StreamingBlockDecoder, error) {
-	stream, err := cbor.NewStreamDecoder(data)
+	stream, err := cbor.NewImmutableCursor(data)
 	if err != nil {
 		return nil, fmt.Errorf("create stream decoder: %w", err)
 	}

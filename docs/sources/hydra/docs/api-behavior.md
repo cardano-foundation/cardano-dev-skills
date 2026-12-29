@@ -19,6 +19,11 @@ The diagram omits outputs that do not change the lifecycle, including
 the current state produces `CommandFailed`; malformed input produces
 `InvalidInput`.
 
+`SafeClose` checks the confirmed snapshot selected when the core processes the
+command, including pending deposits and decommits. If it contains native assets,
+the node emits `CommandFailed` and keeps the head open. `Close` permits native
+assets. The selected snapshot is retained in the resulting close transaction.
+
 #### API configuration
 
 There are some options for API clients to control the server outputs. Server outputs are controlled using the following query parameters:
@@ -33,5 +38,9 @@ There are some options for API clients to control the server outputs. Server out
 A `hydra-node` records all server outputs in persistence, and a client that asks for them with `history=yes` gets them replayed on connection so it can re-establish its state. Some of those outputs are obviously no longer relevant when replayed, `NetworkConnected` and `NetworkDisconnected` being the clearest examples. To make the end of the replayed history recognisable, client applications can use the `Greetings`, which is emitted after the history on every connection. See the `hydra-tui` example client for how this is handled.
 
 Replay is opt-in: a client that passes no `history` parameter receives only the `Greetings` and the outputs produced from then on.
+
+The `hydra-tui` uses replay to restore its state and waits for `Greetings` before displaying event history. It skips historical network connections, peer connections, cluster and version mismatches, broadcast stalls and resumptions, and chain-sync status notifications. These events still update the status panels where applicable. An ongoing broadcast stall reported in `Greetings` appears as one warning after replay. All other events are retained, including ignored Head initializations and command errors. All live outputs remain visible, and opening another Head preserves existing history and warnings. Disconnecting keeps the retained events and warnings visible. Reconnecting hides and rebuilds the history instead of appending duplicate entries.
+
+During replay, a status line shows how many events have been processed and refreshes once per second. Ignored notifications are discarded before formatting or storing log entries, and the history list is built once replay finishes. The recent-events panel shows the latest 20 entries; the Event History tab holds the full retained history across Heads.
 
 For example, a client that wants the server history from a local `hydra-node` but no utxo display in `SnapshotConfirmed` messages would connect on the default port `4001` with the full path `ws://localhost:4001/?history=yes&snapshot-utxo=no`.

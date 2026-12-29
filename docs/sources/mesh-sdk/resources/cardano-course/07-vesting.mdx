@@ -21,7 +21,7 @@ Before starting this lesson, ensure you have:
 - Completed <Link href="/resources/cardano-course/06-interpreting-blueprint">Lesson 6: Interpreting Blueprint</Link>
 - An Aiken development environment set up
 - A funded preprod wallet
-- A Blockfrost API key
+- A Demeter API key for a Blockfrost port on preprod ([create one free](https://demeter.run/docs/blockfrost))
 
 ## Key Concepts
 
@@ -242,7 +242,9 @@ import {
 import { MeshWallet } from "@meshsdk/wallet";
 import blueprint from "./plutus.json";
 
-const provider = new BlockfrostProvider("YOUR_BLOCKFROST_API_KEY");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const builder = new TxBuilder({ network: "preprod", provider });
 
 // Load the vesting script

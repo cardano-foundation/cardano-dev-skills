@@ -34,7 +34,7 @@ Server-side minting lets you create Cardano NFTs without a browser. This is idea
 ### Prerequisites
 
 - Node.js 18+ installed
-- A Blockfrost API key ([get one free](https://blockfrost.io/))
+- A Demeter API key for a Blockfrost port on preprod ([create one free](https://demeter.run/docs/blockfrost))
 - A funded Cardano wallet (mnemonic or CLI keys)
 
 ### Time to complete
@@ -178,7 +178,7 @@ import { metadata } from "./metadata.js";
 import { recipients } from "./recipients.js";
 
 // Configuration - replace with your values
-const BLOCKFROST_KEY = "your_blockfrost_preprod_key";
+const DEMETER_API_KEY = "your_demeter_preprod_api_key";
 const NETWORK_ID = 0; // 0 = testnet, 1 = mainnet
 
 // Wallet mnemonic (24 words)
@@ -192,7 +192,9 @@ const MNEMONIC = [
 
 async function main() {
   // Initialize provider
-  const provider = new BlockfrostProvider(BLOCKFROST_KEY);
+  const provider = new BlockfrostProvider(
+    `https://${DEMETER_API_KEY}.cardano-preprod.blockfrost-m1.dmtr.host/api/v0`,
+  );
 
   // Initialize wallet
   const wallet = new MeshWallet({

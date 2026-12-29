@@ -342,6 +342,7 @@ type Config struct {
 	inboundPruneAfter, inboundCooldown                                                  time.Duration
 	inboundDuplexOnlyForHot                                                             bool
 	maxConnectionsPerIP, maxInboundConns, maxNtCConns, maxNtCConnectionsPerIP           int
+	txSubmissionMaxPerSecond                                                            int
 	maxTrustedLocalNtCConns                                                             int
 	trustedNtCIdleTimeout                                                               time.Duration
 	genesisBootstrap                                                                    bool
@@ -350,6 +351,7 @@ type Config struct {
 	genesisCorroborationPeers                                                           int
 	genesisChainSyncJumping                                                             bool
 	blockProducer                                                                       bool
+	services                                                                            []NodeService
 	shelleyVRFKey, shelleyKESKey, shelleyOperationalCertificate                         string
 	shelleyKESAgentSocket, shelleyKESAgentMode                                          string
 	shelleyKESAgentSignTimeout                                                          time.Duration
@@ -612,19 +614,13 @@ func (c *Config) musashiPrototypeIdentity() bool {
 	)
 }
 
-// experimentalLeiosNetworkingEnabled reports whether the Leios node-to-node
-// mini-protocols (leios-fetch / leios-notify) should be offered on outbound
-// and inbound connections.
-//
-// This is enabled on the Musashi testnet (so `dingo -n musashi` fetches
-// endorser blocks and follows the Leios overlay) as well as via explicit
-// opt-in (leios run mode or a Dijkstra start era). Earlier prototype relays
-// reset any connection that opened the standalone leios-votes mini-protocol
-// (protocol 20), which the prototype does not run; that protocol is now gated
-// off for the prototype network (see EnableLeiosVotes wiring in node.go), and
-// the leios-notify / leios-fetch codecs decode the prototype's wire dialect,
-// so the Leios protocols can stay active on the Musashi testnet.
-func (c *Config) experimentalLeiosNetworkingEnabled() bool {
+// leiosNetworkingUnconditional reports whether leios-notify and leios-fetch
+// requests start on every connection, without waiting for the peer and the
+// chain to show Leios. Prototype relays on Musashi may negotiate an older
+// node-to-node version, and a leios run mode or Dijkstra start era opts in
+// explicitly. Every other node follows the chain: see
+// ouroboros.OuroborosConfig.LeiosFollowsChain.
+func (c *Config) leiosNetworkingUnconditional() bool {
 	if c.cfg == nil {
 		return false
 	}
@@ -652,22 +648,10 @@ func (c *Config) leiosForgingEnabled() bool {
 // active. It is active on every network: a node that serves a chain carrying
 // Dijkstra's hard fork, or a private network that schedules it, must know the
 // era, and without a Dijkstra block or an enacted hard fork the era is never
-// entered. Leios runtime components stay gated by leiosRuntimeEnabled.
+// entered. Linear Leios is part of that era, so its runtime components run on
+// every network too and stay idle until the chain carries Dijkstra blocks.
 func (*Config) experimentalDijkstraEnabled() bool {
 	return true
-}
-
-// leiosRuntimeEnabled reports whether the Leios vote and pipeline managers
-// run. Beyond the explicit opt-ins, the Musashi and Dijkstra testnets
-// hard-fork into Dijkstra and run them. DijkstraNet keeps the base Ouroboros
-// protocols unless Leios is explicitly enabled.
-func (c *Config) leiosRuntimeEnabled() bool {
-	if c.cfg == nil {
-		return false
-	}
-	return c.experimentalLeiosNetworkingEnabled() ||
-		c.cfg.Network == ouroboros.NetworkCardanoDijkstra.Name ||
-		c.cfg.NetworkMagic == ouroboros.NetworkCardanoDijkstra.NetworkMagic
 }
 
 func (n *Node) configValidate() error {
@@ -739,6 +723,7 @@ func (n *Node) configValidate() error {
 		"barkEventBufferSize":              n.config.cfg.BarkEventBufferSize,
 		"barkEventMaxSubscribers":          n.config.cfg.BarkEventMaxSubscribers,
 		"barkEventMaxSubscribersPerClient": n.config.cfg.BarkEventMaxSubscribersPerClient,
+		"barkMaxRequestBytes":              n.config.cfg.BarkMaxRequestBytes,
 	} {
 		if v < 0 {
 			return fmt.Errorf("invalid %s %d: must not be negative", name, v)
@@ -746,6 +731,12 @@ func (n *Node) configValidate() error {
 	}
 	if errs := internalconfig.ValidateBarkEventSources(
 		n.config.cfg.BarkEventSources,
+	); len(errs) > 0 {
+		return errors.Join(errs...)
+	}
+	if errs := internalconfig.ValidateLedgerUtxoStorageSizes(
+		n.config.cfg.LedgerUtxoBlockCacheSize,
+		n.config.cfg.LedgerUtxoMemTableSize,
 	); len(errs) > 0 {
 		return errors.Join(errs...)
 	}
@@ -929,6 +920,7 @@ func NewConfig(opts ...ConfigOptionFunc) Config {
 			TracingServiceName:       "dingo",
 			TracingSampleRatio:       1,
 			TracingTransportCapacity: 65536,
+			BarkMaxRequestBytes:      internalconfig.DefaultBarkMaxRequestBytes,
 			// Fail closed: self-validate locally-forged blocks before
 			// adoption and diffusion unless an operator explicitly opts
 			// out. Mirrors internalconfig's own package-level default
@@ -1045,6 +1037,9 @@ func (c *Config) syncCompatFields() {
 	c.tlsCertFilePath, c.tlsKeyFilePath = c.cfg.TlsCertFilePath, c.cfg.TlsKeyFilePath
 	c.apiConfig = c.cfg.API
 	c.barkBaseUrl, c.barkPort, c.barkBlockDownloadHosts = c.cfg.BarkBaseUrl, c.cfg.BarkPort, c.cfg.BarkBlockDownloadHosts
+	// WithOutboundSourcePort stores the port in cfg.RelayPort; the
+	// connection manager reads this mirror (newConnectionManager).
+	c.outboundSourcePort = c.cfg.RelayPort
 	c.barkBlockDownloadAllowPrivateAddresses = c.cfg.BarkBlockDownloadAllowPrivateAddresses
 	c.barkHost = c.cfg.BarkHost
 	c.barkClientCAFilePath = c.cfg.BarkClientCAFilePath
@@ -1174,6 +1169,10 @@ func (c *Config) syncCompatFields() {
 	c.inboundHotScoreThreshold, c.inboundPruneAfter, c.inboundDuplexOnlyForHot, c.inboundCooldown = c.cfg.InboundHotScoreThreshold, c.cfg.InboundPruneAfter, c.cfg.InboundDuplexOnlyForHot, c.cfg.InboundCooldown
 	c.maxConnectionsPerIP, c.maxInboundConns = c.cfg.MaxConnectionsPerIP, c.cfg.MaxInboundConns
 	c.maxNtCConns, c.maxNtCConnectionsPerIP = c.cfg.MaxNtCConns, c.cfg.MaxNtCConnectionsPerIP
+	c.txSubmissionMaxPerSecond = internalconfig.DefaultTxSubmissionMaxPerSecond
+	if c.cfg.TxSubmissionMaxPerSecond != nil {
+		c.txSubmissionMaxPerSecond = *c.cfg.TxSubmissionMaxPerSecond
+	}
 	c.maxTrustedLocalNtCConns = c.cfg.MaxTrustedLocalNtCConns
 	c.trustedNtCIdleTimeout = c.cfg.TrustedNtCIdleTimeout
 	c.genesisBootstrap, c.genesisWindowSlots, c.genesisCorroborationPeers = c.cfg.GenesisBootstrap.Enabled, c.cfg.GenesisBootstrap.WindowSlots, c.cfg.GenesisBootstrap.CorroborationPeers
@@ -1936,6 +1935,20 @@ func WithMaxConnectionsPerIP(n int) ConfigOptionFunc {
 	}
 }
 
+// WithTxSubmissionMaxPerSecond sets the per-peer rate of inbound TxSubmission
+// transaction offers; the limiter's burst is twice this. 0 disables the
+// limiter and negative values are ignored. Default: 100.
+func WithTxSubmissionMaxPerSecond(n int) ConfigOptionFunc {
+	return func(c *Config) {
+		if n >= 0 {
+			c.cfg.TxSubmissionMaxPerSecond = &n
+			// The runtime mirror is what newOuroborosConfig reads, and the
+			// option may be applied after NewConfig has synced it.
+			c.txSubmissionMaxPerSecond = n
+		}
+	}
+}
+
 // WithMaxInboundConns specifies the maximum number of inbound connections.
 // Non-positive values are ignored. Default: 100.
 func WithMaxInboundConns(n int) ConfigOptionFunc {
@@ -2193,8 +2206,8 @@ func WithShelleyKESAgentShared(shared bool) ConfigOptionFunc {
 // signing key file (DINGO_LEIOS_VOTE_SIGNING_KEY_FILE): a Cardano text
 // envelope, a JSON array of envelopes, or a legacy raw hex scalar. When set on
 // a block producer, the node emits votes for endorser blocks for the committee
-// seats the keys hold. Experimental; runs with the Leios runtime (leios
-// runMode, the Musashi or Dijkstra network, or a Dijkstra start era).
+// seats the keys hold. Experimental; votes start once the chain reaches
+// Dijkstra.
 func WithLeiosVoteSigningKeyFile(path string) ConfigOptionFunc {
 	return func(c *Config) {
 		c.cfg.LeiosVoteSigningKeyFile = path
@@ -2216,7 +2229,7 @@ func WithLeiosPersistenceRetentionSlots(slots uint64) ConfigOptionFunc {
 // kept off-chain and overridable here rather than as protocol parameters.
 // When unset, the one-second reference defaults are converted to the Shelley
 // slot duration, rounding up to whole slots. Explicit overrides remain slot
-// counts. Experimental, leios runMode only.
+// counts. Experimental.
 func WithLeiosPipelineTiming(timing leios.PipelineTiming) ConfigOptionFunc {
 	return func(c *Config) {
 		t := timing
@@ -2375,6 +2388,15 @@ func WithLedgerUtxoCheckpoint(epochs, keep int) ConfigOptionFunc {
 	}
 }
 
+// WithLedgerUtxoStorage sets the live UTxO set's Badger block cache and
+// memtable sizes in bytes; zero keeps Badger's default for that size.
+func WithLedgerUtxoStorage(blockCacheSize, memTableSize int64) ConfigOptionFunc {
+	return func(c *Config) {
+		c.cfg.LedgerUtxoBlockCacheSize = blockCacheSize
+		c.cfg.LedgerUtxoMemTableSize = memTableSize
+	}
+}
+
 // WithLedgerValidateAheadEnabled verifies the witness signatures of the
 // validated blocks of a block-apply chunk on worker goroutines while earlier
 // blocks of the chunk validate and write. Not consensus-affecting; on by
@@ -2444,8 +2466,9 @@ func WithBarkHost(host string) ConfigOptionFunc {
 	}
 }
 
-// WithBarkClientCAFilePath retains the legacy input.
-// It does not enable authentication or authorization.
+// WithBarkClientCAFilePath sets the PEM bundle of CAs that may sign Bark
+// client certificates. It restricts no caller on its own; a service checks
+// certificates only once fingerprints are set for it.
 func WithBarkClientCAFilePath(path string) ConfigOptionFunc {
 	return func(c *Config) {
 		c.cfg.BarkClientCAFilePath = path
@@ -2482,8 +2505,8 @@ func WithBarkArchiveCallerLookupsPerSecond(rate int) ConfigOptionFunc {
 	}
 }
 
-// WithBarkOperatorCertificateFingerprints retains the legacy input.
-// It does not enable authentication or authorization.
+// WithBarkOperatorCertificateFingerprints pins the client certificates that
+// may call Bark's database service. Empty leaves the service anonymous.
 func WithBarkOperatorCertificateFingerprints(
 	fingerprints []string,
 ) ConfigOptionFunc {
@@ -2510,6 +2533,15 @@ func WithBarkEventService(
 	}
 }
 
+// WithBarkMaxRequestBytes sets the largest request message Bark reads,
+// compressed and decompressed. NewConfig defaults it to
+// internalconfig.DefaultBarkMaxRequestBytes and zero is unlimited.
+func WithBarkMaxRequestBytes(maxBytes int) ConfigOptionFunc {
+	return func(c *Config) {
+		c.cfg.BarkMaxRequestBytes = maxBytes
+	}
+}
+
 // WithBarkEventNodeID sets the origin_node_id Bark's EventService puts on
 // this node's events. Empty, the default, selects a random identifier for
 // each process run.
@@ -2528,8 +2560,9 @@ func WithBarkLifecycleEnabled(enabled bool) ConfigOptionFunc {
 	}
 }
 
-// WithBarkLifecycleOperatorCertificateFingerprints retains the legacy input.
-// It does not enable authentication or authorization.
+// WithBarkLifecycleOperatorCertificateFingerprints pins the client
+// certificates that may call Bark's lifecycle service. Empty leaves the
+// service anonymous.
 func WithBarkLifecycleOperatorCertificateFingerprints(
 	fingerprints []string,
 ) ConfigOptionFunc {
@@ -2994,8 +3027,8 @@ func (c *Config) BarkBlockDownloadAllowPrivateAddresses() bool {
 	return c.cfg.BarkBlockDownloadAllowPrivateAddresses
 }
 
-// BarkOperatorCertificateFingerprints retains the legacy input.
-// It does not enable authentication or authorization.
+// BarkOperatorCertificateFingerprints returns the client certificates pinned
+// for Bark's database service.
 func (c *Config) BarkOperatorCertificateFingerprints() []string {
 	return slices.Clone(c.cfg.BarkOperatorCertificateFingerprints)
 }
@@ -3006,6 +3039,12 @@ func (c *Config) BarkOperatorCertificateFingerprints() []string {
 // lookup rate; zero means Bark's default.
 func (c *Config) BarkArchiveLookupsPerSecond() int {
 	return c.barkArchiveLookupsPerSecond
+}
+
+// BarkMaxRequestBytes returns the largest request message Bark reads; zero
+// means unlimited.
+func (c *Config) BarkMaxRequestBytes() int {
+	return c.cfg.BarkMaxRequestBytes
 }
 
 // BarkArchiveCallerLookupsPerSecond returns the configured per-caller
@@ -3044,8 +3083,8 @@ func cloneBarkEventSources(sources []BarkEventSource) []BarkEventSource {
 	return out
 }
 
-// BarkLifecycleOperatorCertificateFingerprints retains the legacy input.
-// It does not enable authentication or authorization.
+// BarkLifecycleOperatorCertificateFingerprints returns the client
+// certificates pinned for Bark's lifecycle service.
 func (c *Config) BarkLifecycleOperatorCertificateFingerprints() []string {
 	return slices.Clone(c.cfg.BarkLifecycleOperatorCertificateFingerprints)
 }
@@ -3534,6 +3573,24 @@ func (c *Config) LedgerUtxoCheckpointEpochs() int {
 // retained.
 func (c *Config) LedgerUtxoCheckpointKeep() int {
 	return c.cfg.LedgerUtxoCheckpointKeep
+}
+
+// LedgerUtxoBlockCacheSize returns the live UTxO set's Badger block cache size
+// in bytes; zero keeps Badger's default.
+func (c *Config) LedgerUtxoBlockCacheSize() int64 {
+	if c.cfg == nil {
+		return 0
+	}
+	return c.cfg.LedgerUtxoBlockCacheSize
+}
+
+// LedgerUtxoMemTableSize returns the live UTxO set's Badger memtable size in
+// bytes; zero keeps Badger's default.
+func (c *Config) LedgerUtxoMemTableSize() int64 {
+	if c.cfg == nil {
+		return 0
+	}
+	return c.cfg.LedgerUtxoMemTableSize
 }
 
 // LedgerValidateAheadEnabled returns whether state-independent validation

@@ -1,0 +1,228 @@
+---
+title: Use Tx3 protocols with AI agents
+description: How an AI agent uses a published Tx3 protocol through Tx3 Fluent's MCP tools to prepare unsigned Cardano transactions.
+sidebar:
+  label: Agent guide
+  order: 0
+---
+
+Machine-readable source: [this page as raw Markdown](https://raw.githubusercontent.com/tx3-lang/docs/main/consuming/agents/index.mdx).
+
+This page is for AI agents, and for the people who set one up. It explains how to use a published Tx3 protocol through Tx3 Fluent, an MCP server that turns Tx3 protocols into tools. Every section is plain text so that an agent reading the raw source sees everything a person sees.
+
+For one complete run, see [the Transfer example on preprod](/tx3/consuming/agents/transfer). Examples for further protocols are listed under [Protocols](#protocols).
+
+## What Fluent does and does not do
+
+Fluent prepares Cardano transactions. For each published protocol it offers one MCP tool per transaction. A tool call returns an unsigned transaction (CBOR hex) with a summary decoded from those exact bytes.
+
+Fluent never holds keys, never signs and never submits. Nothing moves on chain until the user imports the transaction into their own wallet, checks it, signs it and submits it there.
+
+As an agent:
+
+- Never say a payment or any other transaction was sent, completed, signed or submitted. Say you prepared an unsigned transaction.
+- Never ask for a seed phrase, a mnemonic or a private key, and refuse one if offered. Fluent never needs them.
+
+## Prerequisites
+
+- An MCP client: a chat assistant or an agent that can call MCP tools.
+- For the hosted service: an account to sign in with, and a client that connects to remote MCP servers with OAuth sign-in.
+- For a local server: Docker, or Rust and a checkout of the Fluent repository; a Transaction Resolver Protocol (TRP) endpoint for each network you use; and its API key when the endpoint needs one.
+- A Cardano wallet that can import, sign and submit an unsigned transaction, set to the network of the protocol you use.
+- Funds at the sender address for the amount plus the network fee. On preprod, test ADA comes from the [Cardano testnet faucet](https://docs.cardano.org/cardano-testnets/tools/faucet).
+
+## Connect
+
+There are two ways to connect. Both offer the same tools and return the same results.
+
+### Hosted: fluent.tx3.land
+
+The MCP server URL is `https://fluent.tx3.land/mcp`. It uses OAuth sign-in. You do not need an API key.
+
+1. Open [fluent.tx3.land](https://fluent.tx3.land) and sign in.
+2. Choose protocols: turn on each protocol you want your agent to use, on each network you want it on. Each protocol and network is one deployment. Your agent sees only the deployments you turned on. A deployment marked "update required" changed since you chose it; turn it on again.
+3. Add the MCP server URL to your client with OAuth authentication, and complete the sign-in it opens with the same account. The connect page on the site shows the URL and the steps for ChatGPT:
+   1. In ChatGPT, turn on developer mode (Settings → Apps & Connectors → Advanced settings).
+   2. Create a connector with the MCP server URL `https://fluent.tx3.land/mcp` and OAuth authentication.
+   3. Complete the Tx3 sign-in that ChatGPT opens.
+4. After you change your protocols on the site, refresh the connector in your client so that it lists the tools again.
+
+The hosted service limits how many transactions each user prepares per day. When the limit is reached, a tool call fails with `quota_exhausted`, and its details say when the limit resets.
+
+### Local: fluent serve --stdio
+
+Your MCP client starts Fluent as a child process and talks to it over stdin and stdout. There is no sign-in and no daily limit, and your client sees the deployments you list in the configuration.
+
+Fluent is published as the container image `ghcr.io/tx3-lang/tx3-fluent`, version `v0.2.2`. To build the `fluent` binary instead, clone [tx3-fluent](https://github.com/tx3-lang/tx3-fluent) at tag `v0.2.2` and run `cargo install --locked --path crates/fluent-server` in the checkout.
+
+1. Make a directory with one registration. A registration binds one published protocol version, and names no network. This one takes `open-tx3/transfer:0.1.1` from the Tx3 registry, using the bundle that the hosted service serves:
+
+   ```sh
+   mkdir -p ~/fluent/registrations/transfer
+   cd ~/fluent/registrations/transfer
+   curl -fsSLO https://raw.githubusercontent.com/tx3-lang/tx3-fluent/v0.2.2/deploy/hosted/registrations/transfer/registration.toml
+   ```
+
+   `registration.toml` names the slug (`transfer`), the registry (`https://oci.tx3.land`), the reference (`open-tx3/transfer:0.1.1`), and the manifest and TII digests. At startup Fluent fetches the protocol's interface and its Skill, the instructions the agent reads before calling the protocol's tools, from the registry, and rejects the registration if the digests do not match. There is no separate Skill file to download.
+
+2. Write `~/fluent/fluent.toml`. The paths are the container's: `~/fluent` is mounted at `/data`. For the binary, write `dir` as the absolute host path of `~/fluent/registrations`.
+
+   ```toml
+   [registrations]
+   dir = "/data/registrations"
+
+   [networks.preprod]
+   trp_url = "https://cardano-preprod.trp-m1.demeter.run"
+   trp_api_key_env = "TRP_PREPROD_API_KEY"
+
+   [auth]
+   mode = "none"
+
+   [[selections]]
+   registration = "transfer"
+   profile = "preprod"
+   ```
+
+   `trp_api_key_env` names the environment variable that holds the TRP endpoint's API key. Never write the key itself in this file. `[auth]` is required, but it has no effect over stdio.
+
+   A deployment is a registration served on one network, named by the profile of the protocol's interface for that network: `mainnet`, `preprod` or `preview`. Fluent can serve a deployment only on a network that has a `[networks.<name>]` table. Over stdio, your client sees only the deployments that `[[selections]]` lists, one entry each; here `transfer` on preprod.
+
+3. Check the configuration. It prints one `[[registration]]` table for `transfer`, with a `[[registration.deployment]]` table for `preprod`, or a `[[rejected]]` table that names the problem. Its `[[registration.ineligible]]` tables list the interface's other profiles: `mainnet` and `preview`, whose networks this configuration does not serve, and `local`, which is not a deployment profile:
+
+   ```sh
+   docker run --rm -v ~/fluent:/data ghcr.io/tx3-lang/tx3-fluent:v0.2.2 \
+     fluent registrations check --config /data/fluent.toml
+   ```
+
+4. Register the server with your MCP client. Most clients take a configuration like this one. Replace `/home/you/fluent` with the absolute path of your `~/fluent` directory, and set `TRP_PREPROD_API_KEY` to your API key in the client's environment settings:
+
+   ```json
+   {
+     "mcpServers": {
+       "tx3-fluent": {
+         "command": "docker",
+         "args": [
+           "run", "-i", "--rm",
+           "-e", "TRP_PREPROD_API_KEY",
+           "-v", "/home/you/fluent:/data",
+           "ghcr.io/tx3-lang/tx3-fluent:v0.2.2",
+           "fluent", "serve", "--stdio", "--config", "/data/fluent.toml"
+         ],
+         "env": {
+           "TRP_PREPROD_API_KEY": "<your preprod TRP API key>"
+         }
+       }
+     }
+   }
+   ```
+
+   For the binary, `command` is the absolute path of `fluent` and `args` is `["serve", "--stdio", "--config", "/absolute/path/to/fluent.toml"]`. Fluent loads registrations and selections when it starts, so restart the server from your client after you change one.
+
+Client-specific steps for Claude Desktop, Claude Code and MCP Inspector are in [Fluent's stdio guide](https://github.com/tx3-lang/tx3-fluent/blob/v0.2.2/docs/stdio.md). Running your own HTTP server is covered in [the self-hosting guide](https://github.com/tx3-lang/tx3-fluent/blob/v0.2.2/docs/self-hosting.md).
+
+## Find a protocol
+
+Published protocols are in the Tx3 registry. Each has a registry entry, such as [open-tx3/transfer](https://tx3.land/protocol/open-tx3/transfer), and a reference with a version, such as `open-tx3/transfer:0.1.1` at `oci.tx3.land`.
+
+Fluent serves registrations of those protocols. A registration is one protocol version; a deployment is that registration on one network. List the tools to see which ones you can use:
+
+- `fluent_get_skill` returns a protocol's Skill.
+- `fluent_inspect_address` decodes a Cardano address offline and reports its network.
+- One tool per transaction of each deployment you see. Its name is `<registration slug>_<profile>_<transaction>`, for example `transfer_preprod_transfer`: registration `transfer`, profile `preprod`, transaction `transfer`.
+
+A transaction tool's description names the protocol, version and network, for example "Prepares an UNSIGNED preprod transaction for open-tx3/transfer:0.1.1". Its input schema lists every input the transaction needs.
+
+If the protocol the user wants is not in the tool list, say so. On the hosted service, the user may need to turn it on at [fluent.tx3.land](https://fluent.tx3.land) and refresh the connector.
+
+## Choose the operation and the network
+
+Pick the transaction tool that matches what the user asked for. If two tools could fit, ask the user which one they mean.
+
+Each transaction tool is bound to one network, that of its deployment. The tool's description names it, and the result's `network` field repeats it, with the deployment's profile in `protocol.profile`. The profile in the tool name is that network's name: `mainnet`, `preprod` or `preview`. If the tool name and the description disagree, go by the description.
+
+- Use only a tool whose network is the one the user means. If the user has not said, ask.
+- Never mix networks: every address in one call must belong to the tool's network.
+- Check each address with `fluent_inspect_address`. A mainnet address starts with `addr1` and reports `mainnet`. A testnet address starts with `addr_test1` and reports `preprod_or_preview`, because the address cannot tell preprod from preview; ask the user to confirm which testnet.
+- If you see no deployment of the protocol on the network the user wants, say so and stop. Do not use another network's tool instead. On the hosted service, the user may turn that deployment on at [fluent.tx3.land](https://fluent.tx3.land).
+
+## Load the Skill first
+
+Before calling any transaction tool of a protocol, call `fluent_get_skill` with the registration slug, for example `{"protocol": "transfer"}`. You may also pass `scope/name`, such as `open-tx3/transfer`, when exactly one registration of that protocol is loaded.
+
+The result has the protocol and registration (`protocol`), the Skill's revision (`skill_revision`), what you must obtain from elsewhere (`dependencies`), the deployments you see with their networks and tools (`deployments`), and the Skill itself (`markdown`). The Skill holds no network; Fluent adds a `## Deployments` section after its title that names, for each deployment you see, the network, the tools, the values the deployment sets so that you never ask the user for them, and how that network's addresses look. Read the Skill to the end and follow it. It says what each input means, what to ask the user, which units to use, and how to read the result. Where the Skill and this page differ, the Skill wins for that protocol.
+
+## Units
+
+- ADA amounts are in lovelace, as whole numbers: 1 ADA = 1,000,000 lovelace. "5 ADA" is `5000000` and "2.5 ADA" is `2500000`. Lovelace has no fractions, so an ADA amount has at most six decimal places.
+- A native asset amount is a whole number in the asset's smallest unit. An asset is named by its policy ID and its asset name in hex. Wallets may show the amount with decimals; use the Skill to convert, and ask the user when it does not say.
+- Repeat every amount to the user in both units before you prepare, for example "5 ADA (5,000,000 lovelace)".
+- The fee is in lovelace. You do not choose it; the result reports it.
+
+## Required inputs
+
+The tool's input schema lists the required inputs, and it accepts no others. Addresses are bech32 strings.
+
+When an input is missing:
+
+- Ask the user for it. Say what it is and where to find it, for example "your preprod address, from your wallet's receive screen".
+- Never invent an address, an amount or any other value.
+- Never reuse an address or an amount from an example, from this page, or from another conversation.
+- Never take the user's address from anywhere but the user. Fluent cannot see their wallet or their balance.
+
+If a call fails with `invalid_arguments`, its `details.violations` lists each problem with the path of the input. Fix the input with the user and call again.
+
+## Read back the result
+
+A transaction tool returns an envelope like this:
+
+- `status` is `prepared_unsigned`, and `signed` and `submitted` are `false`.
+- `network` is the network the transaction was built for.
+- `protocol` names the protocol, the registration that served the call (`registration_slug`), the deployment's profile (`profile`) and revision (`registration_revision`), and the TII digest.
+- `tx_hash` is the transaction's hash.
+- `unsigned_tx_cbor_hex` is the unsigned transaction.
+- `summary` is decoded from those bytes: `inputs` (the UTxOs spent, as `<tx hash>#<index>`), `outputs` (address, lovelace and native assets of each), `fee_lovelace`, `mint` (assets minted or burned), `validity` and `required_signers`.
+- `next_steps` repeats that the user must sign and submit in a wallet.
+
+Tell the user, in plain words:
+
+1. The network.
+2. The effects: who receives what, the change that returns to the sender, and anything minted or burned. Compare them with what the user asked for. If they differ, say so and do not offer the transaction.
+3. The fee, in ADA and lovelace.
+4. That nothing has been signed or submitted.
+
+If a call fails, the result is an error with a `code`. The most common are `insufficient_funds` (no UTxO the protocol can spend covers the amount, or a recent payment is not visible yet; how the protocol picks UTxOs decides what that means, so read its Skill before you explain it, and for a protocol that spends one UTxO do not tell the user their balance is too low, since the total may be enough), `input_not_resolved` (a UTxO the transaction needs is missing, already spent or not visible yet), `script_failure` (the protocol's validator rejected the transaction), `resolver_unavailable` and `resolver_timeout` (try again later), and `quota_exhausted` (the hosted daily limit). A `resolver_unavailable` error with `details.status` 401 or 403 is not temporary: on a local server, the TRP API key is missing or wrong. Ask the user to set it in the client's environment settings and restart the server. Explain the error to the user; do not retry with different values the user did not give.
+
+## Wallet review
+
+Give the user `unsigned_tx_cbor_hex` and these steps:
+
+1. Open a wallet that can import an unsigned transaction, set to the transaction's network.
+2. Import the CBOR.
+3. Check in the wallet that the network, the receiver addresses, the amounts and the fee match the summary and what you asked for.
+4. Sign and submit in the wallet. If you do not, nothing happens.
+
+The summary shows what these bytes would do if signed and submitted now. It does not prove that the inputs are still unspent when the user signs, or that a receiver is the address the user meant. Only the user's check in the wallet does that.
+
+## Plugins
+
+The Tx3 plugin adds the Tx3 Skills and the local `tx3-mcp` server to a coding agent, for authoring and inspecting Tx3 protocols. Setup, checks and tested versions are on [Tx3 plugins for coding agents](/tx3/consuming/agents/plugins):
+
+- [Claude Code](/tx3/consuming/agents/plugins#claude-code): the `tx3` plugin catalog, `tx3-skills` 0.2.0.
+- [Codex](/tx3/consuming/agents/plugins#codex): the `tx3` plugin catalog, `tx3-skills` 0.2.0.
+- [Cursor](/tx3/consuming/agents/plugins#cursor): install from source at `cursor-v0.2.0`; the Cursor Marketplace listing is in Cursor's review.
+- [OpenCode](/tx3/consuming/agents/plugins#opencode): the npm package `opencode-tx3` 0.2.0.
+
+## Protocols
+
+Worked examples, one per published protocol:
+
+- [Transfer on preprod](/tx3/consuming/agents/transfer): send test ADA from one address to another with `open-tx3/transfer:0.1.1`.
+- [Minswap V2 on preprod](/tx3/consuming/agents/minswap-v2): place an order that swaps ADA for MIN with `open-tx3/minswap-v2:0.1.1` (`place_exact_in_order`).
+- [WingRiders V2 on mainnet](/tx3/consuming/agents/wingriders-v2): place a swap request for SNEK with `open-tx3/wingriders-v2:0.1.1` (`place_swap_request`).
+- [Dano Finance CLMM on preprod](/tx3/consuming/agents/dano-clmm): swap ADA through one Danogo pool with `open-tx3/dano-clmm:0.1.1` (`swap_single_pool`).
+
+Outstanding:
+
+- Liqwid V2 (`open-tx3/liqwid-v2:0.1.1`, `supply_ada` on preview): published in the registry, but not yet checked end to end through Fluent. It has no example yet.
+
+Further protocols are added here as they are published.

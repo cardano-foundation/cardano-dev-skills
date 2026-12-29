@@ -25,7 +25,9 @@ Examples use `wallet` (a [wallet](/apis/wallets): a `MeshWallet` or `BrowserWall
 import { BlockfrostProvider, output, TxBuilder } from "@meshsdk/core";
 
 // A provider reads the chain
-const provider = new BlockfrostProvider("<YOUR_API_KEY>");
+const provider = new BlockfrostProvider(
+  "https://<YOUR_DEMETER_API_KEY>.cardano-preprod.blockfrost-m1.dmtr.host/api/v0",
+);
 const builder = new TxBuilder({ network: "preprod", provider });
 
 // Build: the builder picks inputs, adds change and sets the fee

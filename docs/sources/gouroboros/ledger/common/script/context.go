@@ -35,7 +35,7 @@ const (
 
 type ScriptContext interface {
 	isScriptContext()
-	ToPlutusData() data.PlutusData
+	ToPlutusData() (data.PlutusData, error)
 }
 
 type ScriptContextV1V2 struct {
@@ -45,14 +45,18 @@ type ScriptContextV1V2 struct {
 
 func (ScriptContextV1V2) isScriptContext() {}
 
-func (s ScriptContextV1V2) ToPlutusData() data.PlutusData {
+func (s ScriptContextV1V2) ToPlutusData() (data.PlutusData, error) {
+	txInfo, err := s.TxInfo.ToPlutusData()
+	if err != nil {
+		return nil, fmt.Errorf("ScriptContextV1V2.ToPlutusData: tx info: %w", err)
+	}
 	return data.NewConstr(
 		0,
-		s.TxInfo.ToPlutusData(),
+		txInfo,
 		WithWrappedTransactionId{
 			s.Purpose,
 		}.ToPlutusData(),
-	)
+	), nil
 }
 
 func NewScriptContextV1V2(
@@ -73,13 +77,24 @@ type ScriptContextV3 struct {
 
 func (ScriptContextV3) isScriptContext() {}
 
-func (s ScriptContextV3) ToPlutusData() data.PlutusData {
+func (s ScriptContextV3) ToPlutusData() (data.PlutusData, error) {
+	txInfo, err := s.TxInfo.ToPlutusData()
+	if err != nil {
+		return nil, fmt.Errorf("ScriptContextV3.ToPlutusData: tx info: %w", err)
+	}
+	scriptInfo, err := s.ScriptInfo.ToPlutusData()
+	if err != nil {
+		return nil, fmt.Errorf(
+			"ScriptContextV3.ToPlutusData: script info: %w",
+			err,
+		)
+	}
 	return data.NewConstr(
 		0,
-		s.TxInfo.ToPlutusData(),
+		txInfo,
 		s.Redeemer.ToPlutusData(),
-		s.ScriptInfo.ToPlutusData(),
-	)
+		scriptInfo,
+	), nil
 }
 
 func NewScriptContextV3(
@@ -110,7 +125,7 @@ func NewScriptContextV3(
 
 type TxInfo interface {
 	isTxInfo()
-	ToPlutusData() data.PlutusData
+	ToPlutusData() (data.PlutusData, error)
 }
 
 // CachedTxInfo is a TxInfo whose PlutusData conversion is computed once and
@@ -123,6 +138,7 @@ type CachedTxInfo struct {
 	inner TxInfo
 	once  sync.Once
 	data  data.PlutusData
+	err   error
 }
 
 func (*CachedTxInfo) isTxInfo() {}
@@ -141,11 +157,11 @@ func (c *CachedTxInfo) Unwrap() TxInfo {
 	return c.inner
 }
 
-func (c *CachedTxInfo) ToPlutusData() data.PlutusData {
+func (c *CachedTxInfo) ToPlutusData() (data.PlutusData, error) {
 	c.once.Do(func() {
-		c.data = c.inner.ToPlutusData()
+		c.data, c.err = c.inner.ToPlutusData()
 	})
-	return c.data
+	return c.data, c.err
 }
 
 type TxInfoV1 struct {
@@ -203,7 +219,13 @@ func mintWithZeroAda(
 	return data.NewMap(pairs)
 }
 
-func (t TxInfoV1) ToPlutusData() data.PlutusData {
+// ToPlutusData converts the TxInfo to PlutusData. The conversion cannot fail
+// for this type; the error is part of the TxInfo interface.
+func (t TxInfoV1) ToPlutusData() (data.PlutusData, error) {
+	return t.plutusData(), nil
+}
+
+func (t TxInfoV1) plutusData() data.PlutusData {
 	tmpDataItems := make([]data.PlutusData, len(t.Data))
 	for i, item := range t.Data {
 		tmpDataItems[i] = data.NewConstr(
@@ -263,7 +285,10 @@ func NewTxInfoV1FromTransaction(
 	protocolVersionMajor uint,
 ) (TxInfoV1, error) {
 	if err := CheckPlutusV1V3Features(tx); err != nil {
-		return TxInfoV1{}, err
+		return TxInfoV1{}, fmt.Errorf(
+			"NewTxInfoV1FromTransaction: check plutus v1 v3 features: %w",
+			err,
+		)
 	}
 	validityRange, err := validityRangeInfo(
 		slotState,
@@ -271,7 +296,10 @@ func NewTxInfoV1FromTransaction(
 		strictValidityUpperBound,
 	)
 	if err != nil {
-		return TxInfoV1{}, err
+		return TxInfoV1{}, fmt.Errorf(
+			"NewTxInfoV1FromTransaction: validity range info: %w",
+			err,
+		)
 	}
 	assetMint := tx.AssetMint()
 	if assetMint == nil {
@@ -297,7 +325,10 @@ func NewTxInfoV1FromTransaction(
 		),
 	)
 	if err != nil {
-		return TxInfoV1{}, err
+		return TxInfoV1{}, fmt.Errorf(
+			"NewTxInfoV1FromTransaction: redeemers info: %w",
+			err,
+		)
 	}
 	tmpData := dataInfo(tx.Witnesses())
 	filterByron := tx.Type() == eraIdAlonzo
@@ -305,7 +336,10 @@ func NewTxInfoV1FromTransaction(
 		expandInputs(inputs, resolvedInputs), filterByron,
 	)
 	if err != nil {
-		return TxInfoV1{}, err
+		return TxInfoV1{}, fmt.Errorf(
+			"NewTxInfoV1FromTransaction: context inputs for plutus: %w",
+			err,
+		)
 	}
 	if tx.Type() > eraIdAlonzo {
 		_, err = contextInputsForPlutus(
@@ -313,12 +347,18 @@ func NewTxInfoV1FromTransaction(
 			false,
 		)
 		if err != nil {
-			return TxInfoV1{}, err
+			return TxInfoV1{}, fmt.Errorf(
+				"NewTxInfoV1FromTransaction: context inputs for plutus: %w",
+				err,
+			)
 		}
 	}
 	contextOutputs, err := contextOutputsForPlutus(tx.Outputs(), filterByron)
 	if err != nil {
-		return TxInfoV1{}, err
+		return TxInfoV1{}, fmt.Errorf(
+			"NewTxInfoV1FromTransaction: context outputs for plutus: %w",
+			err,
+		)
 	}
 	ret := TxInfoV1{
 		Inputs:       contextInputs,
@@ -364,7 +404,13 @@ type TxInfoV2 struct {
 
 func (TxInfoV2) isTxInfo() {}
 
-func (t TxInfoV2) ToPlutusData() data.PlutusData {
+// ToPlutusData converts the TxInfo to PlutusData. The conversion cannot fail
+// for this type; the error is part of the TxInfo interface.
+func (t TxInfoV2) ToPlutusData() (data.PlutusData, error) {
+	return t.plutusData(), nil
+}
+
+func (t TxInfoV2) plutusData() data.PlutusData {
 	return data.NewConstr(
 		0,
 		WithZeroAdaAsset{
@@ -397,7 +443,7 @@ func (t TxInfoV2) ToPlutusData() data.PlutusData {
 		WithWrappedTransactionId{
 			t.Redeemers,
 		}.ToPlutusData(),
-		t.Data.ToPlutusData(),
+		toPlutusData(t.Data),
 		data.NewConstr(
 			0,
 			data.NewByteString(t.Id.Bytes()),
@@ -418,7 +464,10 @@ func NewTxInfoV2FromTransaction(
 	protocolVersionMajor uint,
 ) (TxInfoV2, error) {
 	if err := CheckPlutusV1V3Features(tx); err != nil {
-		return TxInfoV2{}, err
+		return TxInfoV2{}, fmt.Errorf(
+			"NewTxInfoV2FromTransaction: check plutus v1 v3 features: %w",
+			err,
+		)
 	}
 	validityRange, err := validityRangeInfo(
 		slotState,
@@ -426,7 +475,10 @@ func NewTxInfoV2FromTransaction(
 		strictValidityUpperBound,
 	)
 	if err != nil {
-		return TxInfoV2{}, err
+		return TxInfoV2{}, fmt.Errorf(
+			"NewTxInfoV2FromTransaction: validity range info: %w",
+			err,
+		)
 	}
 	assetMint := tx.AssetMint()
 	if assetMint == nil {
@@ -452,24 +504,36 @@ func NewTxInfoV2FromTransaction(
 		),
 	)
 	if err != nil {
-		return TxInfoV2{}, err
+		return TxInfoV2{}, fmt.Errorf(
+			"NewTxInfoV2FromTransaction: redeemers info: %w",
+			err,
+		)
 	}
 	tmpData := dataInfo(tx.Witnesses())
 	contextInputs, err := contextInputsForPlutus(
 		expandInputs(inputs, resolvedInputs), false,
 	)
 	if err != nil {
-		return TxInfoV2{}, err
+		return TxInfoV2{}, fmt.Errorf(
+			"NewTxInfoV2FromTransaction: context inputs for plutus: %w",
+			err,
+		)
 	}
 	contextReferenceInputs, err := contextInputsForPlutus(
 		expandInputs(SortInputs(tx.ReferenceInputs()), resolvedInputs), false,
 	)
 	if err != nil {
-		return TxInfoV2{}, err
+		return TxInfoV2{}, fmt.Errorf(
+			"NewTxInfoV2FromTransaction: context inputs for plutus: %w",
+			err,
+		)
 	}
 	contextOutputs, err := contextOutputsForPlutus(tx.Outputs(), false)
 	if err != nil {
-		return TxInfoV2{}, err
+		return TxInfoV2{}, fmt.Errorf(
+			"NewTxInfoV2FromTransaction: context outputs for plutus: %w",
+			err,
+		)
 	}
 	ret := TxInfoV2{
 		Inputs:          contextInputs,
@@ -510,7 +574,30 @@ type TxInfoV3 struct {
 
 func (TxInfoV3) isTxInfo() {}
 
-func (t TxInfoV3) ToPlutusData() data.PlutusData {
+func (t TxInfoV3) ToPlutusData() (data.PlutusData, error) {
+	redeemers, err := t.Redeemers.ToPlutusData()
+	if err != nil {
+		return nil, fmt.Errorf("TxInfoV3.ToPlutusData: redeemers: %w", err)
+	}
+	datums, err := t.Data.ToPlutusData()
+	if err != nil {
+		return nil, fmt.Errorf("TxInfoV3.ToPlutusData: data: %w", err)
+	}
+	votes, err := t.Votes.ToPlutusData()
+	if err != nil {
+		return nil, fmt.Errorf("TxInfoV3.ToPlutusData: votes: %w", err)
+	}
+	proposals := make([]data.PlutusData, len(t.ProposalProcedures))
+	for i, proposal := range t.ProposalProcedures {
+		proposals[i], err = proposal.ToPlutusData()
+		if err != nil {
+			return nil, fmt.Errorf(
+				"TxInfoV3.ToPlutusData: proposal procedure %d: %w",
+				i,
+				err,
+			)
+		}
+	}
 	return data.NewConstr(
 		0,
 		toPlutusData(t.Inputs),
@@ -522,14 +609,14 @@ func (t TxInfoV3) ToPlutusData() data.PlutusData {
 		toPlutusData(t.Withdrawals),
 		t.ValidRange.ToPlutusData(),
 		toPlutusData(t.Signatories),
-		t.Redeemers.ToPlutusData(),
-		t.Data.ToPlutusData(),
+		redeemers,
+		datums,
 		data.NewByteString(t.Id.Bytes()),
-		t.Votes.ToPlutusData(),
-		toPlutusData(t.ProposalProcedures),
+		votes,
+		data.NewList(proposals...),
 		t.CurrentTreasuryAmount.ToPlutusData(),
 		t.TreasuryDonation.ToPlutusData(),
-	)
+	), nil
 }
 
 func NewTxInfoV3FromTransaction(
@@ -539,14 +626,20 @@ func NewTxInfoV3FromTransaction(
 	protocolVersionMajor uint,
 ) (TxInfoV3, error) {
 	if err := CheckPlutusV1V3Features(tx); err != nil {
-		return TxInfoV3{}, err
+		return TxInfoV3{}, fmt.Errorf(
+			"NewTxInfoV3FromTransaction: check plutus v1 v3 features: %w",
+			err,
+		)
 	}
 	major := protocolVersionMajor
 	// Plutus V3 only exists in the Conway era and later, where cardano-ledger
 	// always uses an EXCLUSIVE (strict) validity-interval upper bound.
 	validityRange, err := validityRangeInfo(slotState, tx, true)
 	if err != nil {
-		return TxInfoV3{}, err
+		return TxInfoV3{}, fmt.Errorf(
+			"NewTxInfoV3FromTransaction: validity range info: %w",
+			err,
+		)
 	}
 	assetMint := tx.AssetMint()
 	if assetMint == nil {
@@ -556,6 +649,11 @@ func NewTxInfoV3FromTransaction(
 	withdrawals := withdrawalsInfo(tx.Withdrawals())
 	votes := votingInfo(tx.VotingProcedures())
 	proposalProcedures := tx.ProposalProcedures()
+	for i, proposal := range proposalProcedures {
+		if _, err := proposal.ToPlutusData(); err != nil {
+			return TxInfoV3{}, fmt.Errorf("proposal procedure %d: %w", i, err)
+		}
+	}
 	witnessDatums := buildWitnessDatums(tx.Witnesses())
 	redeemers, err := redeemersInfo(
 		tx.Witnesses(),
@@ -572,24 +670,36 @@ func NewTxInfoV3FromTransaction(
 		),
 	)
 	if err != nil {
-		return TxInfoV3{}, err
+		return TxInfoV3{}, fmt.Errorf(
+			"NewTxInfoV3FromTransaction: redeemers info: %w",
+			err,
+		)
 	}
 	tmpData := dataInfo(tx.Witnesses())
 	contextInputs, err := contextInputsForPlutus(
 		expandInputs(inputs, resolvedInputs), false,
 	)
 	if err != nil {
-		return TxInfoV3{}, err
+		return TxInfoV3{}, fmt.Errorf(
+			"NewTxInfoV3FromTransaction: context inputs for plutus: %w",
+			err,
+		)
 	}
 	contextReferenceInputs, err := contextInputsForPlutus(
 		expandInputs(SortInputs(tx.ReferenceInputs()), resolvedInputs), false,
 	)
 	if err != nil {
-		return TxInfoV3{}, err
+		return TxInfoV3{}, fmt.Errorf(
+			"NewTxInfoV3FromTransaction: context inputs for plutus: %w",
+			err,
+		)
 	}
 	contextOutputs, err := contextOutputsForPlutus(tx.Outputs(), false)
 	if err != nil {
-		return TxInfoV3{}, err
+		return TxInfoV3{}, fmt.Errorf(
+			"NewTxInfoV3FromTransaction: context outputs for plutus: %w",
+			err,
+		)
 	}
 	ret := TxInfoV3{
 		Inputs:               contextInputs,
@@ -868,14 +978,14 @@ func validityRangeInfo(
 	if ret.lowerBoundPresent {
 		startTime, err := slotState.SlotToTime(startSlot)
 		if err != nil {
-			return ret, err
+			return ret, fmt.Errorf("validityRangeInfo: slot to time: %w", err)
 		}
 		ret.lowerBound = uint64(startTime.UnixMilli()) // nolint:gosec
 	}
 	if ret.upperBoundPresent {
 		endTime, err := slotState.SlotToTime(endSlot)
 		if err != nil {
-			return ret, err
+			return ret, fmt.Errorf("validityRangeInfo: slot to time: %w", err)
 		}
 		ret.upperBound = uint64(endTime.UnixMilli()) // nolint:gosec
 	}
@@ -995,7 +1105,7 @@ func redeemersInfo(
 		redeemerValue := redeemers.Value(uint(key.Index), key.Tag)
 		purpose, err := toScriptPurpose(key)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("redeemersInfo: to script purpose: %w", err)
 		}
 		ret = append(
 			ret,
@@ -1047,7 +1157,7 @@ func signatoriesInfo(
 func VotingProceduresToPlutusData(
 	votingProcedures lcommon.VotingProcedures,
 ) data.PlutusData {
-	return votingInfo(votingProcedures).ToPlutusData()
+	return toPlutusData(votingInfo(votingProcedures))
 }
 
 func votingInfo(
